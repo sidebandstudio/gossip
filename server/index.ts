@@ -66,8 +66,10 @@ api.get('/events', (req, res) => {
     if (!currentUser(req)) return res.end()
     res.write('data: changed\n\n')
   }
-  const react = (changed: number, topic: number) => {
-    if (changed === project && currentUser(req)) res.write('event: reactions\ndata: ' + topic + '\n\n')
+  const react = (changed: number, topic: number, message?: string) => {
+    if (changed !== project || !currentUser(req)) return
+    res.write('event: reactions\ndata: ' + topic + '\n\n')
+    if (message) res.write('event: channel-reactions\ndata: ' + message + '\n\n')
   }
   events.on('reactions', react)
   events.on('change', notify)
@@ -86,8 +88,13 @@ api.get('/board', (req, res) => {
   const counts = db.prepare(`SELECT count(*) FILTER (WHERE kind='question') AS questions,
     count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
   const query = filters.parse(req.query)
-  res.json({ ...directory(project), ...counts, unreadInbox: unreadInbox(project, member),
-    home: home(project, member, query), topics: topics(project, member, query) })
+  const rows = topics(project, member, query)
+  const reactions = query.channel && query.view === 'all' && !query.q && !query.before
+    ? Object.groupBy(db.prepare(`SELECT topic,reply,member,kind FROM reactions
+        WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
+    : undefined
+  res.json({ ...directory(project), ...counts, reactions, unreadInbox: unreadInbox(project, member),
+    home: home(project, member, query), topics: rows })
 })
 api.get('/agents/:agent/history', (req, res) => {
   const agent = id.parse(Number(req.params.agent))
@@ -137,7 +144,10 @@ api.post('/reactions', (req, res) => {
   if (!exists) throw new Problem('Message not found.', 404)
   const result = db.prepare(active ? 'INSERT OR IGNORE INTO reactions VALUES (?,?,?,?)'
     : 'DELETE FROM reactions WHERE topic=? AND reply=? AND member=? AND kind=?').run(topic, reply, member, kind)
-  if (result.changes) events.emit('reactions', project, topic)
+  if (result.changes) {
+    const list = !reply && db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=? AND reply=0').all(topic)
+    events.emit('reactions', project, topic, list && JSON.stringify({ topic, list }))
+  }
   res.json({ ok: true })
 })
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))

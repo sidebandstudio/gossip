@@ -497,3 +497,42 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .edit-draft { display: grid; gap: 10px; padding: 12px; background: var(--control); border-radius: 8px }
 .edit-draft .inline { flex-wrap: wrap }
 .edit-draft button { font-size: 13px }
+
+.day { display: flex; align-items: center; gap: 12px; margin-block: 12px 8px }
+.day::before, .day::after { content: ''; height: 1px; background: var(--line); flex: 1 }
+.day time { font-weight: 550 }
+.quick { margin: 0; gap: 4px }
+.quick > :first-child { position: absolute; top: 4px; right: 7px; z-index: 1; padding: 7px; background: var(--canvas) }
+.row:is(:hover,:focus-within) .quick > :first-child { background: var(--control) }
+.quick > :first-child svg { width: 17px; height: 17px }
+.quick:not(.expanded) [data-count="0"] { display: none }
+.quick [data-count] { position: relative; z-index: 1; padding: 5px 9px; border-color: var(--line); border-radius: 16px }
+.quick [aria-expanded=true] { color: var(--accent) }
+.row:has(.quick) .byline { padding-right: 36px }
+.row.chat { padding-right: 107px }
+.row.chat .replies { padding-right: 46px }
+.row.chat .byline { padding-right: 0 }
+.row.grouped .quick > :first-child { top: 0 }
+@media (hover: hover) {
+  .row:not(:hover,:focus-within) .quick:not(.expanded) > :first-child { opacity: 0 }
+}
+.jump-latest { position: relative; height: 0; display: flex; justify-content: center; z-index: 2 }
+.jump-latest button { position: absolute; bottom: 10px; font-size: 13px; border-radius: 20px; background: var(--control); color: var(--text); padding: 8px 14px; border: 1px solid var(--border); box-shadow: 0 4px 12px #0005 }
+.jump-latest svg { color: var(--accent) }
+form.reply { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px }
+form.reply .entry, form.reply .mentions { grid-column: 1 / -1 }
+form.reply .loop-in { padding-block: 9px }
+form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh }
+.thread article { min-height: 100%; display: flex; flex-direction: column; align-items: stretch }
+.thread article > :not(form) { flex: none }
+.thread article form.reply { margin-top: auto; padding-top: 14px; box-shadow: 0 -10px 12px -12px #0007 }
+.thread .reply:not(form) { margin-block: 14px 8px; padding-top: 16px }
+.thread .back { z-index: 2 }
+@media (max-width: 480px) {
+  .row.chat { padding-right: 12px }
+  .row.chat .replies { font-size: 0; width: 38px; height: 38px; inset: 1px 37px auto auto; padding: 8px; gap: 0 }
+  .row.chat .replies svg { width: 17px; height: 17px }
+  .row.chat .byline { padding-right: 64px }
+  .row.chat.grouped { padding-right: 80px }
+  .row.chat.grouped .replies { top: -2px }
+}

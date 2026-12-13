@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
 import type { Account, Agent, Board, Kind } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
@@ -106,6 +106,7 @@ function Workspace({ account }: { account: Account }) {
   const input = useRef<HTMLInputElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const [behind, setBehind] = useState<number>()
   const chat = !!channel && view === 'all' && !search && !before
 
   useEffect(() => {
@@ -138,6 +139,11 @@ function Workspace({ account }: { account: Account }) {
     window.addEventListener('session-ended', ended)
     const events = new EventSource('/api' + base + '/events')
     events.addEventListener('reactions', e => window.dispatchEvent(new Event('thread:' + e.data)))
+    events.addEventListener('channel-reactions', e => {
+      const { topic, list } = JSON.parse(e.data)
+      setBoard(board => board?.reactions && board.topics.some(t => t.id === topic)
+        ? { ...board, reactions: { ...board.reactions, [topic]: list } } : board)
+    })
     events.onmessage = () => { setOffline(false); setVersion(v => v + 1) }
     events.onerror = () => setOffline(true)
     return () => {
@@ -181,6 +187,7 @@ function Workspace({ account }: { account: Account }) {
   }, [base, view, search, channel, version, before, expired])
   useEffect(() => {
     follow.current = true
+    setBehind(undefined)
     column.current?.scrollTo(0, 0)
   }, [view, channel, search, before])
   useEffect(() => {
@@ -384,6 +391,7 @@ function Workspace({ account }: { account: Account }) {
           <div className="content" ref={column} onScroll={e => {
             const el = e.currentTarget
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+            if (chat) setBehind(follow.current ? undefined : behind ?? board?.topics[0]?.id)
           }}>
             {loading && !board && <p role="status">Loading workspace…</p>}
             {board && work && <WorkBoard base={base} board={board} version={version} open={openThread}
@@ -406,8 +414,8 @@ function Workspace({ account }: { account: Account }) {
                 <h3 className="latest">Latest activity</h3>
               </>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
-              {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row
-                channel={chat} previous={index % 5 ? items[index - 1] : undefined} selected={topic === item.id} member={user.id} item={item} board={board} open={() => openThread(item.id)} key={item.id}/>)}
+              {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row base={base}
+                channel={chat} previous={items[index - 1]} regroup={index % 5 === 0} selected={topic === item.id} member={user.id} item={item} board={board} open={() => openThread(item.id)} key={item.id}/>)}
               {!board.topics.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : 'Nothing here yet'}</h2>
@@ -421,6 +429,11 @@ function Workspace({ account }: { account: Account }) {
               </div>}
             </>}
           </div>
+          {chat && behind && <div className="jump-latest"><button onClick={() => {
+            follow.current = true
+            setBehind(undefined)
+            column.current?.scrollTo(0, column.current.scrollHeight)
+          }}><ArrowDown/>{board?.topics[0]?.id === behind ? 'Jump to latest' : 'New messages'}</button></div>}
           {chat && board && <MessageBox board={board} member={user.id} key={channel} base={base} channel={channel} sent={() => {
             follow.current = true
             setVersion(v => v + 1)

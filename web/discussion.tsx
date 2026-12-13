@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
@@ -44,26 +44,35 @@ function Meta({ item, board, member }: { item: Topic; board: Board; member: numb
   </div>
 }
 
-export function Row({ item, board, member, open, selected, previous, channel }: {
+export function Row({ base, item, board, member, open, selected, previous, channel, regroup }: {
+  base: string; regroup: boolean
   item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel: boolean
 }) {
   const simple = channel && item.kind === 'discussion' && !item.loopIn.length && !item.following
-  const grouped = simple && previous?.kind === 'discussion' && previous.member === item.member &&
+  const day = new Date(item.created)
+  const divider = channel && (!previous || day.toDateString() !== new Date(previous.created).toDateString())
+  const grouped = !divider && !regroup && simple && previous?.kind === 'discussion' && previous.member === item.member &&
     previous.agent === item.agent && item.created - previous.created < 300000 && !previous.loopIn.length
   const author = grouped && (board.agents.find(a => a.id === item.agent) ?? board.members.find(m => m.id === item.member))
   const message = item.kind === 'discussion' && item.title === 'Message' && item.body
-  return <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '')}>
-    {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
-    {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
-    {!simple && <Meta board={board} item={item} member={member}/>}
-    {!message && <h3>{item.title}</h3>}
-    {item.body && (channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
-    <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
-      aria-label={'Open thread: ' + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
-      <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
-      {item.replies > 0 && <Time value={item.updated}/>}
-    </button>
-  </div>
+  return <>
+    {divider && <div className="day"><time dateTime={day.toISOString()}>
+      {day.toDateString() === new Date().toDateString() ? 'Today' : day.toLocaleDateString(undefined, { dateStyle: 'medium' })}
+    </time></div>}
+    <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '')}>
+      {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
+      {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
+      {!simple && <Meta board={board} item={item} member={member}/>}
+      {!message && <h3>{item.title}</h3>}
+      {item.body && (channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
+      <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
+        aria-label={'Open thread: ' + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
+        <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
+        {item.replies > 0 && <Time value={item.updated}/>}
+      </button>
+      {channel && <QuickReactions base={base} board={board} member={member} topic={item.id}/>}
+    </div>
+  </>
 }
 
 function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
@@ -368,6 +377,40 @@ function OriginalContext({ path, version, line }: { path: string; version: numbe
 
 const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper }
 
+type ReactionTarget = { base: string; board: Board; topic: number; member: number }
+
+function ReactionButtons({ base, board, topic, member, reply, list, fail, refresh }: ReactionTarget & {
+  reply: number; list?: Reaction[]; fail: (error: string) => void; refresh: () => void
+}) {
+  return reactions.map(kind => {
+    const Icon = reactionIcons[kind]
+    const people = list?.filter(r => r.kind === kind) || []
+    const active = people.some(r => r.member === member)
+    const names = people.map(r => board.members.find(m => m.id === r.member)?.name).join(', ')
+    const label = names ? kind + ' · ' + names : kind
+    return <button type="button" key={kind} data-count={people.length} title={label} aria-label={label} aria-pressed={active}
+      onClick={async () => {
+        try {
+          await request(base + '/reactions', { topic, reply, kind, active: !active })
+          refresh()
+        } catch (e) { fail((e as Error).message) }
+      }}><Icon/>{people.length || null}</button>
+  })
+}
+
+function QuickReactions(props: ReactionTarget) {
+  const [expanded, setExpanded] = useState(false)
+  const [error, setError] = useState('')
+  const list = props.board.reactions?.[props.topic]
+  return <div className={'quick reactions' + (expanded ? ' expanded' : '')}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setExpanded(false) }}
+    onKeyDown={e => { if (e.key === 'Escape') { e.currentTarget.querySelector('button')?.focus(); setExpanded(false) } }}>
+    <button title="React" aria-label="React" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><SmilePlus/></button>
+    <ReactionButtons {...props} reply={0} list={list} fail={setError} refresh={() => setError('')}/>
+    {error && <small role="alert" className="error">{error}</small>}
+  </div>
+}
+
 export function Thread({ base, board, id, member, live, back, backLabel, edit, inbox }: {
   base: string; board: Board; id: number; member: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void
@@ -441,20 +484,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
   const byReply = Object.groupBy(thread?.reactions ?? [], r => r.reply)
   function reactionBar(reply: number, message: Author & { body: string }) {
     return <div className="reactions">
-      {reactions.map(kind => {
-        const Icon = reactionIcons[kind]
-        const people = byReply[reply]?.filter(r => r.kind === kind) || []
-        const active = people.some(r => r.member === member)
-        const names = people.map(r => board.members.find(m => m.id === r.member)?.name).join(', ')
-        const label = names ? kind + ' · ' + names : kind
-        return <button type="button" key={kind} title={label} aria-label={label} aria-pressed={active}
-          onClick={async () => {
-            try {
-              await request(base + '/reactions', { topic: id, reply, kind, active: !active })
-              setRetry(r => r + 1)
-            } catch (e) { setError((e as Error).message) }
-          }}><Icon/>{people.length || null}</button>
-      })}
+      <ReactionButtons base={base} board={board} topic={id} member={member} reply={reply} list={byReply[reply]}
+        fail={setError} refresh={() => setRetry(r => r + 1)}/>
       {message.body && !(reply === 0 && thread?.item.kind === 'document') && <button type="button" disabled={busy}
         onClick={() => quote(board.agents.find(a => a.id === message.agent)?.name || board.members.find(m => m.id === message.member)?.name || 'Member', message.body)}>
         <Quote/>Quote</button>}

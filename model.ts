@@ -33,6 +33,7 @@ export type Reply = Author & { id: number; body: string; created: number }
 export type FocusItem = { topic: number; title: string; action: string; unread: boolean }
 export type Board = {
   home?: FocusItem[]
+  reactions?: Record<number, Reaction[]>
   members: Person[]
   agents: Agent[]
   channels: string[]

@@ -115,6 +115,10 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const { item, reactions } = await asker(project + '/threads/' + topic)
     assert.equal(item.updated, before.updated)
     assert.equal(reactions.length, 1)
+    const channel = project + '/board?channel=general'
+    assert.equal((await asker(channel)).reactions[topic][0].kind, 'Love')
+    await recipient(project + '/reactions', { ...reaction, active: false })
+    assert.equal((await asker(channel)).reactions[topic], undefined)
     await recipient(project + '/follow', { topic, following: false })
     assert.deepEqual((await recipient(inbox)).topics, [])
   })
