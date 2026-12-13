@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type SubmitEvent } from 'react'
 import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
@@ -72,27 +72,32 @@ function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
 }
 
 type Draft = { text: string; mentions: number[] }
+const sending = new Set<string>()
 const empty: Draft = { text: '', mentions: [] }
 const drafts = new Map<string, string>()
 
 function useDraft(path: string) {
   const key = 'gossip:draft:' + path
+  function subscribe(notify: () => void) {
+    window.addEventListener(key, notify)
+    return () => window.removeEventListener(key, notify)
+  }
+  const busy = useSyncExternalStore(subscribe, () => sending.has(key))
+  function setBusy(value: boolean) {
+    if (value) sending.add(key)
+    else sending.delete(key)
+    window.dispatchEvent(new Event(key))
+  }
   function read() {
     try { return drafts.get(key) ?? sessionStorage.getItem(key) ?? '' }
     catch { return drafts.get(key) || '' }
   }
-  const [draft, setDraft] = useState<Draft>(() => {
-    const value = read()
+  const value = useSyncExternalStore(subscribe, read)
+  const draft = useMemo<Draft>(() => {
     if (!value) return empty
     try { return JSON.parse(value) }
     catch { return empty }
-  })
-  useEffect(() => {
-    // A send can finish after the same composer has been reopened.
-    function sync() { setDraft(empty) }
-    window.addEventListener(key, sync)
-    return () => window.removeEventListener(key, sync)
-  }, [key])
+  }, [value])
   function change(next: Draft) {
     const value = next.text ? JSON.stringify(next) : ''
     try {
@@ -102,14 +107,12 @@ function useDraft(path: string) {
     } catch {
       drafts.set(key, value)
     }
-    setDraft(next)
-  }
-  function sent() {
-    if (read() !== JSON.stringify(draft)) return
-    change(empty)
     window.dispatchEvent(new Event(key))
   }
-  return [draft, change, sent] as const
+  function sent() {
+    if (read() === value) change(empty)
+  }
+  return [draft, change, sent, busy, setBusy] as const
 }
 
 function MessageInput({ board, member, draft, change, busy, channel }: {
@@ -178,8 +181,7 @@ function MessageInput({ board, member, draft, change, busy, channel }: {
 export function MessageBox({ base, channel, member, board, sent }: {
   base: string; channel: string; member: number; board: Board; sent: () => void
 }) {
-  const [draft, setDraft, clear] = useDraft(member + base + '/channels/' + channel)
-  const [busy, setBusy] = useState(false)
+  const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/channels/' + channel)
   const [error, setError] = useState('')
   return <form className="messagebox" onKeyDown={sendShortcut} onSubmit={async e => {
     e.preventDefault()
@@ -266,7 +268,8 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
         const file = e.target.files?.[0]
         const form = e.target.form!
         if (!file) return
-        if (file.size > 3000000) return setError('Choose a smaller Markdown file.')
+        // UTF-8 needs at most three bytes per UTF-16 code unit, plus an optional BOM.
+        if (file.size > 3 * 1500000 + 3) return setError('Choose a smaller Markdown file.')
         setBusy(true)
         let text
         try {
@@ -300,17 +303,16 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
   base: string; board: Board; id: number; member: number; version: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void
 }) {
-  const [draft, setDraft, clear] = useDraft(member + base + '/threads/' + id)
+  const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id)
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
   useEffect(() => {
     function refresh() { setRetry(r => r + 1) }
-    window.addEventListener('reactions:' + id, refresh)
-    return () => window.removeEventListener('reactions:' + id, refresh)
+    window.addEventListener('thread:' + id, refresh)
+    return () => window.removeEventListener('thread:' + id, refresh)
   }, [id])
   useEffect(() => {
     let active = true
@@ -329,7 +331,7 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
         clear()
         form.reset()
       }
-      setRetry(r => r + 1)
+      window.dispatchEvent(new Event('thread:' + id))
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
 import type { Account, Board, Kind } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
@@ -12,8 +12,18 @@ import './style.css'
 
 function Modal({ close, children }: { close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    const heading = dialog.querySelector('h2')!
+    heading.id = 'dialog-title'
+    heading.tabIndex = -1
+    const field = dialog.querySelector('input:not([readonly]):enabled, textarea:enabled')
+      ?? dialog.querySelector('select:enabled, button:not(.close):enabled') ?? heading
+    field.setAttribute('autofocus', '')
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="modal">
       <button className="close" aria-label="Close" onClick={close}><X/></button>
       {children}
@@ -101,7 +111,7 @@ function Workspace({ account }: { account: Account }) {
     const ended = () => setExpired(true)
     window.addEventListener('session-ended', ended)
     const events = new EventSource('/api' + base + '/events')
-    events.addEventListener('reactions', e => window.dispatchEvent(new Event('reactions:' + e.data)))
+    events.addEventListener('reactions', e => window.dispatchEvent(new Event('thread:' + e.data)))
     events.onmessage = () => { setOffline(false); setVersion(v => v + 1) }
     events.onerror = () => setOffline(true)
     return () => {
@@ -375,7 +385,7 @@ function Workspace({ account }: { account: Account }) {
       <h3>Team<button title="Invite teammate" onClick={() => setDialog('invite')}><UserPlus/></button></h3>
       {people}
     </aside>}
-    {dialog && <Modal close={() => { setDialog(undefined); setError('') }}>
+    {dialog && <Modal key={dialog} close={() => { setDialog(undefined); setError('') }}>
       {sessionNotice}
       {dialog === 'compose' && board && <Compose base={base} board={board} channel={channel} initial={kind} to={to}
         onPost={id => { openThread(id); setDialog(undefined) }}/>}

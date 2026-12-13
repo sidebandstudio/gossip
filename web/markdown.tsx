@@ -1,5 +1,7 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
+import { unified } from 'unified'
+import parse from 'remark-parse'
 import gfm from 'remark-gfm'
 
 const components: Components = {
@@ -57,29 +59,53 @@ export const Preview = memo(function Preview({ body }: { body: string }) {
   return <Markdown skipHtml remarkPlugins={[gfm]} rehypePlugins={[previewText]} allowedElements={[]} unwrapDisallowed>{body}</Markdown>
 })
 
+const parser = unified().use(parse).use(gfm)
+
+function section(body: string) {
+  // Look past the page edge so a partial fence or table delimiter cannot become a break.
+  for (let size = 32000; body.length > 30000; size *= 2) {
+    const end = body.indexOf('\n', size)
+    const blocks = parser.parse(end < 0 ? body : body.slice(0, end + 1)).children
+    let heading = 0
+    let boundary = 0
+    for (const block of blocks) {
+      const offset = block.position!.start.offset!
+      if (offset > 30000) return body.slice(0, heading || boundary || offset)
+      if (block.type === 'heading' && block.depth === 2 && offset > 5000) heading = offset
+      boundary = offset
+    }
+    if (heading || boundary) return body.slice(0, heading || boundary)
+    if (end < 0) break
+  }
+  return body
+}
+
 export default memo(function Document({ body }: { body: string }) {
   const [page, setPage] = useState(0)
-  const pages = useMemo(() => {
-    if (body.length <= 30000) return [body]
-    const parts: string[] = []
-    for (let start = 0; start < body.length;) {
-      let end = start + 30000
-      if (end < body.length) {
-        const heading = body.lastIndexOf('\n## ', end)
-        const line = body.lastIndexOf('\n', end)
-        if (heading > start + 5000) end = heading + 1
-        else if (line > start) end = line + 1
-      }
-      parts.push(body.slice(start, end))
-      start = end
+  const first = useMemo(() => section(body), [body])
+  const [rest, setRest] = useState<string[]>([])
+  useEffect(() => {
+    setPage(0)
+    setRest([])
+    let start = first.length
+    function next() {
+      const part = section(body.slice(start))
+      setRest(parts => [...parts, part])
+      start += part.length
+      if (start < body.length) timer = setTimeout(next, 0)
     }
-    return parts
-  }, [body])
+    let timer: ReturnType<typeof setTimeout>
+    if (start < body.length) timer = setTimeout(next, 0)
+    return () => clearTimeout(timer)
+  }, [body, first])
+  const pages = [first, ...rest]
   const index = Math.min(page, pages.length - 1)
+  const text = pages[index]
+  const content = useMemo(() => <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{text}</Markdown>, [text])
   return <div className="markdown">
     {pages.length > 1 && <select aria-label="Document section" value={index} onChange={e => setPage(Number(e.target.value))}>
       {pages.map((text, i) => <option key={i} value={i}>{i + 1} / {pages.length} · {text.match(/^#+ (.+)/m)?.[1] || text.slice(0, 60)}</option>)}
     </select>}
-    <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{pages[index]}</Markdown>
+    {content}
   </div>
 })

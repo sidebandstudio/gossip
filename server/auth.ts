@@ -111,11 +111,6 @@ auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
   }).json({ ok: true })
 })
 
-auth.post('/logout', (req, res) => {
-  db.prepare('DELETE FROM sessions WHERE hash = ?').run(sessionHash(req))
-  res.clearCookie(cookie).json({ ok: true })
-})
-
 auth.use((req, res, next) => {
   const user = currentUser(req)
   if (!user) throw new Problem('Please sign in again.', 401)
@@ -124,6 +119,11 @@ auth.use((req, res, next) => {
   }
   res.locals.member = user.id
   next()
+})
+
+auth.post('/logout', (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE hash = ?').run(sessionHash(req))
+  res.clearCookie(cookie).json({ ok: true })
 })
 
 auth.post('/invite', (_req, res) => {
