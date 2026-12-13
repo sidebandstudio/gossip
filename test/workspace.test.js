@@ -385,6 +385,23 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(job.requester, 1)
     assert.equal(job.workflow, id)
     await asker(status, { state: 'cancelled' }, 409)
+    const progress = runnerPath + topic + '/progress'
+    const update = { sequence: 1, note: 'Collecting sections', jobId: job.jobId }
+    await request(progress, update, bearer(second.key), 404)
+    await request(progress, { ...update, jobId: '0'.repeat(64) }, bearer(key), 409)
+    await request(progress, { ...update, sequence: 2 }, bearer(key), 409)
+    await request(progress, { ...update, sequence: 21 }, bearer(key), 400)
+    await request(progress, { ...update, note: 'x'.repeat(281) }, bearer(key), 400)
+    await request(progress, update, bearer(key))
+    await request(progress, { ...update, note: 'Replaced' }, bearer(key), 409)
+    const next = { ...update, sequence: 2, note: 'Checking citations' }
+    await request(progress, next, bearer(key))
+    await request(progress, update, bearer(key))
+    const active = (await asker(inbox)).topics.find(t => t.id === topic)
+    assert.equal(active.requestNote, next.note)
+    assert.equal(active.state, 'running')
+    assert.equal(active.unread, true)
+    assert.equal((await recipient(project + '/board?view=workflows&q=sections')).topics[0].id, topic)
     const result = { jobId: job.jobId, state: 'completed', url: 'https://example.com/report', note: 'Report ready' }
     await request(finish, result, bearer(second.key), 404)
     await request(finish, { ...result, jobId: undefined }, bearer(key), 400)
@@ -393,10 +410,12 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await request(finish, { ...result, state: 'pending' }, bearer(key), 400)
     await request(finish, result, bearer(key))
     await request(finish, result, bearer(key))
+    await request(progress, { ...update, sequence: 3 }, bearer(key), 409)
     await request(finish, { ...result, note: 'Changed' }, bearer(key), 409)
     const history = (await asker(project + '/threads/' + topic)).request.steps
-    assert.deepEqual(history.map(s => s.state), ['pending', 'queued', 'running', 'completed'])
-    assert.deepEqual(history.map(s => s.member), [1, 2, null, null])
+    assert.deepEqual(history.map(s => s.state), ['pending', 'queued', 'running', 'running', 'running', 'completed'])
+    assert.deepEqual(history.map(s => s.member), [1, 2, null, null, null, null])
+    assert.deepEqual(history.slice(3).map(s => s.note), [update.note, next.note, result.note])
     assert.equal((await recipient(inbox)).topics.find(t => t.id === topic).unread, true)
     await recipient(path + '/runner', { action: 'disconnect', version })
     assert.equal(await resumed.next(), undefined)

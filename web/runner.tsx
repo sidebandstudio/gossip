@@ -106,6 +106,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
           <li><code>POST /requests/&lt;topic&gt;/claim</code> with <code>{'{}'}</code>. Only start on HTTP 200. Skip unavailable jobs on 409. Stop and check the key on 401.</li>
           <li>Record the returned <code>jobId</code> on your machine before doing work. Check it against past runs, including after a backup restore. Return the saved result for a finished job.</li>
           <li>Check the numeric <code>requester</code> ID. Each entry in the <code>inputs</code> array has a <code>label</code>, <code>type</code> and <code>value</code>. Checkboxes use booleans, other fields use strings. Validate values as data and keep commands fixed.</li>
+          <li>Optionally <code>POST /requests/&lt;topic&gt;/progress</code> with <code>jobId</code>, a consecutive <code>sequence</code> number from 1 to 20 and a short <code>note</code> (280 characters). Share milestones, keep logs private.</li>
           <li><code>POST /requests/&lt;topic&gt;/finish</code> with that <code>jobId</code> and a <code>state</code> of <code>completed</code> or <code>failed</code>. An optional <code>note</code> (2,000 characters) and HTTPS <code>url</code> (1,500 characters) appear in the thread. Retry only the identical result.</li>
         </ol>
         <p>Only new requests can use this connection. Claimed jobs never restart on their own. Check your machine if a job stops reporting.</p>

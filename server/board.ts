@@ -169,9 +169,10 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
   for (const word of query.q.split(/\s+/).filter(Boolean).slice(0, 8)) {
-    where.push(`(instr(lower(t.title || ' ' || ${content}),lower(?)) OR EXISTS
+    where.push(`(instr(lower(t.title || ' ' || ${content}),lower(?)) OR
+      (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),lower(?)))) OR EXISTS
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),lower(?))))`)
-    values.push(word, word)
+    values.push(word, word, word)
   }
   const order = query.channel && query.view === 'all' && !query.q ? 't.created' : 't.updated'
   if (query.before) {
@@ -179,10 +180,11 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     values.push(...query.before.split(':').map(Number))
   }
   const full = limit === 40 && fullChannelPage(project, query)
-  return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,${full ? 8000 : 240}) END AS body
+  return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,${full ? 8000 : 240}) END AS body,
+    CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END AS requestNote
     FROM topics t ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all({ member }, ...values, limit, query.offset).map(row => ({
-      ...row, unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
+    .all({ member }, ...values, limit, query.offset).map(({ requestNote, ...row }) => ({
+      ...row, ...(requestNote && { requestNote }), unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
     }) as Topic)
 }
 

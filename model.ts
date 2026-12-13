@@ -22,6 +22,7 @@ export type Topic = Author & {
   created: number
   updated: number
   version?: number
+  requestNote?: string
   replies: number
   lastReplyBy: number | null
   unread?: boolean

@@ -76,6 +76,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
       {!simple && <Meta board={board} item={item} member={member}/>}
       {!message && <h3>{item.title}</h3>}
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
+      {item.requestNote && <span className="flow-update">{item.requestNote}</span>}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
         aria-label={(review ? 'Review request: ' : 'Open thread: ') + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
         {review ? <><Workflow/>Review request</> : <MessageCircle/>}
@@ -582,7 +583,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
-      {thread?.request ? <RequestPanel key={thread.request.steps.at(-1)?.id} base={base} board={board} member={member}
+      {thread?.request ? <RequestPanel key={item.state} base={base} board={board} member={member}
         item={item} detail={thread.request} start={startRequest}/>
         : item.kind === 'document' ? <>
         <div className="inline">

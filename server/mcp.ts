@@ -63,7 +63,7 @@ export async function mcp(req: Request, res: Response) {
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
       lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
       ...(t.kind === 'request' ? {
-        url: url + '&topic=' + t.id,
+        url: url + '&topic=' + t.id, latestNote: t.requestNote,
         action: t.state === 'pending' ? t.recipient === member ? 'Review in Gossip' : 'Awaiting owner' :
           t.state === 'queued' ? 'Waiting for runner' : t.state === 'running' ? 'In progress' : 'View outcome'
       } : { action: questionAction(t, member) })

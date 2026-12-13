@@ -64,6 +64,7 @@ export function Workflows({ board, member, open, edit, configure, start, filter,
     {board.topics.map(row => <button className="flow-activity" key={row.id} onClick={() => open(row.id)}>
       <span>{row.unread && <i role="img" aria-label="Unread"/>}<b>{row.title}</b>
         {row.body && <span className="flow-description">{row.body.split('\n', 1)[0]}</span>}
+        {row.requestNote && <span className="flow-update">{row.requestNote}</span>}
         <small>#{row.id} · {person(board, row.member)} to {person(board, row.recipient!)} · {new Date(row.updated).toLocaleDateString()}</small>
       </span>
       <span className={'flow-state ' + row.state}>{requestLabels[row.state as RequestState]}</span>
@@ -388,13 +389,28 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
 }
 
 const emptyNote = { note: '', url: '' }
+const noNotes: Record<string, typeof emptyNote> = {}
 
 export function RequestPanel({ base, board, member, item, detail, start }: FormProps & {
   item: Topic; detail: RequestDetail; start: (id: number) => void
 }) {
   const [action, setAction] = useState<RequestState>()
+  const [expanded, setExpanded] = useState(false)
   const last = detail.steps.at(-1)!
-  const [draft, change, clear, busy, setBusy] = useDraft(member + base + '/requests/' + item.id + '/' + last.id + '/' + action, emptyNote)
+  const phase = item.state === 'running' ? detail.steps.find(s => s.state === 'running')! : last
+  const [notes, save, clear, busy, setBusy] = useDraft(member + base + '/requests/' + item.id, noNotes)
+  const key = phase.id + '/' + action
+  const draft = notes[key] ?? emptyNote
+  function remove(id: string) {
+    const next = { ...notes }
+    delete next[id]
+    if (Object.keys(next).length) save(next)
+    else clear()
+  }
+  function change(value: typeof emptyNote) {
+    if (!value.note && !value.url) remove(key)
+    else save({ ...notes, [key]: value })
+  }
   const [existing, prepare, , sending] = useDraft<RequestDraft | null>(member + base + '/submit/' + detail.workflow, null)
   const [error, setError] = useState('')
   const owner = item.recipient === member
@@ -408,17 +424,33 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
     if (item.member === member) actions.push(['cancelled', 'Cancel request'])
   } else if (owner && item.state === 'running') actions.push(['completed', 'Complete'], ['failed', 'Report failure'])
   const selected = actions.find(([key]) => key === action)
+  const unsent = Object.entries(notes).filter(([id]) => !actions.some(([state]) => id === phase.id + '/' + state))
+  const hidden = detail.steps.length - 4
   return <section className="request-panel">
     <div className="inline">
       <ClipboardList/><b>Request #{item.id}</b><span role="status" className={'flow-state push ' + item.state}>{requestLabels[item.state as RequestState]}</span>
     </div>
     <Answers inputs={detail.inputs}/>
-    <ol className="request-history">{detail.steps.map((entry, i) => <li key={i}>
-      <b>{i === 0 ? 'Requested' : requestLabels[entry.state]}</b>
-      <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
-      {entry.note && <p>{entry.note}</p>}
-      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
-    </li>)}</ol>
+    <ol className="request-history" aria-label="Request activity" aria-live="polite">{detail.steps.map((entry, i) => {
+      if (!expanded && hidden > 2 && i > 0 && i <= hidden) return
+      const milestone = entry.state === 'running' && entry.member === null && entry.note
+      return <li key={entry.id}>
+        <b>{milestone || (i === 0 ? 'Requested' : requestLabels[entry.state])}</b>
+        <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
+        {entry.note && !milestone && <p>{entry.note}</p>}
+        {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
+        {!i && hidden > 2 && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? 'Show latest only' : 'Show ' + hidden + ' more updates'}
+        </button>}
+      </li>
+    })}</ol>
+    {!busy && unsent.map(([id, value]) => <div className="unsent-note" key={id}>
+      <strong>Unsent update</strong>
+      <small>The request changed before this was sent. Your draft is only visible in this tab.</small>
+      <textarea aria-label="Unsent update" readOnly rows={3} value={[value.note, value.url].filter(Boolean).join('\n')}
+        onFocus={e => e.target.select()}/>
+      <button onClick={() => { if (confirm('Discard this unsent update?')) remove(id) }}>Discard draft</button>
+    </div>)}
     {!detail.paused && ['completed', 'failed', 'cancelled', 'declined'].includes(item.state) &&
       <div><button disabled={sending} className="secondary" onClick={() => {
         if (!existing && item.member === member) prepare({
@@ -437,7 +469,7 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
       setError('')
       try {
         await request(base + '/requests/' + item.id, { state: selected[0], ...draft, last: last.id, version: detail.runner?.version })
-        clear()
+        remove(key)
         setAction(undefined)
         window.dispatchEvent(new Event('thread:' + item.id))
       } catch (e) { setError((e as Error).message) }

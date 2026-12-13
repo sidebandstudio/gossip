@@ -338,20 +338,31 @@ runner.post('/requests/:topic/claim', (req, res) => {
   events.emit('change', project)
   res.json(job)
 })
-runner.post('/requests/:topic/finish', (req, res) => {
+runner.post('/requests/:topic/:action', (req, res) => {
   const { workflow, since, project } = res.locals
   const topic = id.parse(Number(req.params.topic))
-  const input = outcome.extend({ jobId: z.string().length(64), state: z.enum(['completed', 'failed']) }).parse(req.body)
-  const { state, note, url } = input
+  const { action } = req.params
+  if (action !== 'finish' && action !== 'progress') throw new Problem('Unknown runner action.', 404)
+  const job = z.string().length(64)
+  const input = action === 'progress'
+    ? z.object({ jobId: job, sequence: id.max(20), note: z.string().trim().min(1).max(280) }).parse(req.body)
+    : outcome.extend({ jobId: job, state: z.enum(['completed', 'failed']) }).parse(req.body)
+  const state = 'sequence' in input ? 'running' : input.state
   const changed = transaction(() => {
     const row = db.prepare(`SELECT s.state,s.member,s.note,s.url,r.version,r.nonce,r.inputs,t.member AS requester
       FROM requests r JOIN request_steps s ON s.topic=r.topic JOIN topics t ON t.id=r.topic
       WHERE r.topic=? AND r.workflow=? AND r.version>=? ORDER BY s.id DESC LIMIT 1`).get(topic, workflow, since)
     if (!row) throw new Problem('Request not found.', 404)
     if (input.jobId !== jobId(workflow, row)) throw new Problem('The job ID does not match this request.', 409)
-    if (row.member === null && row.state === state && row.note === note && row.url === url) return false
+    if ('url' in input && row.member === null && row.state === state && row.note === input.note && row.url === input.url) return false
     if (row.member !== null || row.state !== 'running') throw new Problem('This request is not running on this connection.', 409)
-    step(topic, null, state, note, url)
+    if ('sequence' in input) {
+      const updates = db.prepare(`SELECT note FROM request_steps WHERE topic=? AND state='running'
+        AND member IS NULL AND note!='' ORDER BY id`).all(topic)
+      if (updates[input.sequence - 1]?.note === input.note) return false
+      if (input.sequence !== updates.length + 1) throw new Problem('Expected progress update ' + (updates.length + 1) + '.', 409)
+    }
+    step(topic, null, state, input.note, 'url' in input ? input.url : '')
     return true
   })
   if (changed) events.emit('change', project)
