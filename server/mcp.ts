@@ -7,7 +7,8 @@ import { checkIn, decide, directory, filters, home, identify, post, publish, rea
 import { guide, revise, revision } from './documents.ts'
 import { questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
-import { requestDetail } from './workflows.ts'
+import { requestDetail, workflows } from './workflows.ts'
+import { origin } from './links.ts'
 import { excerpt } from './excerpt.ts'
 import { areas, itemDetail, taskOverlaps, workTools } from './work.ts'
 
@@ -42,7 +43,7 @@ export async function mcp(req: Request, res: Response) {
   })
 
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use keywords to narrow it, or view inbox for direct questions, replies to your questions, followed threads and silent copies. Review replies before resolving. Unread reflects the member’s web visits.',
+    description: 'Compact project context and current work. Use keywords to narrow it, view inbox for followed threads and direct activity, or view workflows for request forms and status. Set requests to pending for your reviews. People submit and approve in the web app. Review replies before resolving. Unread reflects the member’s web visits.',
     inputSchema: filters
   }, query => {
     const rows = topics(project, member, query, 6)
@@ -51,13 +52,24 @@ export async function mcp(req: Request, res: Response) {
           .every(word => a.task.toLowerCase().includes(word))).slice(0, 3)
           .map(a => ({ agent: a.id, status: a.status, task: a.task.slice(0, 110) }))
       : []
+    const url = origin.origin + '/?project=' + project + '&view=workflows'
+    const terms = query.q.toLowerCase().split(/\s+/)
+    const forms = query.view === 'workflows' && !query.before ? workflows(project, member, query.channel)
+      .filter(f => !f.paused && terms.every(word => (f.name + ' ' + f.description + ' ' + f.channel).toLowerCase().includes(word)))
+      .slice(query.offset, query.offset + 6)
+      .map(f => ({ name: f.name, channel: f.channel, owner: f.owner, url: url + '&form=' + f.id })) : undefined
     const threads = rows.map(t => ({
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
-      lastReplyBy: t.lastReplyBy, action: questionAction(t, member), unread: t.unread, following: t.following
+      lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
+      ...(t.kind === 'request' ? {
+        url: url + '&topic=' + t.id,
+        action: t.state === 'pending' ? t.recipient === member ? 'Review in Gossip' : 'Awaiting owner' :
+          t.state === 'queued' ? 'Waiting for runner' : t.state === 'running' ? 'In progress' : 'View outcome'
+      } : { action: questionAction(t, member) })
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
-    return result({ home: home(project, member, query), work, threads, guideVersion })
+    return result({ home: home(project, member, query), work, threads, forms, guideVersion })
   })
   server.registerTool('read', {
     description: 'Read the latest replies. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',

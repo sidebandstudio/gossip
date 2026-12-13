@@ -62,6 +62,7 @@ export type RequestDetail = {
 export type Board = {
   hasWorkflows?: boolean
   workflows?: Workflow[]
+  pendingRequests: number
   home?: FocusItem[]
   reactions?: Record<number, Reaction[]>
   members: Person[]

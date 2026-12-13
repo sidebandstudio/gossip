@@ -99,7 +99,7 @@ function Workspace({ account }: { account: Account }) {
   const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : 'all')
   const [channel, setChannel] = useState(initial.get('channel') || '')
   const filter = initial.get('requests')
-  const [requestFilter, setRequestFilter] = useState<RequestFilter>(filter === 'mine' || filter === 'review' ? filter : 'all')
+  const [requestFilter, setRequestFilter] = useState<RequestFilter>(filter === 'mine' || filter === 'review' || filter === 'pending' ? filter : 'all')
   const [workflow, setWorkflow] = useState<Workflow>()
   const sharedForm = useRef(Number(initial.get('form')))
   const [messages, setMessages] = useState(initial.get('layout') === 'messages')
@@ -393,6 +393,8 @@ function Workspace({ account }: { account: Account }) {
         return <button key={key} className={view === key && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
           {key === 'inbox' && !!board?.unreadInbox && <b className="count" aria-label={board.unreadInbox + ' unread'}>{board.unreadInbox}</b>}
+          {key === 'workflows' && !!board?.pendingRequests &&
+            <b className="count" aria-label={board.pendingRequests + ' awaiting your review'}>{board.pendingRequests}</b>}
         </button>
       })}
       <div className="navlabel">Channels<button title="Add channel" onClick={() => setDialog('channel')}><Plus/></button></div>
@@ -549,6 +551,8 @@ function Workspace({ account }: { account: Account }) {
       <h3>Needs attention</h3>
       <button className="stat" onClick={() => navigate('open')}><CircleHelp/>Open questions<b>{board?.questions ?? '–'}</b></button>
       <button className="stat" onClick={() => navigate('pending')}><Lightbulb/>Pending decisions<b>{board?.proposals ?? '–'}</b></button>
+      {!!board?.pendingRequests && <button className="stat" onClick={() => { navigate('workflows'); setRequestFilter('pending') }}>
+        <Flow/>Requests for review<b>{board.pendingRequests}</b></button>}
       <h3>Agent activity<span className="inline"><button title="All activity" onClick={() => setDialog('team')}><History/></button><button title="Connect agent" onClick={() => setDialog('agent')}><Plus/></button></span></h3>
       {tasks.length ? tasks : <section className="connect"><Bot/><p>No agents working yet</p>
         <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}

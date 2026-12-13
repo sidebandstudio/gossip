@@ -9,7 +9,7 @@ export const requestLabels = {
   pending: 'Needs review', queued: 'Queued', running: 'In progress', completed: 'Completed', failed: 'Failed',
   cancelled: 'Cancelled', declined: 'Declined'
 }
-const filters = { all: 'All requests', review: 'Assigned to me', mine: 'Sent by me' }
+const filters = { all: 'All requests', pending: 'Needs my review', review: 'Assigned to me', mine: 'Sent by me' }
 export type RequestFilter = keyof typeof filters
 
 function person(board: Board, id: number) {
@@ -31,8 +31,8 @@ export function Workflows({ board, member, open, edit, configure, start, filter,
     <button className="primary" onClick={create}><Plus/>Create your first workflow</button>
   </section>
   return <>
-    {!before && !!items.length && <section className="catalog">
-      <h3>Start a request</h3>
+    {!before && !!items.length && <details className="catalog" open={filter !== 'pending' || !!search}>
+      <summary><ChevronRight/>Start a request <small>{items.length}</small></summary>
       {items.map(item => <div className="flow-row" key={item.id}>
         <button disabled={item.paused} onClick={() => start(item)}>
           <span className="flow-icon">{item.paused ? <Pause/> : item.runner ? <Zap/> : <Flow/>}</span>
@@ -49,14 +49,14 @@ export function Workflows({ board, member, open, edit, configure, start, filter,
             onClick={() => edit(item)}><Pencil/></button>
         </>}
       </div>)}
-    </section>}
+    </details>}
     <div className="flow-filter">
       <h3>Activity</h3>
       <select aria-label="Show requests" value={filter} onChange={e => select(e.target.value as RequestFilter)}>
         {Object.entries(filters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </div>
-    {!board.topics.length && <p className="flow-hint">{search ? 'No matching requests.' : filter === 'review' ? 'You’re all caught up.' : 'No requests here yet.'}</p>}
+    {!board.topics.length && <p className="flow-hint">{search ? 'No matching requests.' : filter === 'pending' || filter === 'review' ? 'You’re all caught up.' : 'No requests here yet.'}</p>}
     {board.topics.map(row => <button className="flow-activity" key={row.id} onClick={() => open(row.id)}>
       <span>{row.unread && <i role="img" aria-label="Unread"/>}<b>{row.title}</b>
         {row.body && <span className="flow-description">{row.body.split('\n', 1)[0]}</span>}

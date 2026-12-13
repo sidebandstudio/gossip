@@ -4,8 +4,12 @@
 .flow-empty > div svg:last-child { color: #88dcae }
 .flow-empty p { margin: 12px auto 22px; font-size: 15px }
 .flow-empty .primary svg { padding: 0; color: inherit; background: none; width: 17px; height: 17px }
-.catalog { display: grid; gap: 9px; padding: 7px 0 24px }
-.catalog h3 { margin-bottom: 4px }
+.catalog { padding: 7px 0 24px }
+.catalog summary { display: flex; align-items: center; gap: 7px; width: max-content; cursor: pointer; font-size: 16px; font-weight: 600; letter-spacing: -.02em }
+.catalog summary::-webkit-details-marker { display: none }
+.catalog summary svg { color: var(--muted) }
+.catalog[open] summary svg { transform: rotate(90deg) }
+.catalog .flow-row { margin-top: 10px }
 .flow-row { display: flex; align-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--panel) }
 .flow-row > button:first-child, .flow-activity { display: flex; gap: 14px; width: 100%; padding: 15px; font-size: 15px; font-weight: 440; overflow-wrap: anywhere }
 .flow-row > button:first-child:enabled:hover, .flow-activity:hover { background: var(--control) }

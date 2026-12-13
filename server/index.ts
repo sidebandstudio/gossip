@@ -88,8 +88,10 @@ api.get('/events', (req, res) => {
 })
 api.get('/board', (req, res) => {
   const { project, member } = res.locals
-  const counts = db.prepare(`SELECT count(*) FILTER (WHERE kind='question') AS questions,
-    count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
+  const counts = db.prepare(`SELECT count(*) FILTER (WHERE kind='question' AND state='open') AS questions,
+    count(*) FILTER (WHERE kind='proposal' AND state='open') AS proposals,
+    count(*) FILTER (WHERE kind='request' AND state='pending' AND recipient=?) AS pendingRequests
+    FROM topics WHERE project=?`).get(member, project)
   const query = filters.parse(req.query)
   const rows = topics(project, member, query)
   const reactions = fullChannelPage(project, query)

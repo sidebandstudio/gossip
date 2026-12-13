@@ -240,6 +240,9 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await asker(endpoint, { ...original, values: ['other', 'Team', '', false] }, 409)
     assert.equal((await recipient(inbox)).topics[0].id, topic)
     assert.equal((await recipient(project + '/board')).home.find(r => r.topic === topic).action, 'Review request')
+    assert.equal((await recipient(project + '/board')).pendingRequests, 1)
+    assert.equal((await asker(project + '/board')).pendingRequests, 0)
+    assert.equal((await recipient(project + '/board?view=workflows&requests=pending')).topics[0].id, topic)
     assert.equal((await asker(project + '/board?view=workflows&requests=mine')).topics.length, 1)
     assert.equal((await recipient(project + '/board?view=workflows&requests=review')).topics.length, 1)
     const changes = { ...form, fields: [], version: 1, paused: true }
@@ -253,6 +256,8 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await asker(status, { state: 'running' }, 403)
     await recipient(status, { state: 'completed' }, 409)
     await recipient(status, { state: 'running' })
+    assert.equal((await recipient(project + '/board')).pendingRequests, 0)
+    assert.equal((await recipient(project + '/board?view=workflows&requests=pending')).topics.length, 0)
     await asker(status, { state: 'cancelled' }, 409)
     await recipient(status, { state: 'completed', url: 'http://example.com' }, 400)
     await recipient(status, { state: 'completed', url: 'https://example.com/report', note: 'Ready' })
@@ -324,6 +329,14 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const detail = JSON.parse((await read.json()).result.content[0].text)
     assert.equal(detail.request.workflow, id)
     assert.equal(detail.request.runner, undefined)
+    const briefing = await request('/mcp', {
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'brief', arguments: { view: 'workflows', requests: 'pending', q: 'report' } }
+    }, { ...bearer(mcp.key), accept: 'application/json, text/event-stream' })
+    const brief = JSON.parse((await briefing.json()).result.content[0].text)
+    assert.deepEqual(brief.forms, [{ name: 'Prepare report', channel: 'general', owner: 2, url: origin + '/?project=1&view=workflows&form=' + id }])
+    assert.equal(brief.threads[0].action, 'Review in Gossip')
+    assert.equal(brief.threads[0].url, origin + '/?project=1&view=workflows&topic=' + before.topic)
     const approve = { state: 'queued', version, last: detail.request.steps.at(-1).id }
     await recipient(project + '/requests/' + before.topic, approve, 409)
     const events = await stream(key)

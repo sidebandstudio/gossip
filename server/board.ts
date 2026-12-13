@@ -21,7 +21,7 @@ export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
   view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents', 'workflows']).default('all'),
-  requests: z.enum(['all', 'mine', 'review']).default('all'),
+  requests: z.enum(['all', 'mine', 'review', 'pending']).default('all'),
   before: z.string().regex(/^\d{1,16}:\d{1,16}$/).optional(),
   offset: z.coerce.number().int().min(0).default(0)
 })
@@ -119,7 +119,7 @@ export function home(project: number, member: number, query: z.infer<typeof filt
     ((t.member=:member AND last.member!=:member) OR
      (t.recipient=:member AND t.member!=:member AND last.member IS NOT :member))
     ORDER BY unread DESC,t.updated DESC,t.id DESC LIMIT 4`).all({ member }, project)
-  const requests = db.prepare(`SELECT t.id AS topic,t.title,${unread} AS unread,
+  const requests = db.prepare(`SELECT t.id AS topic,t.title || ' #' || t.id AS title,${unread} AS unread,
     CASE t.state WHEN 'pending' THEN 'Review request' WHEN 'queued' THEN 'Queued' ELSE 'In progress' END AS action
     FROM topics t ${activity} WHERE t.project=? AND t.kind='request' AND t.recipient=:member
     AND t.state IN ('pending','queued','running') ORDER BY t.state='pending' DESC,t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
@@ -159,6 +159,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'workflows') {
     where.push("t.kind='request'")
     if (query.requests === 'mine') where.push('t.member=:member')
+    if (query.requests === 'pending') where.push("t.recipient=:member AND t.state='pending'")
     if (query.requests === 'review') where.push("t.recipient=:member AND t.state IN ('pending','queued','running')")
   }
   if (query.view === 'documents') where.push("t.kind='document'")
