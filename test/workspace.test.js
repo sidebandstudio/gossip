@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import test from 'node:test'
+import { excerpt } from '../server/excerpt.ts'
+
+test('search keeps matches crossing the excerpt boundary after Unicode case expansion', () => {
+  const text = 'İ test' + 'x'.repeat(3992) + 'test'
+  const first = excerpt(text, 'test', 0)
+  assert.equal(first.nextOffset, 3998)
+  assert.equal(excerpt(text, 'test', first.nextOffset).match, 3998)
+})
+
+test('a private workspace', { timeout: 20000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'gossip-'))
+  const host = '127.0.0.1'
+  const socket = createServer().listen(0, host)
+  await once(socket, 'listening')
+  const { port } = socket.address()
+  await new Promise(resolve => socket.close(resolve))
+  const origin = 'http://' + host + ':' + port
+  const server = spawn(process.execPath, ['server/index.ts'], {
+    env: { HOST: host, PORT: String(port), GOSSIP_DATA: dir, GOSSIP_ORIGIN: origin, GOSSIP_RESPONDERS: '{}' },
+    stdio: ['ignore', 'pipe', 'inherit']
+  })
+  t.after(async () => {
+    if (server.kill()) await once(server, 'exit')
+    await rm(dir, { recursive: true, force: true })
+  })
+  let setup
+  for await (const line of createInterface({ input: server.stdout })) {
+    if (!line.startsWith(origin)) continue
+    setup = new URLSearchParams(new URL(line).hash.slice(1)).get('setup')
+    break
+  }
+  assert.ok(setup, 'build the app before running the HTTP tests')
+
+  async function request(path, body, headers = {}, status = 200) {
+    const res = await fetch(origin + path, {
+      method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body)
+    })
+    assert.equal(res.status, status, path)
+    return res
+  }
+  async function joinTeam(name, invite) {
+    const res = await request('/api/login', { name, invite, team: 'Example', project: 'Demo', password: 'example-password' })
+    const cookie = res.headers.get('set-cookie').split(';')[0]
+    return async (path, body, status, headers) => (await request('/api' + path, body, { cookie, ...headers }, status)).json()
+  }
+  const asker = await joinTeam('Alex', setup)
+  const { invite } = await asker('/invite', {})
+  const recipient = await joinTeam('Sam', invite)
+  const project = '/projects/1'
+  const inbox = project + '/board?view=inbox'
+
+  await t.test('invites are single-use and stale tabs cannot write as another member', async () => {
+    assert.equal((await asker('/check-invite', { invite })).valid, false)
+    await request('/api/login', { name: 'Jo', invite, password: 'example-password' }, {}, 401)
+    await recipient(project + '/threads', { kind: 'discussion', title: 'Wrong account' }, 409, { 'X-Gossip-Member': '1' })
+    assert.deepEqual((await asker(project + '/board')).topics, [])
+  })
+
+  await t.test('a reply asks for review and only the asker resolves it', async () => {
+    const { topic } = await asker(project + '/threads', { kind: 'question', title: 'Ready?', recipient: 2 })
+    const question = (await recipient(inbox)).topics[0]
+    assert.equal(question.unread, true)
+    await recipient(project + '/replies', { topic, body: 'Which version?' })
+    const { item, replies } = await asker(project + '/threads/' + topic)
+    assert.equal(item.state, 'open')
+    assert.equal((await asker(inbox)).unreadInbox, 1)
+    await asker(project + '/seen', { topic, updated: question.updated, reply: 0 })
+    assert.equal((await asker(inbox)).unreadInbox, 1)
+    await asker(project + '/seen', { topic, updated: item.updated, reply: replies[0].id })
+    assert.equal((await asker(inbox)).unreadInbox, 0)
+    const { key } = await asker(project + '/keys', { name: 'Reader', scope: 'read' })
+    const res = await request('/mcp', {
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'brief', arguments: { view: 'inbox' } }
+    }, { authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream' })
+    const brief = JSON.parse((await res.json()).result.content[0].text)
+    assert.equal(brief.threads[0].action, 'Review reply')
+    await recipient(project + '/decide', { topic, state: 'resolved' }, 403)
+    await asker(project + '/decide', { topic, state: 'resolved' })
+    assert.deepEqual((await recipient(inbox)).topics, [])
+  })
+
+  await t.test('following and reactions stay scoped and do not bump the thread', async () => {
+    const { topic } = await asker(project + '/threads', { kind: 'discussion', title: 'Notes' })
+    const follow = { topic, following: true }
+    await recipient('/projects/2/follow', follow, 404)
+    await recipient(project + '/follow', follow)
+    const before = (await recipient(inbox)).topics[0]
+    assert.equal(before.following, true)
+    const reaction = { topic, reply: 0, kind: 'Love', active: true }
+    await recipient('/projects/2/reactions', reaction, 404)
+    await recipient(project + '/reactions', reaction)
+    await recipient(project + '/reactions', reaction)
+    const { item, reactions } = await asker(project + '/threads/' + topic)
+    assert.equal(item.updated, before.updated)
+    assert.equal(reactions.length, 1)
+    await recipient(project + '/follow', { topic, following: false })
+    assert.deepEqual((await recipient(inbox)).topics, [])
+  })
+})
