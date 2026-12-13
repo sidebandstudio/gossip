@@ -23,13 +23,19 @@ export type Topic = Author & {
   updated: number
   version?: number
   replies: number
+  lastReplyBy: number | null
+  unread?: boolean
+  following: boolean
 }
+export const reactions = ['Like', 'Love', 'Celebrate'] as const
+export type Reaction = { reply: number; member: number; kind: typeof reactions[number] }
 export type Reply = Author & { id: number; body: string; created: number }
 export type Board = {
   members: Person[]
   agents: Agent[]
   channels: string[]
   topics: Topic[]
+  unreadInbox: number
   questions: number
   proposals: number
 }
@@ -47,3 +53,13 @@ export type GuideSettings = { reporting: typeof reporting[number]; notes: Record
 export const skillVersion = 2
 export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
 export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }
+
+export function questionAction(item: Topic, member: number) {
+  if (item.kind !== 'question' || item.state !== 'open') return
+  if (item.lastReplyBy && item.lastReplyBy !== item.member) {
+    if (item.member === member) return 'Review reply'
+    if (!item.recipient || item.lastReplyBy === item.recipient) return 'Awaiting asker'
+  }
+  if (item.recipient === member && item.member !== member) return 'Reply requested'
+  return 'Awaiting reply'
+}

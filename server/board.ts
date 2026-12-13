@@ -87,7 +87,24 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
 const fields = `t.id, t.title, t.kind, t.channel, t.member, t.agent, t.state, t.recipient,
   t.target, t.created, t.updated, t.decidedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
+  last.member AS lastReplyBy, seen.following,
   (SELECT COUNT(*) FROM replies WHERE topic=t.id) AS replies`
+
+const latestReply = `LEFT JOIN replies last ON last.id=(SELECT max(id) FROM replies WHERE topic=t.id)`
+const activity = `${latestReply} LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member=:member`
+const inbox = `(seen.following=1 OR (t.kind='question' AND t.state='open' AND
+  (t.recipient=:member OR (t.member=:member AND last.member!=t.member))) OR EXISTS
+  (SELECT 1 FROM inbox_copies WHERE topic=t.id AND member=:member AND dismissed=0))`
+const unread = `(CASE WHEN t.decidedBy IS NOT NULL AND (last.created IS NULL OR last.created<t.updated) THEN t.decidedBy
+    WHEN t.kind='document' AND (last.created IS NULL OR last.created<t.updated) THEN
+      (SELECT member FROM revisions WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)
+    ELSE coalesce(last.member,t.member) END != :member AND
+  (seen.updated IS NULL OR seen.updated<t.updated OR seen.reply<coalesce(last.id,0)))`
+
+export function unreadInbox(project: number, member: number) {
+  return db.prepare(`SELECT count(*) AS total FROM topics t ${activity}
+    WHERE t.project=? AND ${inbox} AND ${unread}`).get({ member }, project)?.total
+}
 
 const content = `CASE WHEN t.kind='document' THEN (SELECT body FROM revisions
   WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1) ELSE t.body END`
@@ -101,11 +118,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   }
   if (query.view === 'documents') where.push("t.kind='document'")
   if (query.view === 'all' && !query.q) where.push("t.kind!='document'")
-  if (query.view === 'inbox') {
-    where.push(`((t.recipient = ? AND t.state = 'open') OR EXISTS
-      (SELECT 1 FROM inbox_copies WHERE topic=t.id AND member=? AND dismissed=0))`)
-    values.push(member, member)
-  }
+  if (query.view === 'inbox') where.push(inbox)
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
@@ -119,15 +132,17 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     where.push(`(${order}, t.id) < (?, ?)`)
     values.push(...query.before.split(':').map(Number))
   }
-  return db.prepare(`SELECT ${fields}, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
-    FROM topics t WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all(...values, limit, query.offset).map(row => ({ ...row, loopIn: JSON.parse(String(row.loopIn)) }) as Topic)
+  return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
+    FROM topics t ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
+    .all({ member }, ...values, limit, query.offset).map(row => ({
+      ...row, unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
+    }) as Topic)
 }
 
-export function read(project: number, topic: number, page?: { beforeReply?: number }) {
+export function read(project: number, topic: number, member: number, page?: { beforeReply?: number }) {
   const item = db.prepare(`SELECT ${fields}, ${content} AS body,
-    (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t WHERE t.project=? AND t.id=?`)
-    .get(project, topic) as Topic | undefined
+    (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t ${activity} WHERE t.project=? AND t.id=?`)
+    .get({ member }, project, topic) as Topic | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   const limit = page ? (item.kind === 'document' ? 3 : 20) : -1
   const replies = db.prepare(`SELECT id, member, agent, created, body FROM replies
@@ -136,7 +151,7 @@ export function read(project: number, topic: number, page?: { beforeReply?: numb
   const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
   if (nextBeforeReply) replies.pop()
   replies.reverse()
-  return { item: { ...item, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+  return { item: { ...item, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
 function insertTopic(project: number, author: Author, input: z.infer<typeof post>) {

@@ -64,6 +64,14 @@ db.exec(`
     topic INTEGER REFERENCES topics, member INTEGER REFERENCES members, reply INTEGER REFERENCES replies,
     dismissed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(topic,member)
   );
+  CREATE TABLE IF NOT EXISTS reactions (
+    topic INTEGER REFERENCES topics, reply INTEGER NOT NULL, member INTEGER REFERENCES members, kind TEXT,
+    PRIMARY KEY(topic,reply,member,kind)
+  );
+  CREATE TABLE IF NOT EXISTS thread_reads (
+    topic INTEGER REFERENCES topics, member INTEGER REFERENCES members, updated INTEGER, reply INTEGER, following INTEGER DEFAULT 0,
+    PRIMARY KEY(topic,member)
+  );
   CREATE TABLE IF NOT EXISTS guide_reads (
     key INTEGER PRIMARY KEY REFERENCES keys ON DELETE CASCADE, version INTEGER NOT NULL,
     fetched INTEGER NOT NULL, skill INTEGER

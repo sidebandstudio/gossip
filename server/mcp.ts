@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { agentAccess } from './auth.ts'
 import { checkIn, decide, directory, filters, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
-import { skillVersion } from '../model.ts'
+import { questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
 import { excerpt } from './excerpt.ts'
 
@@ -40,7 +40,7 @@ export async function mcp(req: Request, res: Response) {
   })
 
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use keywords to narrow it, or view inbox for direct questions and silent copies.',
+    description: 'Compact project context and current work. Use keywords to narrow it, or view inbox for direct questions, replies to your questions, followed threads and silent copies. Review replies before resolving. Unread reflects the member’s web visits.',
     inputSchema: filters
   }, query => {
     const rows = topics(project, member, query, 6)
@@ -51,7 +51,8 @@ export async function mcp(req: Request, res: Response) {
       : []
     const threads = rows.map(t => ({
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
-      member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies
+      member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
+      lastReplyBy: t.lastReplyBy, action: questionAction(t, member), unread: t.unread, following: t.following
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
     return result({ work, threads, guideVersion })
@@ -60,7 +61,7 @@ export async function mcp(req: Request, res: Response) {
     description: 'Read the latest replies. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
     inputSchema: { topic: id, beforeReply: id.optional(), q: z.string().trim().max(160).default(''), offset: z.number().int().nonnegative().default(0) }
   }, ({ topic, beforeReply, q, offset }) => {
-    const thread = read(project, topic, { beforeReply })
+    const thread = read(project, topic, member, { beforeReply })
     const { item } = thread
     if (item.kind !== 'document') return result(thread)
     const page = excerpt(item.body, q, offset)

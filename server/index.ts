@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createHmac } from 'node:crypto'
 import { z } from 'zod'
-import { keyScopes } from '../model.ts'
+import { keyScopes, reactions } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, post, publish, read, reply, respond, topics } from './board.ts'
+import { channel, decide, directory, filters, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
 import { db, dir, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
@@ -100,11 +100,16 @@ api.get('/events', (req, res) => {
   const { project } = res.locals
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
   res.write('data: connected\n\n')
-  const notify = (changed?: number) => {
+  const notify = (changed?: number, reader?: number) => {
+    if (reader && reader !== res.locals.member) return
     if (changed && changed !== project) return
     if (!currentUser(req)) return res.end()
     res.write('data: changed\n\n')
   }
+  const react = (changed: number, topic: number) => {
+    if (changed === project && currentUser(req)) res.write('event: reactions\ndata: ' + topic + '\n\n')
+  }
+  events.on('reactions', react)
   events.on('change', notify)
   const keepAlive = setInterval(() => {
     if (!currentUser(req)) return res.end()
@@ -112,6 +117,7 @@ api.get('/events', (req, res) => {
   }, 25000)
   res.on('close', () => {
     clearInterval(keepAlive)
+    events.off('reactions', react)
     events.off('change', notify)
   })
 })
@@ -119,7 +125,7 @@ api.get('/board', (req, res) => {
   const { project, member } = res.locals
   const counts = db.prepare(`SELECT count(*) FILTER (WHERE kind='question') AS questions,
     count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
-  res.json({ ...directory(project), ...counts, topics: topics(project, member, filters.parse(req.query)) })
+  res.json({ ...directory(project), ...counts, unreadInbox: unreadInbox(project, member), topics: topics(project, member, filters.parse(req.query)) })
 })
 api.get('/guide', (req, res) => {
   const { project } = res.locals
@@ -140,9 +146,50 @@ api.get('/documents/:topic', (req, res) => {
 api.post('/documents/:topic', (req, res) => {
   res.json(revise(res.locals.project, res.locals.author, id.parse(Number(req.params.topic)), revision.parse(req.body)))
 })
-api.get('/threads/:topic', (req, res) => res.json(read(res.locals.project, id.parse(Number(req.params.topic)))))
+api.get('/threads/:topic', (req, res) => {
+  const topic = id.parse(Number(req.params.topic))
+  const thread = read(res.locals.project, topic, res.locals.member)
+  res.json({ ...thread, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+})
+api.post('/reactions', (req, res) => {
+  const { project, member } = res.locals
+  const { topic, reply, kind, active } = z.object({
+    topic: id, reply: id.or(z.literal(0)), kind: z.enum(reactions), active: z.boolean()
+  }).parse(req.body)
+  const exists = db.prepare(`SELECT 1 FROM topics WHERE project=? AND id=?
+    AND (?=0 OR EXISTS (SELECT 1 FROM replies WHERE topic=topics.id AND id=?))`).get(project, topic, reply, reply)
+  if (!exists) throw new Problem('Message not found.', 404)
+  const result = db.prepare(active ? 'INSERT OR IGNORE INTO reactions VALUES (?,?,?,?)'
+    : 'DELETE FROM reactions WHERE topic=? AND reply=? AND member=? AND kind=?').run(topic, reply, member, kind)
+  if (result.changes) events.emit('reactions', project, topic)
+  res.json({ ok: true })
+})
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))
 api.post('/replies', (req, res) => res.json(respond(res.locals.project, res.locals.author, reply.parse(req.body))))
+api.post('/follow', (req, res) => {
+  const { project, member } = res.locals
+  const { topic, following } = z.object({ topic: id, following: z.boolean() }).parse(req.body)
+  const result = db.prepare(`INSERT INTO thread_reads(topic,member,following)
+    SELECT id,?,? FROM topics WHERE project=? AND id=?
+    ON CONFLICT(topic,member) DO UPDATE SET following=excluded.following`)
+    .run(member, Number(following), project, topic)
+  if (!result.changes) throw new Problem('Thread not found.', 404)
+  events.emit('change', project, member)
+  res.json({ following })
+})
+api.post('/seen', (req, res) => {
+  const { project, member } = res.locals
+  const { topic, updated, reply } = z.object({ topic: id, updated: id, reply: id.or(z.literal(0)) }).parse(req.body)
+  // A reply may have arrived while the reader was opening this thread.
+  const result = db.prepare(`INSERT INTO thread_reads(topic,member,updated,reply)
+    SELECT id,?,updated,? FROM topics WHERE project=? AND id=? AND updated=?
+      AND coalesce((SELECT max(id) FROM replies WHERE topic=topics.id),0)=?
+    ON CONFLICT(topic,member) DO UPDATE SET updated=excluded.updated, reply=excluded.reply
+    WHERE updated IS NOT excluded.updated OR reply IS NOT excluded.reply`)
+    .run(member, reply, project, topic, updated, reply)
+  if (result.changes) events.emit('change', project, member)
+  res.json({ ok: !!result.changes })
+})
 api.post('/dismiss', (req, res) => {
   const { project, member } = res.locals
   const topic = id.parse(req.body.topic)

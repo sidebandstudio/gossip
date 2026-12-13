@@ -1,6 +1,6 @@
-import { useEffect, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bot, Check, ChevronRight, CircleHelp, FileText, Lightbulb, MessageCircle, Radio, Send } from 'lucide-react'
-import { kinds, type Author, type Board, type Kind, type Reply, type Topic } from '../model.ts'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Radio, Send, ThumbsUp, X } from 'lucide-react'
+import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 
@@ -27,7 +27,8 @@ function Byline({ author, board, time }: { author: Author; board: Board; time: n
   </div>
 }
 
-function Meta({ item, board }: { item: Topic; board: Board }) {
+function Meta({ item, board, member }: { item: Topic; board: Board; member: number }) {
+  const action = questionAction(item, member)
   const Icon = icons[item.kind]
   const to = board.agents.find(a => a.id === item.target) ?? board.members.find(m => m.id === item.recipient)
   return <div className="meta">
@@ -35,19 +36,32 @@ function Meta({ item, board }: { item: Topic; board: Board }) {
     <span>#{item.channel}</span>
     {to && <span className="to"><ChevronRight/>{to.name}</span>}
     {item.loopIn.length > 0 && <span>CC {board.members.filter(m => item.loopIn.includes(m.id)).map(m => m.name).join(', ')}</span>}
+    {action && <strong className={action === 'Review reply' || action === 'Reply requested' ? 'attention' : 'waiting'}>{action}</strong>}
+    {item.following && <span className="to"><Bell/>Following</span>}
     {item.state !== 'open' && <strong>{item.state}</strong>}
   </div>
 }
 
-export function Row({ item, board, open }: { item: Topic; board: Board; open: () => void }) {
-  return <button className="row" onClick={open}>
-    <Byline author={item} board={board} time={item.created}/>
-    <Meta board={board} item={item}/>
-    {!(item.kind === 'discussion' && item.title === 'Message' && item.body) && <h3>{item.title}</h3>}
+export function Row({ item, board, member, open, selected, previous, channel }: {
+  item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel: boolean
+}) {
+  const simple = channel && item.kind === 'discussion' && !item.loopIn.length && !item.following
+  const grouped = simple && previous?.kind === 'discussion' && previous.member === item.member &&
+    previous.agent === item.agent && item.created - previous.created < 300000 && !previous.loopIn.length
+  const author = grouped && (board.agents.find(a => a.id === item.agent) ?? board.members.find(m => m.id === item.member))
+  const message = item.kind === 'discussion' && item.title === 'Message' && item.body
+  return <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '')}>
+    {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
+    {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
+    {!simple && <Meta board={board} item={item} member={member}/>}
+    {!message && <h3>{item.title}</h3>}
     {item.body && <div className="preview"><PostPreview body={item.body}/></div>}
-    <span className="replies"><MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
-      {item.replies > 0 && <Time value={item.updated}/>}</span>
-  </button>
+    <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
+      aria-label={'Open thread: ' + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
+      <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
+      {item.replies > 0 && <Time value={item.updated}/>}
+    </button>
+  </div>
 }
 
 function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
@@ -56,32 +70,139 @@ function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
   if (!event.repeat && !event.currentTarget.querySelector('button[type=submit]:disabled')) event.currentTarget.requestSubmit()
 }
 
-export function MessageBox({ base, channel, sent }: { base: string; channel: string; sent: () => void }) {
-  const [text, setText] = useState('')
+type Draft = { text: string; mentions: number[] }
+const empty: Draft = { text: '', mentions: [] }
+const drafts = new Map<string, string>()
+
+function useDraft(path: string) {
+  const key = 'gossip:draft:' + path
+  function read() {
+    try { return drafts.get(key) ?? sessionStorage.getItem(key) ?? '' }
+    catch { return drafts.get(key) || '' }
+  }
+  const [draft, setDraft] = useState<Draft>(() => {
+    const value = read()
+    if (!value) return empty
+    try { return JSON.parse(value) }
+    catch { return empty }
+  })
+  useEffect(() => {
+    // A send can finish after the same composer has been reopened.
+    function sync() { setDraft(empty) }
+    window.addEventListener(key, sync)
+    return () => window.removeEventListener(key, sync)
+  }, [key])
+  function change(next: Draft) {
+    const value = next.text ? JSON.stringify(next) : ''
+    try {
+      if (value) sessionStorage.setItem(key, value)
+      else sessionStorage.removeItem(key)
+      drafts.delete(key)
+    } catch {
+      drafts.set(key, value)
+    }
+    setDraft(next)
+  }
+  function sent() {
+    if (read() !== JSON.stringify(draft)) return
+    change(empty)
+    window.dispatchEvent(new Event(key))
+  }
+  return [draft, change, sent] as const
+}
+
+function MessageInput({ board, member, draft, change, busy, channel }: {
+  board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string
+}) {
+  const field = useRef<HTMLTextAreaElement>(null)
+  const [cursor, setCursor] = useState(0)
+  const [highlight, setHighlight] = useState(0)
+  const { text, mentions } = draft
+  const match = text.slice(0, cursor).match(/(?:^|\s)@([^@\s]{0,48})$/)
+  const choices = match ? board.members.filter(m => m.id !== member && m.name.toLowerCase().startsWith(match[1].toLowerCase())).slice(0, 5) : []
+  const label = channel ? 'Message #' + channel : 'Write a reply…'
+  const list = channel ? 'channel-mentions' : 'reply-mentions'
+  function mention(person: Person) {
+    const el = field.current!
+    const start = cursor - match![1].length
+    const next = text.slice(0, start) + person.name + ' ' + text.slice(cursor)
+    if (next.length > el.maxLength) return
+    change({ text: next, mentions: [...new Set([...mentions, person.id])] })
+    setCursor(0)
+    el.focus()
+    requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = start + person.name.length + 1 })
+  }
+  return <>
+    <div className="entry">
+      {!!choices.length && <div className="suggestions" id={list} role="listbox" aria-label="Mention a teammate">
+        <small>Send a silent inbox copy</small>
+        {choices.map((m, i) => <button key={m.id} type="button" id={list + m.id} role="option" tabIndex={-1}
+          aria-selected={i === highlight} onMouseDown={e => e.preventDefault()} onClick={() => mention(m)}>
+          <Avatar label={m.name}/>{m.name}
+        </button>)}
+      </div>}
+      <textarea ref={field} name="body" required rows={channel ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
+        aria-label={label} placeholder={label} aria-autocomplete="list" aria-controls={choices.length ? list : undefined}
+        aria-activedescendant={choices[highlight] ? list + choices[highlight].id : undefined}
+        onChange={e => {
+          const value = e.target.value
+          change({ text: value, mentions: mentions.filter(id => board.members.some(m => m.id === id && value.includes('@' + m.name))) })
+          setCursor(e.target.selectionStart)
+          setHighlight(0)
+        }}
+        onBlur={() => setCursor(0)} onSelect={e => { if (e.currentTarget.selectionStart !== cursor) setCursor(0) }}
+        onKeyDown={e => {
+          if (!choices.length || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return
+          if (e.key === 'Escape') setCursor(0)
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            setHighlight((highlight + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length)
+          }
+          if (e.key === 'Enter' && choices[highlight]) {
+            e.preventDefault()
+            mention(choices[highlight])
+          }
+        }}/>
+    </div>
+    {!!mentions.length && <div className="mentions">
+      {board.members.filter(m => mentions.includes(m.id)).map(m =>
+        <button type="button" key={m.id} className="mention" disabled={busy} aria-label={'Remove inbox copy for ' + m.name}
+          onClick={() => change({ text, mentions: mentions.filter(id => id !== m.id) })}>
+          Inbox · {m.name}<X/>
+        </button>)}
+    </div>}
+  </>
+}
+
+export function MessageBox({ base, channel, member, board, sent }: {
+  base: string; channel: string; member: number; board: Board; sent: () => void
+}) {
+  const [draft, setDraft, clear] = useDraft(member + base + '/channels/' + channel)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return <form className="messagebox" onKeyDown={sendShortcut} onSubmit={async e => {
     e.preventDefault()
-    if (busy || !text.trim()) return
-    const message = text.trim()
-    const first = message.split('\n')[0]
-    const title = first.length <= 140 ? first : 'Message'
+    if (busy || !draft.text.trim()) return
+    const form = e.currentTarget
+    const message = draft.text.trim()
+    // Splitting off a title can break the first list item or opening code fence.
+    const standalone = message.length <= 140 && /^[\p{L}\p{N} ,.!?'’–-]+$/u.test(message)
     setBusy(true)
     setError('')
     try {
       await request(base + '/threads', {
-        kind: 'discussion', channel, title, body: first.length <= 140 ? message.slice(first.length).trim() : message
+        loopIn: draft.mentions,
+        kind: 'discussion', channel, title: standalone ? message : 'Message', body: standalone ? '' : message
       })
-      setText('')
-      sent()
+      clear()
+      if (form.isConnected) sent()
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }}>
-    <textarea value={text} onChange={e => setText(e.target.value)} readOnly={busy} maxLength={8000}
-      rows={2} placeholder={'Message #' + channel} aria-label={'Message #' + channel}/>
+    <MessageInput board={board} member={member} draft={draft} change={setDraft} busy={busy} channel={channel}/>
     {error && <p className="error">{error}</p>}
     <div className="inline"><small>⌘ Enter or Ctrl Enter to send</small>
-      <button type="submit" className="primary push" disabled={busy || !text.trim()}><Send/>{busy ? 'Sending…' : 'Send'}</button>
+      <button type="submit" className="primary push" disabled={busy || !draft.text.trim()}><Send/>{busy ? 'Sending…' : 'Send'}</button>
     </div>
   </form>
 }
@@ -105,7 +226,8 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
-    const data = new FormData(e.currentTarget)
+    const form = e.currentTarget
+    const data = new FormData(form)
     const [type, key] = String(data.get('to') || '').split(':')
     data.delete('to')
     setBusy(true)
@@ -113,70 +235,81 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       const result = await request<{ topic: number }>(base + '/threads', {
         ...Object.fromEntries(data), loopIn: data.getAll('loopIn').map(Number), kind, ...(key && { [type]: Number(key) })
       })
-      onPost(result.topic)
+      if (form.isConnected) onPost(result.topic)
     } catch (e) {
       setError((e as Error).message)
       setBusy(false)
     }
   }
   return <form onKeyDown={sendShortcut} onSubmit={submit}>
-    <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
-    <div className="inline">
-      <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
-        {kinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
-      </select>
-      <select name="channel" aria-label="Channel" defaultValue={channel || 'general'}>
-        {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
-      </select>
-    </div>
-    {kind === 'question' && <select aria-label="Ask" name="to" defaultValue={to}>
-      <option value="">Ask the whole project</option>
-      {board.members.map(m => <optgroup key={m.id} label={m.name}>
-        <option value={'recipient:' + m.id}>{m.name}</option>
-        {board.agents.filter(a => a.member === m.id && a.status !== 'done').map(a =>
-          <option key={a.id} value={'target:' + a.id}>{m.name} / {a.name} · {a.task}</option>)}
-      </optgroup>)}
-    </select>}
-    <input autoFocus name="title" placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
-    {kind === 'document' && <label>Import Markdown<input type="file" accept=".md,.markdown,text/markdown" onChange={async e => {
-      const file = e.target.files?.[0]
-      const form = e.target.form!
-      if (!file) return
-      if (file.size > 3000000) return setError('Choose a smaller Markdown file.')
-      setBusy(true)
-      let text
-      try {
-        text = await file.text()
-      } catch {
-        return setError('Could not read this file.')
-      } finally {
-        setBusy(false)
-      }
-      if (text.length > 1500000) return setError('Keep documents under 1,500,000 characters.')
-      const title = form.elements.namedItem('title') as HTMLInputElement
-      const body = form.elements.namedItem('body') as HTMLTextAreaElement
-      if (body.value && !confirm('Replace the draft with this file?')) return
-      title.value ||= file.name.slice(0, 140)
-      body.value = text
-      setError('')
-    }}/></label>}
-    <textarea name="body" rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
-      maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
-    {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
-    {error && <span className="error">{error}</span>}
-    <LoopIn board={board}/>
-    <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
+    <fieldset disabled={busy}>
+      <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
+      <div className="inline">
+        <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
+          {kinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
+        </select>
+        <select name="channel" aria-label="Channel" defaultValue={channel || 'general'}>
+          {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
+        </select>
+      </div>
+      {kind === 'question' && <select aria-label="Ask" name="to" defaultValue={to}>
+        <option value="">Ask the whole project</option>
+        {board.members.map(m => <optgroup key={m.id} label={m.name}>
+          <option value={'recipient:' + m.id}>{m.name}</option>
+          {board.agents.filter(a => a.member === m.id && a.status !== 'done').map(a =>
+            <option key={a.id} value={'target:' + a.id}>{m.name} / {a.name} · {a.task}</option>)}
+        </optgroup>)}
+      </select>}
+      <input autoFocus name="title" placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
+      {kind === 'document' && <label>Import Markdown<input type="file" accept=".md,.markdown,text/markdown" onChange={async e => {
+        const file = e.target.files?.[0]
+        const form = e.target.form!
+        if (!file) return
+        if (file.size > 3000000) return setError('Choose a smaller Markdown file.')
+        setBusy(true)
+        let text
+        try {
+          text = await file.text()
+        } catch {
+          return setError('Could not read this file.')
+        } finally {
+          setBusy(false)
+        }
+        if (text.length > 1500000) return setError('Keep documents under 1,500,000 characters.')
+        const title = form.elements.namedItem('title') as HTMLInputElement
+        const body = form.elements.namedItem('body') as HTMLTextAreaElement
+        if (body.value && !confirm('Replace the draft with this file?')) return
+        title.value ||= file.name.slice(0, 140)
+        body.value = text
+        setError('')
+      }}/></label>}
+      <textarea name="body" rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
+        maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
+      {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
+      {error && <span className="error">{error}</span>}
+      <LoopIn board={board}/>
+      <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
+    </fieldset>
   </form>
 }
+
+const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper }
 
 export function Thread({ base, board, id, member, version, back, edit, inbox }: {
   base: string; board: Board; id: number; member: number; version: number; inbox: boolean; back: () => void; edit: () => void
 }) {
-  const [thread, setThread] = useState<{ item: Topic; replies: Reply[] }>()
+  const [draft, setDraft, clear] = useDraft(member + base + '/threads/' + id)
+  const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[] }>()
   const [retry, setRetry] = useState(0)
+  const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    function refresh() { setRetry(r => r + 1) }
+    window.addEventListener('reactions:' + id, refresh)
+    return () => window.removeEventListener('reactions:' + id, refresh)
+  }, [id])
   useEffect(() => {
     let active = true
     setLoadError('')
@@ -190,18 +323,73 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
     setError('')
     try {
       await request(base + ('state' in data ? '/decide' : '/replies'), { topic: id, ...data })
-      form?.reset()
+      if (form) {
+        clear()
+        form.reset()
+      }
+      setRetry(r => r + 1)
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
+  const byReply = Object.groupBy(thread?.reactions ?? [], r => r.reply)
+  function reactionBar(reply: number) {
+    return <div className="reactions">
+      {reactions.map(kind => {
+        const Icon = reactionIcons[kind]
+        const people = byReply[reply]?.filter(r => r.kind === kind) || []
+        const active = people.some(r => r.member === member)
+        const names = people.map(r => board.members.find(m => m.id === r.member)?.name).join(', ')
+        const label = names ? kind + ' · ' + names : kind
+        return <button type="button" key={kind} title={label} aria-label={label} aria-pressed={active}
+          onClick={async () => {
+            try {
+              await request(base + '/reactions', { topic: id, reply, kind, active: !active })
+              setRetry(r => r + 1)
+            } catch (e) { setError((e as Error).message) }
+          }}><Icon/>{people.length || null}</button>
+      })}
+    </div>
+  }
   const item = thread?.item
+  const updated = item?.updated
+  const last = thread?.replies.at(-1)?.id ?? 0
+  useEffect(() => {
+    if (!updated) return
+    function seen() {
+      if (document.hidden) return
+      document.removeEventListener('visibilitychange', seen)
+      request(base + '/seen', { topic: id, updated, reply: last }).catch(e => setError(e.message))
+    }
+    document.addEventListener('visibilitychange', seen)
+    seen()
+    return () => document.removeEventListener('visibilitychange', seen)
+  }, [base, id, updated, last])
   return <article>
-    <button className="back" onClick={back}><ArrowLeft/>Back to feed</button>
+    <div className="back">
+      <button onClick={back} aria-label="Back to feed"><ArrowLeft/>Back</button>
+      {item && <button className="push" aria-pressed={item.following} disabled={busy}
+        title={item.following ? 'Stop following this thread' : 'Keep this thread in your inbox without waking agents'}
+        onClick={async () => {
+          setBusy(true)
+          try {
+            await request(base + '/follow', { topic: id, following: !item.following })
+            setRetry(r => r + 1)
+          } catch (e) { setError((e as Error).message) }
+          setBusy(false)
+        }}>{item.following ? <><BellRing/>Following</> : <><Bell/>Follow</>}</button>}
+      <button aria-live="polite" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(location.href)
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1800)
+        } catch { setError('Couldn’t copy. Copy the address from your browser instead.') }
+      }}>{copied ? <Check/> : <Link2/>}{copied ? 'Copied' : 'Copy link'}</button>
+    </div>
     {loadError && <p className="error" role="alert">{loadError} <button onClick={() => setRetry(r => r + 1)}>Retry</button></p>}
     {!item && !loadError && <p role="status">Loading discussion…</p>}
     {error && <p className="error">{error}</p>}
     {item && <>
-      <Meta item={item} board={board}/>
+      <Meta item={item} board={board} member={member}/>
       {inbox && item.loopIn.includes(member) && item.recipient !== member &&
         <button className="secondary" onClick={async () => {
           try {
@@ -209,7 +397,7 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
             back()
           } catch (e) { setError((e as Error).message) }
         }}>Dismiss inbox copy</button>}
-      <h1>{item.title}</h1>
+      <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'document' ? <>
         <div className="inline">
@@ -224,6 +412,7 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
         </div>
         <DocumentBody body={item.body}/>
       </> : item.kind === 'transcript' ? <p>{item.body}</p> : item.body && <PostBody body={item.body}/>}
+      {reactionBar(0)}
       {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}
       <div className="inline">
         {item.kind === 'proposal' && item.state === 'open' && <>
@@ -234,17 +423,22 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
         {item.kind === 'question' && item.member === member && item.state === 'open' &&
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
+      {questionAction(item, member) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
       {thread?.replies.map(r => <div className="reply" key={r.id}>
-        <Byline author={r} board={board} time={r.created}/><PostBody body={r.body}/>
+        <Byline author={r} board={board} time={r.created}/>
+        <PostBody body={r.body}/>
+        {reactionBar(r.id)}
       </div>)}
       <form className="reply" onKeyDown={sendShortcut} onSubmit={e => {
         e.preventDefault()
+        if (busy || !draft.text.trim()) return
         const data = new FormData(e.currentTarget)
-        void send({ body: String(data.get('body')), loopIn: data.getAll('loopIn').map(Number) }, e.currentTarget)
+        const loopIn = [...new Set([...draft.mentions, ...data.getAll('loopIn').map(Number)])]
+        void send({ body: draft.text, loopIn }, e.currentTarget)
       }}>
-        <textarea name="body" readOnly={busy} required maxLength={8000} rows={3} placeholder="Write a reply…"/>
+        <MessageInput board={board} member={member} draft={draft} change={setDraft} busy={busy}/>
         <LoopIn board={board}/>
-        <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
+        <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || !draft.text.trim()}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>
     </>}
   </article>

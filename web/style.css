@@ -74,6 +74,9 @@ input::placeholder, textarea::placeholder { color: #a1a8a1 }
 .eyebrow, .navlabel { font-size: 11px; font-weight: 630; letter-spacing: .105em; text-transform: uppercase }
 .entrance .primary { padding: 12px; font-size: 15px; margin-top: 4px }
 .entrance input { padding: 12px }
+.join-help { border-top: 1px solid var(--line); padding-top: 18px }
+.join-help p { margin-top: 5px; font-size: 13px }
+.join-help code { color: #ffad79 }
 .shell { height: 100dvh; display: grid; grid-template-columns: 232px minmax(0, 1fr) clamp(260px, 21vw, 320px) }
 .shell > * { overflow-y: auto }
 nav { background: #131514; border-right: 1px solid var(--line); color: #cdcfc9; padding: 21px 13px 0; display: flex; flex-direction: column }
@@ -140,7 +143,7 @@ kbd { font-size: 11px; border: 1px solid var(--border); padding: 2px 5px; border
   display: flex; align-items: flex-start; flex-direction: column; gap: 4px; position: relative;
   margin: 0 -12px; width: calc(100% + 24px); padding: 12px 12px 12px 62px; border-radius: 6px;
 }
-.row:hover, .row:focus-visible { background: var(--panel) }
+.row:hover, .row:focus-within, .row:has([aria-current]) { background: var(--panel) }
 .row .byline .avatar { position: absolute; top: 13px; left: 12px; width: 38px; height: 38px; font-size: 16px; border-radius: 9px }
 .row .byline .avatar svg { width: 20px; height: 20px }
 .row .byline strong { color: var(--text); font-size: 15px; font-weight: 635 }
@@ -171,12 +174,12 @@ aside { background: var(--panel); border-left: 1px solid var(--line); padding: 2
 .shell.split { grid-template-columns: 232px minmax(0,1fr) clamp(350px,34vw,600px) }
 .thread { padding: 0 20px 22px }
 .thread h1 { font-size: 21px }
-.thread .back { position: sticky; top: 0; padding: 15px 0; width: 100%; background: var(--panel); margin-bottom: 10px }
+.thread .back { z-index: 1; position: sticky; top: 0; padding: 15px 0; width: 100%; background: var(--panel); margin-bottom: 10px }
 .thread article { padding-top: 0 }
 .thread form.reply { position: sticky; bottom: 0; background: var(--panel); padding: 12px 0; gap: 8px }
-aside h3 { display: flex; align-items: center; justify-content: space-between; font-size: 15px; margin-bottom: 14px }
-aside h3:not(:first-child) { border-top: 1px solid var(--line); padding-top: 15px; margin: 21px 0 9px }
-aside h3 button, .person > svg { color: var(--muted) }
+aside > h3 { display: flex; align-items: center; justify-content: space-between; font-size: 15px; margin-bottom: 14px }
+aside > h3:not(:first-child) { border-top: 1px solid var(--line); padding-top: 15px; margin: 21px 0 9px }
+aside > h3 button, .person > svg { color: var(--muted) }
 .stat, .person, .task { padding: 9px 7px; width: 100%; font-weight: 430; font-size: 13px; gap: 10px }
 .stat b { background: var(--line); min-width: 21px; border-radius: 5px; text-align: center; padding: 1px 5px }
 .stat svg { color: var(--muted) }
@@ -189,7 +192,7 @@ aside h3 button, .person > svg { color: var(--muted) }
 .connect button { font-weight: 580; gap: 5px }
 .connect button svg { width: 14px }
 article { padding-top: 26px; overflow-wrap: anywhere }
-.back { margin-bottom: 26px; color: var(--muted) }
+.back { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 26px; color: var(--muted) }
 article h1 { margin: 12px 0 17px }
 article p { white-space: pre-wrap; font-size: 15px; line-height: 1.72; margin: 16px 0; color: #d6dbd5 }
 article > .inline { margin-top: 20px; flex-wrap: wrap }
@@ -237,7 +240,7 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
   .scrim { position: fixed; inset: 0; background: #0009; z-index: 2; border-radius: 0 }
   nav.show { display: flex; position: fixed; inset: 0 auto 0 0; width: 245px; z-index: 3 }
   header { gap: 12px; padding: 14px 16px }
-  .feedtitle { padding: 23px 0 18px }
+  .feedtitle { padding: 18px var(--gutter) }
   .search input { font-size: 13px }
   .primary { padding: 9px 10px }
   .modal { padding: 23px 18px }
@@ -266,3 +269,70 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .post :is(h1, h2) { font-size: 17px; letter-spacing: -.02em }
 .post :is(h3, h4, h5, h6) { font-size: 15px }
 article p.pending { margin: 8px 0 }
+.count { margin-left: auto; background: var(--accent); color: var(--canvas); padding: 1px 7px; border-radius: 12px; font-size: 12px; font-weight: 650 }
+.unread { position: absolute; left: 1px; top: 28px; background: var(--accent); width: 7px; height: 7px; border-radius: 50% }
+.meta .attention { color: #ffad79 }
+.meta .waiting { color: var(--muted) }
+article .review { border-left: 2px solid var(--accent); padding-left: 10px; font-size: 13px }
+.row > * { max-width: 100% }
+.row .replies::after { content: ''; position: absolute; inset: 0; border-radius: 6px }
+.row .replies:focus-visible::after { outline: 2px solid var(--accent) }
+.row:has([aria-current]) { box-shadow: inset 2px 0 var(--accent) }
+.row.grouped { padding-block: 5px }
+.row.grouped > time { position: absolute; left: 12px; width: 38px; text-align: center; top: 8px }
+.grouped .unread { top: 13px }
+.markdown strong { color: var(--text); font-weight: 660 }
+.markdown :not(pre) > code { background: #ffffff0d; border: 1px solid var(--line); padding: 0 .25em; border-radius: 4px }
+.markdown pre { border-radius: 7px; white-space: pre }
+form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 16px }
+.notice a, .notice button { color: inherit; text-decoration: underline }
+.search { display: flex; position: relative; margin-right: auto }
+.suggestions { position: absolute; z-index: 2; top: calc(100% + 7px); left: 0; width: max(100%, 220px); max-height: 45dvh; overflow: auto; border: 1px solid var(--border); background: var(--panel); padding: 6px; border-radius: 9px; box-shadow: 0 12px 32px #0005 }
+.suggestions small { display: block; padding: 5px 9px }
+.suggestions button { width: 100%; color: var(--text); padding: 9px; overflow-wrap: anywhere }
+.suggestions button:hover { background: var(--hover) }
+.suggestions [aria-selected=true] { background: #ff693d24; color: #ffb89e }
+.collapse { padding: 6px; color: var(--muted) }
+.collapse:hover { background: var(--hover) }
+@media (min-width: 721px) {
+  .collapsed nav { display: none }
+  .shell.collapsed { grid-template-columns: minmax(0, 1fr) clamp(260px, 21vw, 320px) }
+  .shell.collapsed.split { grid-template-columns: minmax(0,1fr) clamp(350px,34vw,600px) }
+}
+@media (min-width: 721px) and (max-width: 990px) {
+  .shell.collapsed, .shell.collapsed.split { grid-template-columns: minmax(0,1fr) }
+}
+@media (max-width: 720px) {
+  .collapse { display: none }
+  .search input, textarea, .messagebox textarea, .entrance input { font-size: 16px }
+  .search { gap: 5px }
+  nav button { min-height: 40px }
+}
+header > button { flex: none }
+.back { flex-wrap: wrap; font-size: 13px }
+.back [aria-pressed=true] { color: #ffad79 }
+@media (max-width: 400px) {
+  .back { gap: 7px }
+  .back button { gap: 4px }
+  .thread { padding-inline: 14px }
+}
+.reactions { display: flex; gap: 5px; margin-top: 10px }
+.reactions button { color: var(--muted); gap: 5px; padding: 6px 8px; border: 1px solid transparent; font-size: 12px }
+.reactions svg { width: 15px; height: 15px }
+.reactions button:hover { background: var(--hover); color: var(--text) }
+.reactions [aria-pressed=true] { background: #ff693d18; color: #ffb89e; border-color: #ff693d66 }
+.reactions + .inline:empty { display: none }
+.row.chat { padding-right: 76px; min-height: 38px }
+.row.chat h3 { font-weight: 430 }
+.chat .replies { position: absolute; inset: 0; justify-content: flex-end; align-items: flex-start; margin: 0; padding: 11px 12px }
+.chat.grouped .replies { padding-top: 8px }
+.chat .replies:hover > svg, .chat .replies:focus-visible > svg { color: var(--accent) }
+@media (hover: hover) {
+  .chat:not(:hover,:focus-within) .replies { color: var(--muted) }
+}
+.entry { position: relative }
+.entry textarea { display: block }
+.entry .suggestions { top: auto; bottom: calc(100% + 5px); max-height: 30dvh }
+.mention { font-size: 12px; padding: 4px 8px; background: var(--control); width: fit-content; color: #86c7f7; overflow-wrap: anywhere }
+.mention svg { width: 14px; height: 14px }
+.mentions { display: flex; flex-wrap: wrap; gap: 5px; max-height: 14dvh; overflow: auto }
