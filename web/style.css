@@ -260,3 +260,9 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .markdown pre { overflow-x: auto; padding: 12px; background: var(--control) }
 .markdown code { color: #efc5ab; font-size: .9em }
 .markdown blockquote { margin: 10px 0; border-left: 3px solid var(--border); padding-left: 14px }
+.post { max-height: none; overflow: visible; padding: 0; font-size: 15px; color: #d6dbd5 }
+.post :is(ul, ol) { padding-left: 22px }
+.post table { display: block; max-width: 100%; overflow-x: auto }
+.post :is(h1, h2) { font-size: 17px; letter-spacing: -.02em }
+.post :is(h3, h4, h5, h6) { font-size: 15px }
+article p.pending { margin: 8px 0 }

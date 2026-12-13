@@ -1,13 +1,27 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Download, History } from 'lucide-react'
 import { skillVersion, type Guide, type GuideSettings, type Person } from '../model.ts'
 import skill from '../skills/gossip/SKILL.md?raw'
 import { request } from './account.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
+// If the Markdown chunk fails to load, posts and previews stay as their raw text instead of taking the feed down.
+type Body = ComponentType<{ body: string }>
+const RawPost: Body = ({ body }) => <p className="pending">{body}</p>
+const RawPreview: Body = ({ body }) => body
+const Post = lazy<Body>(() => import('./markdown.tsx').then(m => ({ default: m.Post }), () => ({ default: RawPost })))
+const Preview = lazy<Body>(() => import('./markdown.tsx').then(m => ({ default: m.Preview }), () => ({ default: RawPreview })))
 
 export function DocumentBody({ body }: { body: string }) {
   return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown body={body}/></Suspense>
+}
+
+export function PostBody({ body }: { body: string }) {
+  return <Suspense fallback={<RawPost body={body}/>}><Post body={body}/></Suspense>
+}
+
+export function PostPreview({ body }: { body: string }) {
+  return <Suspense fallback={body}><Preview body={body}/></Suspense>
 }
 
 export function Editor({ path, members, agents, channels, topic, close }: {

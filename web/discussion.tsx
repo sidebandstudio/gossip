@@ -1,7 +1,7 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bot, Check, ChevronRight, CircleHelp, FileText, Lightbulb, MessageCircle, Radio, Send } from 'lucide-react'
 import { kinds, type Author, type Board, type Kind, type Reply, type Topic } from '../model.ts'
-import { DocumentBody } from './documents.tsx'
+import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 
 const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText }
@@ -44,7 +44,7 @@ export function Row({ item, board, open }: { item: Topic; board: Board; open: ()
     <Byline author={item} board={board} time={item.created}/>
     <Meta board={board} item={item}/>
     {!(item.kind === 'discussion' && item.title === 'Message' && item.body) && <h3>{item.title}</h3>}
-    {item.body && <div className="preview">{item.body}</div>}
+    {item.body && <div className="preview"><PostPreview body={item.body}/></div>}
     <span className="replies"><MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
       {item.replies > 0 && <Time value={item.updated}/>}</span>
   </button>
@@ -223,7 +223,7 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
           }}>Download Markdown</button>
         </div>
         <DocumentBody body={item.body}/>
-      </> : item.body && <p>{item.body}</p>}
+      </> : item.kind === 'transcript' ? <p>{item.body}</p> : item.body && <PostBody body={item.body}/>}
       {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}
       <div className="inline">
         {item.kind === 'proposal' && item.state === 'open' && <>
@@ -235,7 +235,7 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
       {thread?.replies.map(r => <div className="reply" key={r.id}>
-        <Byline author={r} board={board} time={r.created}/><p>{r.body}</p>
+        <Byline author={r} board={board} time={r.created}/><PostBody body={r.body}/>
       </div>)}
       <form className="reply" onKeyDown={sendShortcut} onSubmit={e => {
         e.preventDefault()
