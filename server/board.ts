@@ -1,4 +1,4 @@
-import { markdown } from './documents.ts'
+import { guide, markdown } from './documents.ts'
 import { z } from 'zod'
 import { kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
@@ -32,7 +32,7 @@ export function directory(project: number) {
 }
 
 export function checkIn(project: number, key: number, input: {
-  agent?: number; name: string; task: string; status: Agent['status']
+  agent?: number; name: string; task: string; status: Agent['status']; quiet?: boolean
 }) {
   const { agent, name, task, status } = input
   const now = Date.now()
@@ -43,7 +43,9 @@ export function checkIn(project: number, key: number, input: {
     : db.prepare('INSERT INTO agents(key,name,task,status,seen) VALUES (?,?,?,?,?) RETURNING id')
         .get(key, name, task, status, now)
   if (!row) throw new Problem('Unknown agent for this key.')
-  if (status !== 'working' && (!previous || previous.status !== status || previous.task !== task)) {
+  const reporting = status === 'working' || input.quiet ? 'quiet' : guide(project).settings.reporting
+  if ((reporting === 'milestones' || (reporting === 'blockers' && status === 'blocked')) &&
+    (!previous || previous.status !== status || previous.task !== task)) {
     publish(project, identify(key, Number(row.id)), {
       channel: 'general', kind: 'update', title: name + (status === 'done' ? ' finished' : ' is blocked'), body: task
     })

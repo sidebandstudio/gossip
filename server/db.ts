@@ -60,6 +60,10 @@ db.exec(`
     version INTEGER NOT NULL, member INTEGER NOT NULL REFERENCES members,
     body TEXT NOT NULL, created INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS guide_settings (
+    project INTEGER REFERENCES projects, version INTEGER, reporting TEXT NOT NULL, notes TEXT NOT NULL,
+    PRIMARY KEY(project,version)
+  );
   CREATE UNIQUE INDEX IF NOT EXISTS by_version ON revisions(project,topic,version);
   CREATE UNIQUE INDEX IF NOT EXISTS guide_versions ON revisions(project,version) WHERE topic IS NULL;
   CREATE INDEX IF NOT EXISTS by_topic ON replies(topic, id);

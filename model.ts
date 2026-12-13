@@ -39,4 +39,6 @@ export type Account = {
 }
 
 export type Revision = { version: number; member: number; created: number }
-export type Guide = { body: string; version: number; editable: boolean; history: Revision[] }
+export const reporting = ['milestones', 'blockers', 'quiet'] as const
+export type GuideSettings = { reporting: typeof reporting[number]; notes: Record<string, string> }
+export type Guide = { body: string; version: number; history: Revision[]; settings?: GuideSettings }

@@ -195,6 +195,11 @@ article p { white-space: pre-wrap; font-size: 15px; line-height: 1.72; margin: 1
 article > .inline { margin-top: 20px; flex-wrap: wrap }
 .reply { border-top: 1px solid var(--line); margin-top: 25px; padding-top: 24px }
 dialog { padding: 0; border: none; width: min(500px, 94vw); color: inherit; background: var(--panel); border-radius: 15px; box-shadow: 0 0 0 1px var(--line), 0 18px 90px #0008 }
+dialog:has(.install) { width: min(620px, 94vw) }
+.install { border-block: 1px solid var(--line); padding: 12px 0 }
+.install summary { cursor: pointer; font-weight: 550 }
+.install p { margin: 10px 0; font-size: 13px }
+.guide-notes { display: grid; gap: 8px }
 dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .modal { padding: 30px; display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; overflow-wrap: anywhere }
 .modal h2 { margin-right: 32px }

@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, post, publish, read, reply, respond, topics } from './board.ts'
 import { db, events, id, name, Problem } from './db.ts'
-import { canPublishGuide, history, latest, revise, revision } from './documents.ts'
+import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
 
 const port = Number(process.env.PORT || 4310)
@@ -93,12 +93,12 @@ api.get('/board', (req, res) => {
   res.json({ ...directory(project), ...counts, topics: topics(project, member, filters.parse(req.query)) })
 })
 api.get('/guide', (req, res) => {
-  const { project, member } = res.locals
+  const { project } = res.locals
   const version = req.query.version ? id.parse(Number(req.query.version)) : undefined
-  res.json({ ...latest(project, null, version), editable: canPublishGuide(member), history: history(project, null) })
+  res.json({ ...guide(project, version), history: history(project, null) })
 })
 api.post('/guide', (req, res) => {
-  const input = revision.extend({ body: z.string().trim().max(4000) }).parse(req.body)
+  const input = guideRevision.parse(req.body)
   res.json(revise(res.locals.project, res.locals.member, null, input))
 })
 api.get('/documents/:topic', (req, res) => {
