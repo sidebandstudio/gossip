@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
-import { keyScopes, reactions } from '../model.ts'
+import { keyScopes, reactions, wallCase, wallReactions, type Topic } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
+import { channel, decide, directory, filters, fullChannelPage, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { origin } from './links.ts'
@@ -89,7 +89,7 @@ api.get('/board', (req, res) => {
     count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
   const query = filters.parse(req.query)
   const rows = topics(project, member, query)
-  const reactions = query.channel && query.view === 'all' && !query.q && !query.before
+  const reactions = fullChannelPage(query)
     ? Object.groupBy(db.prepare(`SELECT topic,reply,member,kind FROM reactions
         WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
     : undefined
@@ -137,11 +137,15 @@ api.get('/threads/:topic', (req, res) => {
 api.post('/reactions', (req, res) => {
   const { project, member } = res.locals
   const { topic, reply, kind, active } = z.object({
-    topic: id, reply: id.or(z.literal(0)), kind: z.enum(reactions), active: z.boolean()
+    topic: id, reply: id.or(z.literal(0)), kind: z.enum([...reactions, ...wallReactions]), active: z.boolean()
   }).parse(req.body)
-  const exists = db.prepare(`SELECT 1 FROM topics WHERE project=? AND id=?
-    AND (?=0 OR EXISTS (SELECT 1 FROM replies WHERE topic=topics.id AND id=?))`).get(project, topic, reply, reply)
-  if (!exists) throw new Problem('Message not found.', 404)
+  const item = db.prepare(`SELECT kind,channel,title FROM topics WHERE project=? AND id=?
+    AND (?=0 OR EXISTS (SELECT 1 FROM replies WHERE topic=topics.id AND id=?))`)
+    .get(project, topic, reply, reply) as Pick<Topic, 'kind' | 'channel' | 'title'> | undefined
+  if (!item) throw new Problem('Message not found.', 404)
+  if (wallReactions.some(value => value === kind) && (reply || !wallCase(item))) {
+    throw new Problem('This reaction is only available on posters.')
+  }
   const result = db.prepare(active ? 'INSERT OR IGNORE INTO reactions VALUES (?,?,?,?)'
     : 'DELETE FROM reactions WHERE topic=? AND reply=? AND member=? AND kind=?').run(topic, reply, member, kind)
   if (result.changes) {

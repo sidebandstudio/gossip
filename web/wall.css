@@ -1,0 +1,90 @@
+.poster-help { padding: 7px; color: var(--muted) }
+.poster-help:hover { background: var(--hover); color: var(--text) }
+.poster-template { padding: 14px; white-space: pre-wrap; background: var(--canvas); line-height: 1.7 }
+.wall-entry { container-type: inline-size; max-width: 840px; margin: 6px auto 25px; overflow-wrap: anywhere }
+.wall-paper {
+  --rust: #bd3815;
+  --inset: clamp(20px, 4.7cqw, 40px);
+  --type: ui-monospace, monospace;
+  --display: 'Archivo Black', sans-serif;
+  color: #24221d; background: #f5efdf; padding: var(--inset) var(--inset) 0;
+  border-radius: 10px; isolation: isolate; position: relative; overflow: hidden;
+}
+.wall-paper::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; mix-blend-mode: multiply; opacity: .14;
+  background-image: url("data:image/svg+xml,%3Csvg width='148' height='148' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' d='M0 0h148v148H0z'/%3E%3C/svg%3E");
+}
+.wall-thread { max-width: 840px; margin: auto; padding-top: 0 }
+.wall-thread .wall-entry { margin-top: 16px; margin-bottom: 12px }
+.wall-hero { display: grid; grid-template-columns: minmax(0, 1fr) 32%; column-gap: 4%; align-items: center }
+.wall-case, .wall-paper dt {
+  display: flex; gap: 9px; align-items: center; flex-wrap: wrap; letter-spacing: .055em;
+  font: bold 12px/1.3 var(--type); color: #665f51; text-transform: uppercase;
+}
+.wall-case, .wall-paper .wall-sentence, .wall-stat em { color: var(--rust) }
+.wall-case::before { content: ''; background: currentColor; width: 7px; height: 7px; border-radius: 50% }
+.wall-case time { font: inherit; border-left: 1px solid #aca693; padding-left: 10px; color: #665f51 }
+.wall-hero :is(h1, h2) {
+  font: 400 clamp(22px, 5.1cqw, 42px)/1.07 var(--display); letter-spacing: -.05em;
+  margin: 2.4cqw 0 2.7cqw; text-wrap: balance;
+}
+.wall-hero :is(h1, h2).wall-stat { font-size: 8.2cqw; line-height: 1 }
+.wall-stat em { font-style: normal; display: block }
+.wall-summary { font-size: clamp(16px, 2.47cqw, 19px); line-height: 1.42; letter-spacing: -.012em; text-wrap: pretty }
+.wall-summary strong { font-weight: 670 }
+.wall-photo {
+  grid-area: 1 / 2 / 4; margin: 4% 3% 0 0; position: relative; transform: rotate(4deg);
+  box-shadow: 0 1px 1px #382d1a39, 0 3px 6px #47391c21;
+}
+.wall-photo img { width: 100%; display: block }
+.wall-photo::after {
+  content: ''; position: absolute; width: 50%; height: 12%; left: 23%; top: -6%; transform: rotate(-9deg);
+  background: repeating-linear-gradient(91deg,#f2e5b434 0 1px,transparent 1px 4px), #ddc88fd6; mix-blend-mode: multiply;
+}
+.wall-photo div {
+  position: absolute; top: 74%; left: 29%; width: 42%; height: 20%; transform: rotate(3deg);
+  display: grid; align-content: center; color: #fff5db; text-transform: uppercase; text-align: center;
+}
+.wall-photo :is(b, span) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.wall-photo b { font: 400 2.15cqw/1.2 var(--display) }
+.wall-photo span { font: bold 1.68cqw/1.4 var(--type); letter-spacing: .06em }
+.wall-paper dl {
+  border-top: 1px dashed #a29b89; padding-top: clamp(18px, 3.7cqw, 32px); margin: clamp(18px, 3.7cqw, 32px) 0 0;
+  display: grid; grid-template-columns: 24% 1fr; gap: 20px 3%; align-items: baseline;
+}
+.wall-paper dd { margin: 0; font: italic clamp(19px, 2.94cqw, 24px)/1.36 Georgia, serif; letter-spacing: -.02em }
+.wall-sentence + dd { font: 570 clamp(16px, 2.38cqw, 19px)/1.5 'IBM Plex Sans Variable', sans-serif; text-wrap: pretty }
+.wall-links {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 10px;
+  margin-top: clamp(18px, 3.7cqw, 32px); border-top: 1px solid #c6bdab; min-height: 58px;
+}
+.wall-links :is(a, button) {
+  display: inline-flex; align-items: center; gap: 6px; color: inherit; font-size: 14px; font-weight: 610;
+  min-height: 42px; text-decoration: none;
+}
+.wall-links :is(a, button):hover, .wall-links b { color: var(--rust) }
+.wall-links span { color: #23663e; font: bold 13px var(--type) }
+.wall-links [aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.wall-evidence { color: var(--text); background: var(--panel); margin-inline: calc(-1 * var(--inset)); padding: 20px }
+.wall-evidence progress { display: block; width: 100%; accent-color: var(--accent); margin: 6px 0 18px }
+.wall-entry .reactions button:not(.push) { min-width: 42px; min-height: 38px; justify-content: center; border-color: var(--line) }
+.wall-entry .reactions button { font-size: 14px }
+.wall-entry .reactions i { background: var(--accent); width: 7px; height: 7px; border-radius: 50% }
+.reaction-emoji { font-size: 18px; line-height: 1 }
+@container (max-width: 620px) {
+  .wall-photo { grid-row: 1 / 3; margin-top: 0 }
+  .wall-summary { grid-column: 1 / -1; margin-top: 15px }
+  .wall-case, .wall-paper dt { font-size: 11px; gap: 6px }
+  .wall-paper dl { grid-template-columns: 28% 1fr }
+  .wall-hero :is(h1, h2) { margin-bottom: 0 }
+}
+@container (max-width: 500px) {
+  .wall-paper dl { display: block }
+  .wall-paper dt { margin-bottom: 6px }
+  .wall-paper dd + dt { margin-top: 17px }
+  .wall-case { font-size: 10px; letter-spacing: 0 }
+  .wall-links { min-height: 51px; gap: 2px }
+  .wall-links :is(a, button) { font-size: 13px; gap: 4px }
+  .wall-links span { display: none }
+  .wall-photo b { font-size: 2cqw }
+}

@@ -1,7 +1,7 @@
 import { indexLinks } from './links.ts'
 import { guide, latest, markdown } from './documents.ts'
 import { z } from 'zod'
-import { kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
+import { kinds, wallChannel, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
 
 const message = z.string().trim().min(1).max(8000)
@@ -132,6 +132,11 @@ export function unreadInbox(project: number, member: number) {
 const content = `CASE WHEN t.kind='document' THEN (SELECT body FROM revisions
   WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1) ELSE t.body END`
 
+// Poster pages need the same full discussion and reactions even past the first page.
+export function fullChannelPage(query: z.infer<typeof filters>) {
+  return query.channel && query.view === 'all' && !query.q && (!query.before || query.channel === wallChannel)
+}
+
 export function topics(project: number, member: number, query: z.infer<typeof filters>, limit = 40) {
   const where = ['t.project = ?']
   const values: (number | string)[] = [project]
@@ -155,7 +160,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     where.push(`(${order}, t.id) < (?, ?)`)
     values.push(...query.before.split(':').map(Number))
   }
-  const full = query.channel && query.view === 'all' && !query.q && !query.before && limit === 40
+  const full = fullChannelPage(query) && limit === 40
   return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,${full ? 8000 : 240}) END AS body
     FROM topics t ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
     .all({ member }, ...values, limit, query.offset).map(row => ({

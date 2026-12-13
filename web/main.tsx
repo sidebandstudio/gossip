@@ -1,11 +1,12 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, X } from 'lucide-react'
-import type { Account, Agent, Board, Kind, Topic } from '../model.ts'
+import { wallChannel, type Account, type Agent, type Board, type Kind, type Topic } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
 import { Areas, NewWork, WorkBoard } from './board.tsx'
+import { PosterHelp } from './wall.tsx'
 import illustration from './conversation.svg'
 import '@fontsource-variable/ibm-plex-sans'
 import './style.css'
@@ -42,7 +43,7 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
-type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas'
+type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters'
 
 const initial = new URLSearchParams(location.search)
 
@@ -93,6 +94,7 @@ function Workspace({ account }: { account: Account }) {
   const initialView = start.get('view') as View
   const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : 'all')
   const [channel, setChannel] = useState(initial.get('channel') || '')
+  const [messages, setMessages] = useState(initial.get('layout') === 'messages')
   const [search, setSearch] = useState('')
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1)
@@ -104,26 +106,31 @@ function Workspace({ account }: { account: Account }) {
   const [kind, setKind] = useState<Kind>('discussion')
   const [to, setTo] = useState('')
   const [topic, setTopic] = useState(Number(initial.get('topic')) || 0)
+  const [replyTo, setReplyTo] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [behind, setBehind] = useState<number>()
-  const chat = !!channel && view === 'all' && !search && !before
+  const wall = channel === wallChannel
+  const posters = wall && !messages && view === 'all' && !search
+  const chat = !!channel && view === 'all' && !search && !before && !posters
 
   useEffect(() => {
     const params = new URLSearchParams({ project: String(project.id) })
     if (channel) params.set('channel', channel)
+    if (wall && messages) params.set('layout', 'messages')
     if (view !== 'all') params.set('view', view)
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
     const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#reply-\d+$/.test(location.hash) ? location.hash : ''
-    history.replaceState({ channel, view, topic, search, pages }, '', '?' + params + hash)
-  }, [project.id, channel, view, topic, dialog, search, pages])
+    history.replaceState({ channel, view, topic, search, pages, messages }, '', '?' + params + hash)
+  }, [project.id, channel, view, topic, dialog, search, pages, wall, messages])
 
   useEffect(() => {
     const restore = ({ state }: PopStateEvent) => {
       if (!state) return
       setChannel(state.channel)
+      setMessages(!!state.messages)
       setView(state.view)
       setTopic(state.topic)
       setSearch(state.search)
@@ -192,7 +199,7 @@ function Workspace({ account }: { account: Account }) {
     follow.current = true
     setBehind(undefined)
     column.current?.scrollTo(0, 0)
-  }, [view, channel, search, before])
+  }, [view, channel, search, before, posters])
   useEffect(() => {
     const el = column.current
     if (!chat || !el) return
@@ -206,10 +213,11 @@ function Workspace({ account }: { account: Account }) {
     return () => observer.disconnect()
   }, [chat, board])
 
-  function navigate(next: View, room = '') {
+  function navigate(next: View, room = '', showMessages = false) {
     if (view !== next || channel !== room) setBoard(undefined)
     setSuggesting(false)
     setChannel(room)
+    setMessages(showMessages)
     setView(next)
     setSearch('')
     setTopic(0)
@@ -217,9 +225,10 @@ function Workspace({ account }: { account: Account }) {
     setMenu(false)
     setError('')
   }
-  function openThread(id: number) {
+  function openThread(id: number, reply = false) {
     if (id === topic) return
     history.pushState(null, '')
+    setReplyTo(reply ? id : 0)
     setTopic(id)
   }
   function changeSearch(value: string) {
@@ -327,10 +336,11 @@ function Workspace({ account }: { account: Account }) {
       setVersion(v => v + 1)
     }}>Reconnect</button>
   </div>
-  const detail = topic > 0 && board && <Thread inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
+  const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
+    inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
     live={version} member={user.id} edit={() => setDialog('edit')}
     back={() => setTopic(0)} backLabel={view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
-  const split = !!detail && view !== 'documents' && view !== 'board' && !search
+  const split = !!detail && !posters && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search
   return <div className={'shell' + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
@@ -429,11 +439,14 @@ function Workspace({ account }: { account: Account }) {
       {detail && !split ? <div className="content">{detail}</div> : <>
           <div className="feedtitle">
             <h1>{search ? 'Search results' : channel ? '# ' + channel : views[view].label}</h1>
+            {wall && !search && <button className="poster-help" aria-label="How to nominate an agent"
+              title="How to nominate an agent" onClick={() => setDialog('posters')}><CircleHelp/></button>}
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
           </div>
           {channel && <div className="tabs">
-            <button aria-pressed={view === 'all'} onClick={() => navigate('all', channel)}>Messages</button>
+            {wall && <button aria-pressed={posters} onClick={() => navigate('all', channel)}>Posters</button>}
+            <button aria-pressed={view === 'all' && !posters} onClick={() => navigate('all', channel, wall)}>Messages</button>
             <button aria-pressed={view === 'documents'} onClick={() => navigate('documents', channel)}>Documents</button>
           </div>}
           <div className="content" ref={column} onScroll={e => {
@@ -463,7 +476,9 @@ function Workspace({ account }: { account: Account }) {
               </>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
               {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row base={base}
-                channel={chat} previous={items[index - 1]} regroup={index % 5 === 0} selected={topic === item.id} member={user.id} item={item} board={board} open={() => openThread(item.id)} key={item.id}/>)}
+                posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
+                selected={topic === item.id} member={user.id} item={item} board={board}
+                open={() => openThread(item.id, posters && !item.replies)} key={item.id}/>)}
               {!board.topics.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : 'Nothing here yet'}</h2>
@@ -500,6 +515,7 @@ function Workspace({ account }: { account: Account }) {
     </aside>}
     {dialog && <Modal key={dialog} close={() => { setDialog(undefined); setError('') }}>
       {sessionNotice}
+      {dialog === 'posters' && <PosterHelp/>}
       {dialog === 'compose' && board && <Compose member={user.id} base={base} board={board} channel={channel} initial={kind} to={to}
         onPost={id => { openThread(id); setDialog(undefined) }}/>}
       {(dialog === 'guide' || dialog === 'edit') && <Editor member={user.id} members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}

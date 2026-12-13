@@ -28,7 +28,16 @@ export type Topic = Author & {
   following: boolean
 }
 export const reactions = ['Like', 'Love', 'Celebrate'] as const
-export type Reaction = { reply: number; member: number; kind: typeof reactions[number] }
+export const wallReactions = ['Clown', 'Tomato', 'Skull'] as const
+export type Reaction = { reply: number; member: number; kind: typeof reactions[number] | typeof wallReactions[number] }
+
+export const wallChannel = 'wall-of-shame'
+export function wallCase(item: Pick<Topic, 'kind' | 'channel' | 'title'>) {
+  if (item.kind !== 'discussion' || item.channel !== wallChannel) return
+  const match = /^#(\d+)\s*[·—–-]\s*(.+)$/u.exec(item.title)
+  if (match) return { number: match[1], title: match[2] }
+}
+
 export type Reply = Author & { id: number; body: string; created: number }
 export type FocusItem = { topic: number; title: string; action: string; unread: boolean }
 export type Board = {
