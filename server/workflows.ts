@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import type { RequestDetail, RequestState, Workflow } from '../model.ts'
+import { canRunAutomatically, type RequestDetail, type RequestState, type Workflow } from '../model.ts'
+import { hash, token } from './auth.ts'
 import { channel } from './board.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
 
@@ -21,6 +22,11 @@ db.exec(`
     state TEXT NOT NULL, note TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS steps_by_request ON request_steps(topic,id);
+  CREATE INDEX IF NOT EXISTS requests_by_workflow ON requests(workflow,topic);
+  CREATE TABLE IF NOT EXISTS workflow_runners (
+    workflow INTEGER PRIMARY KEY REFERENCES workflows, hash TEXT NOT NULL UNIQUE,
+    since INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '{"members":[]}'
+  );
 `)
 
 const label = z.string().trim().min(1, 'Fill in each name and field label.').max(60, 'Use up to 60 characters for each name or option.').regex(/^[^\r\n]+$/, 'Use one line for each name.')
@@ -37,18 +43,28 @@ const form = z.object({
     new Set(fields.map(f => f.label.toLowerCase())).size === fields.length, 'Use distinct field names.')
 })
 const submission = z.object({
-  version: id, nonce: z.uuid(), values: z.array(z.union([z.string().trim().max(2000), z.boolean()])).max(12)
+  version: id, nonce: z.uuid(), values: z.array(z.union([z.string().trim().max(2000), z.boolean()])).max(12),
+  automatic: z.boolean().default(false)
 })
 
-const columns = 'id,name,description,channel,owner,creator,version,fields,paused'
+const columns = `id,name,description,channel,owner,creator,version,fields,paused,
+  (SELECT rule FROM workflow_runners WHERE workflow=workflows.id) AS rule`
 
-function decode(row: Record<string, unknown>) {
-  return { ...row, fields: JSON.parse(String(row.fields)), paused: !!row.paused } as Workflow
+function decode({ rule, ...row }: Record<string, unknown>) {
+  const runner = rule ? { online: events.listenerCount('runner:' + row.id) > 0, rule: JSON.parse(String(rule)) } : undefined
+  return { ...row, fields: JSON.parse(String(row.fields)), paused: !!row.paused, runner } as Workflow
 }
 
-export function workflows(project: number, room?: string) {
+export function workflows(project: number, member: number, room?: string) {
   return db.prepare(`SELECT ${columns} FROM workflows WHERE project=? AND (?='' OR channel=?) ORDER BY paused,name`)
-    .all(project, room || '', room || '').map(decode)
+    .all(project, room || '', room || '').map(row => {
+      const item = decode(row)
+      if (item.runner && item.owner !== member) {
+        const { rule } = item.runner
+        item.runner.rule = rule.members.includes(member) ? { ...rule, members: [member] } : { members: [] }
+      }
+      return item
+    })
 }
 
 function workflow(project: number, key: number) {
@@ -77,6 +93,9 @@ function save(project: number, member: number, key: number | undefined, body: un
       VALUES (?,?,?,?,?,?,?) RETURNING id`).get(project, input.name, input.channel, input.description, fields, input.owner, member)
   } else {
     const item = owned(project, member, key!, input.version)
+    if (item.runner && (input.name !== item.name || input.channel !== item.channel || fields !== JSON.stringify(item.fields))) {
+      throw new Problem('Disconnect the runner before changing the name, channel or fields.', 409)
+    }
     result = db.prepare(`UPDATE OR IGNORE workflows SET name=?,channel=?,description=?,fields=?,paused=?,version=version+1
       WHERE id=? RETURNING id`).get(input.name, input.channel, input.description, fields, Number(input.paused), item.id)
   }
@@ -120,6 +139,9 @@ function submit(project: number, member: number, key: number, input: z.infer<typ
   const item = workflow(project, key)
   if (item.paused || item.version !== input.version) throw new Problem('This form changed or was paused. Reopen it before submitting.', 409)
   const inputs = inputsFor(item, input.values)
+  if (input.automatic && !canRunAutomatically(item, member, input.values)) {
+    throw new Problem('The owner must review this request.', 403)
+  }
   const body = inputs.map(i => i.label + ' — ' + (typeof i.value === 'boolean' ? i.value ? 'Yes' : 'No' : i.value || '—')).join('\n')
   if (body.length > 8000) throw new Problem('Shorten the request to 8,000 characters.')
   const topic = transaction(() => {
@@ -133,18 +155,22 @@ function submit(project: number, member: number, key: number, input: z.infer<typ
     follow.run(topic, member)
     follow.run(topic, item.owner)
     step(topic, member, 'pending')
+    if (input.automatic) step(topic, member, 'queued', 'Matched the owner’s automatic approval rule.')
     return topic
   })
   events.emit('change', project)
+  if (input.automatic) events.emit('runner:' + item.id, topic)
   return { topic }
 }
 
 export function requestDetail(project: number, topic: number): RequestDetail {
-  const row = db.prepare(`SELECT r.workflow,r.inputs,r.name,r.version FROM requests r
-    JOIN workflows w ON w.id=r.workflow WHERE w.project=? AND r.topic=?`).get(project, topic)
+  const row = db.prepare(`SELECT r.workflow,r.inputs,r.name,r.version,w.version AS currentVersion,
+    (r.version>=a.since AND w.paused=0) AS eligible FROM requests r JOIN workflows w ON w.id=r.workflow
+    LEFT JOIN workflow_runners a ON a.workflow=w.id WHERE w.project=? AND r.topic=?`).get(project, topic)
   if (!row) throw new Problem('Request not found.', 404)
-  const steps = db.prepare('SELECT member,state,note,url,created FROM request_steps WHERE topic=? ORDER BY id').all(topic)
+  const steps = db.prepare('SELECT id,member,state,note,url,created FROM request_steps WHERE topic=? ORDER BY id').all(topic)
   return { workflow: Number(row.workflow), name: String(row.name), version: Number(row.version),
+    runner: row.eligible ? { online: events.listenerCount('runner:' + row.workflow) > 0, version: Number(row.currentVersion) } : undefined,
     inputs: JSON.parse(String(row.inputs)), steps: steps as RequestDetail['steps'] }
 }
 
@@ -157,20 +183,79 @@ const outcome = z.object({
 })
 
 function transition(project: number, member: number, topic: number, body: unknown) {
-  const { state, note, url } = outcome.extend({
-    state: z.enum(['running', 'completed', 'failed', 'cancelled', 'declined'])
+  const { state, note, url, version, last } = outcome.extend({
+    state: z.enum(['pending', 'queued', 'running', 'completed', 'failed', 'cancelled', 'declined']),
+    version: id.optional(), last: id.optional()
   }).parse(body)
-  transaction(() => {
-    const row = db.prepare(`SELECT state,member,recipient FROM topics WHERE project=? AND id=? AND kind='request'`).get(project, topic)
+  const key = transaction(() => {
+    const row = db.prepare(`SELECT t.state,t.member,t.recipient,r.workflow,r.version,w.version AS currentVersion,w.paused,a.since,
+      (SELECT max(id) FROM request_steps WHERE topic=t.id) AS last FROM topics t
+      JOIN requests r ON r.topic=t.id JOIN workflows w ON w.id=r.workflow LEFT JOIN workflow_runners a ON a.workflow=w.id
+      WHERE t.project=? AND t.id=?`).get(project, topic)
     if (!row) throw new Problem('Request not found.', 404)
     if (member !== (state === 'cancelled' ? row.member : row.recipient)) throw new Problem('You cannot make this change.', 403)
-    const valid = row.state === 'pending' ? ['running', 'cancelled', 'declined']
+    const valid = row.state === 'pending' ? ['queued', 'running', 'cancelled', 'declined']
+      : row.state === 'queued' ? ['pending', 'cancelled']
       : row.state === 'running' ? ['completed', 'failed'] : []
-    if (!valid.includes(state)) throw new Problem('The request has already changed. Check its current status.', 409)
+    if (!valid.includes(state) || ((last || state === 'queued' || state === 'pending') && row.last !== last)) {
+      throw new Problem('The request has already changed. Check its current status.', 409)
+    }
+    if (state === 'queued' && (row.paused || !row.since || Number(row.version) < Number(row.since) || version !== row.currentVersion)) {
+      throw new Problem('This runner is unavailable for this request. Refresh the thread or handle it manually.', 409)
+    }
     step(topic, member, state, note, url)
+    return row.workflow
   })
   events.emit('change', project)
+  if (state === 'queued') events.emit('runner:' + key, topic)
   return { topic, state }
+}
+
+const queued = `SELECT r.topic FROM requests r JOIN topics t ON t.id=r.topic
+  WHERE r.workflow=? AND t.state='queued' ORDER BY r.topic`
+const settings = z.discriminatedUnion('action', [
+  z.object({ version: id, action: z.enum(['connect', 'disconnect']) }),
+  z.object({
+    version: id, action: z.literal('rule'), members: z.array(id).max(500),
+    when: z.object({ field: z.int().min(0), value: z.union([z.string(), z.boolean()]) }).optional()
+  })
+])
+
+function configure(project: number, member: number, key: number, input: z.infer<typeof settings>) {
+  const result = transaction(() => {
+    const item = owned(project, member, key, input.version)
+    const version = item.version + 1
+    db.prepare('UPDATE workflows SET version=? WHERE id=?').run(version, key)
+    if (input.action === 'connect') {
+      if (item.runner) throw new Problem('Disconnect the current runner first.', 409)
+      const secret = 'gr_' + token()
+      db.prepare('INSERT INTO workflow_runners(workflow,hash,since) VALUES (?,?,?)').run(key, hash(secret), version)
+      return { version, key: secret }
+    }
+    if (!item.runner) throw new Problem('No runner is connected.', 409)
+    if (input.action === 'rule') {
+      const { members, when } = input
+      const count = db.prepare('SELECT count(*) AS n FROM members WHERE id IN (SELECT value FROM json_each(?))').get(JSON.stringify(members))
+      if (count?.n !== members.length) throw new Problem('Choose distinct members of this workspace.')
+      if (when) {
+        const f = item.fields[when.field]
+        if (!members.length || !(f?.type === 'choice' && typeof when.value === 'string' && f.choices.includes(when.value)
+          || f?.type === 'checkbox' && typeof when.value === 'boolean')) {
+          throw new Problem('Choose a dropdown option or checkbox value on this form.')
+        }
+      }
+      db.prepare('UPDATE workflow_runners SET rule=? WHERE workflow=?').run(JSON.stringify({ members, when }), key)
+    } else {
+      db.prepare('DELETE FROM workflow_runners WHERE workflow=?').run(key)
+    }
+    // Never release work approved under an earlier policy to a new or differently trusted runner.
+    const note = input.action === 'rule' ? 'Approval rule changed. Review again.' : 'Runner disconnected. Review again.'
+    for (const { topic } of db.prepare(queued).all(key)) step(Number(topic), member, 'pending', note)
+    return { version }
+  })
+  if (input.action === 'disconnect') events.emit('runner:' + key)
+  events.emit('change', project)
+  return result
 }
 
 export const routes = Router()
@@ -183,6 +268,75 @@ routes.post('/workflows/:workflow', (req, res) => {
 routes.post('/workflows/:workflow/requests', (req, res) => {
   res.json(submit(res.locals.project, res.locals.member, id.parse(Number(req.params.workflow)), submission.parse(req.body)))
 })
+routes.post('/workflows/:workflow/runner', (req, res) => {
+  res.json(configure(res.locals.project, res.locals.member, id.parse(Number(req.params.workflow)), settings.parse(req.body)))
+})
 routes.post('/requests/:topic', (req, res) => {
   res.json(transition(res.locals.project, res.locals.member, id.parse(Number(req.params.topic)), req.body))
+})
+
+export const runner = Router()
+runner.use((req, res, next) => {
+  const key = req.headers.authorization?.match(/^Bearer (gr_[\w-]+)$/i)?.[1]
+  const access = key && db.prepare(`SELECT workflow,since,project FROM workflow_runners a
+    JOIN workflows w ON w.id=a.workflow WHERE a.hash=?`).get(hash(key))
+  if (!access) throw new Problem('Use an active runner key.', 401)
+  res.locals = access
+  next()
+})
+runner.get('/events', (_req, res) => {
+  const { workflow, project } = res.locals
+  const event = 'runner:' + workflow
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
+  res.write(': connected\n\n')
+  function ready(topic?: number) {
+    if (res.writableEnded) return
+    if (!topic) return res.end()
+    if (!res.write('event: ready\ndata: ' + JSON.stringify({ topic }) + '\n\n')) res.end()
+  }
+  const keepAlive = setInterval(() => {
+    if (!res.writableEnded && !res.write(': keepalive\n\n')) res.end()
+  }, 25000)
+  res.on('close', () => {
+    clearInterval(keepAlive)
+    events.off(event, ready)
+    if (!events.listenerCount(event)) events.emit('change', project)
+  })
+  events.on(event, ready)
+  if (events.listenerCount(event) === 1) events.emit('change', project)
+  for (const { topic } of db.prepare(queued).iterate(workflow)) {
+    if (res.writableEnded) break
+    ready(Number(topic))
+  }
+})
+
+runner.post('/requests/:topic/claim', (req, res) => {
+  const { workflow, since, project } = res.locals
+  const topic = id.parse(Number(req.params.topic))
+  const job = transaction(() => {
+    const row = db.prepare(`SELECT r.name,r.version,r.inputs,t.state,t.member FROM requests r JOIN topics t ON t.id=r.topic
+      WHERE r.topic=? AND r.workflow=? AND r.version>=?`).get(topic, workflow, since)
+    if (!row) throw new Problem('Request not found.', 404)
+    if (row.state !== 'queued') throw new Problem('This request is not available to claim.', 409)
+    step(topic, null, 'running')
+    return { project, workflow, topic, name: row.name, version: row.version, requester: row.member, inputs: JSON.parse(String(row.inputs)) }
+  })
+  events.emit('change', project)
+  res.json(job)
+})
+runner.post('/requests/:topic/finish', (req, res) => {
+  const { workflow, since, project } = res.locals
+  const topic = id.parse(Number(req.params.topic))
+  const { state, note, url } = outcome.extend({ state: z.enum(['completed', 'failed']) }).parse(req.body)
+  const changed = transaction(() => {
+    const row = db.prepare(`SELECT s.state,s.member,s.note,s.url FROM requests r JOIN request_steps s ON s.topic=r.topic
+      WHERE r.topic=? AND r.workflow=? AND r.version>=? ORDER BY s.id DESC LIMIT 1`).get(topic, workflow, since)
+    if (!row) throw new Problem('Request not found.', 404)
+    if (row.member === null && row.state === state && row.note === note && row.url === url) return false
+    if (row.member !== null || row.state !== 'running') throw new Problem('This request is not running on this connection.', 409)
+    step(topic, null, state, note, url)
+    return true
+  })
+  if (changed) events.emit('change', project)
+  res.json({ topic, state })
 })

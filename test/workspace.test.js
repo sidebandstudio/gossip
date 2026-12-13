@@ -278,4 +278,148 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await recipient(project + '/requests/' + second.topic, { state: 'declined', note: 'Needs more detail' })
     assert.equal((await asker(project + '/threads/' + second.topic)).item.state, 'declined')
   })
+
+  const bearer = key => ({ authorization: 'Bearer ' + key })
+  const runnerPath = '/api/runner/requests/'
+  async function stream(key) {
+    const res = await request('/api/runner/events', undefined, bearer(key))
+    assert.match(res.headers.get('content-type'), /text\/event-stream/)
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    async function next() {
+      while (!buffer.includes('\n\n')) {
+        const { value, done } = await reader.read()
+        if (done) return
+        buffer += value
+      }
+      const end = buffer.indexOf('\n\n')
+      const event = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      return event
+    }
+    assert.equal(await next(), ': connected')
+    return { next, close: () => reader.cancel() }
+  }
+
+  await t.test('the owner controls a single workflow key and explicit approval releases only submitted inputs', async () => {
+    const { id } = await asker(workflows, { ...form, name: 'Prepare report' })
+    const path = workflows + '/' + id
+    const setup = { action: 'connect', version: 1 }
+    const before = await asker(path + '/requests', submission())
+    await asker(path + '/runner', setup, 403)
+    await recipient('/projects/2/workflows/' + id + '/runner', setup, 404)
+    const { key, version } = await recipient(path + '/runner', setup)
+    await recipient(path + '/runner', setup, 409)
+    await recipient(path + '/runner', { ...setup, version }, 409)
+    await recipient(path, { ...form, version, paused: false }, 409)
+    await asker(path + '/requests', submission(), 409)
+    await recipient('/runner/events', undefined, 401)
+    const mcp = await recipient(project + '/keys', { name: 'Reviewer', scope: 'read' })
+    await request('/api/runner/events', undefined, bearer(mcp.key), 401)
+    await request('/mcp', {}, bearer(key), 401)
+    await request('/api' + project + '/board', undefined, bearer(key), 401)
+    const read = await request('/mcp', {
+      jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read', arguments: { topic: before.topic } }
+    }, { ...bearer(mcp.key), accept: 'application/json, text/event-stream' })
+    const detail = JSON.parse((await read.json()).result.content[0].text)
+    assert.equal(detail.request.workflow, id)
+    assert.equal(detail.request.runner, undefined)
+    const approve = { state: 'queued', version, last: detail.request.steps.at(-1).id }
+    await recipient(project + '/requests/' + before.topic, approve, 409)
+    const events = await stream(key)
+    const list = await recipient(project + '/board?view=workflows&channel=general')
+    assert.equal(list.hasWorkflows, true)
+    assert.equal(list.workflows.find(f => f.id === id).runner.online, true)
+    assert(!JSON.stringify(list).includes(key))
+    assert.equal((await recipient(project + '/board?view=workflows&channel=other')).workflows.length, 0)
+    const data = { ...submission(), version }
+    await asker(path + '/requests', { ...data, automatic: true }, 403)
+    const { topic } = await asker(path + '/requests', data)
+    await asker(project + '/replies', { topic, body: 'This text cannot change the inputs.' })
+    const claim = runnerPath + topic + '/claim'
+    const finish = runnerPath + topic + '/finish'
+    await request(claim, {}, bearer(key), 409)
+    const status = project + '/requests/' + topic
+    const last = (await recipient(project + '/threads/' + topic)).request.steps.at(-1).id
+    await asker(status, { ...approve, last }, 403)
+    await recipient(status, approve, 409)
+    await recipient(status, { ...approve, last })
+    assert.equal(await events.next(), 'event: ready\ndata: ' + JSON.stringify({ topic }))
+    await events.close()
+    const resumed = await stream(key)
+    assert.equal(await resumed.next(), 'event: ready\ndata: ' + JSON.stringify({ topic }))
+    const other = await recipient(workflows, { ...form, name: 'Other workflow' })
+    const second = await recipient(workflows + '/' + other.id + '/runner', setup)
+    await request(claim, {}, bearer(second.key), 404)
+    const claimJob = () => fetch(origin + claim, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...bearer(key) }, body: '{}'
+    })
+    const claims = await Promise.all([claimJob(), claimJob()])
+    assert.deepEqual(claims.map(r => r.status).sort(), [200, 409])
+    const job = await claims.find(r => r.ok).json()
+    assert.deepEqual(Object.keys(job).sort(), ['inputs', 'name', 'project', 'requester', 'topic', 'version', 'workflow'])
+    assert.deepEqual(job.inputs.map(i => i.value), data.values)
+    assert.equal(job.requester, 1)
+    assert.equal(job.workflow, id)
+    await asker(status, { state: 'cancelled' }, 409)
+    const result = { state: 'completed', url: 'https://example.com/report', note: 'Report ready' }
+    await request(finish, result, bearer(second.key), 404)
+    await request(finish, { ...result, url: 'https://user@example.com' }, bearer(key), 400)
+    await request(finish, { ...result, state: 'pending' }, bearer(key), 400)
+    await request(finish, result, bearer(key))
+    await request(finish, result, bearer(key))
+    await request(finish, { ...result, note: 'Changed' }, bearer(key), 409)
+    const history = (await asker(project + '/threads/' + topic)).request.steps
+    assert.deepEqual(history.map(s => s.state), ['pending', 'queued', 'running', 'completed'])
+    assert.deepEqual(history.map(s => s.member), [1, 2, null, null])
+    assert.equal((await recipient(inbox)).topics.find(t => t.id === topic).unread, true)
+    await recipient(path + '/runner', { action: 'disconnect', version })
+    assert.equal(await resumed.next(), undefined)
+    await request('/api/runner/events', undefined, bearer(key), 401)
+  })
+
+  await t.test('automatic approval requires the current rule, selected member, matching option and explicit submission', async () => {
+    const { id } = await recipient(workflows, { ...form, name: 'Check changes' })
+    const path = workflows + '/' + id
+    const config = path + '/runner'
+    const { key, version } = await recipient(config, { action: 'connect', version: 1 })
+    const rule = { action: 'rule', version, members: [1], when: { field: 1, value: 'Team' } }
+    await asker(config, rule, 403)
+    await recipient(config, { ...rule, members: [999] }, 400)
+    await recipient(config, { ...rule, when: { field: 0, value: 'main' } }, 400)
+    await recipient(config, { ...rule, when: { field: 1, value: 'Unknown' } }, 400)
+    const current = await recipient(config, rule)
+    const data = () => ({ ...submission(), version: current.version, automatic: true })
+    const submit = path + '/requests'
+    await asker(submit, { ...data(), version }, 409)
+    await recipient(submit, data(), 403)
+    await asker(submit, { ...data(), values: ['main', 'Partners', '', false] }, 403)
+    const manual = await asker(submit, { ...data(), automatic: false })
+    const status = project + '/requests/'
+    await recipient(status + manual.topic, { state: 'running' })
+    await request(runnerPath + manual.topic + '/finish', { state: 'failed' }, bearer(key), 409)
+    const sent = data()
+    const { topic } = await asker(submit, sent)
+    assert.equal((await asker(submit, sent)).topic, topic)
+    const thread = project + '/threads/'
+    assert.equal((await asker(thread + topic)).item.state, 'queued')
+    await asker(status + topic, { state: 'cancelled' })
+    await request(runnerPath + topic + '/claim', {}, bearer(key), 409)
+    const waiting = await asker(submit, data())
+    const claimed = await asker(submit, data())
+    await request(runnerPath + claimed.topic + '/claim', {}, bearer(key))
+    const updated = await recipient(config, { action: 'rule', version: current.version, members: [] })
+    assert.equal((await asker(thread + waiting.topic)).item.state, 'pending')
+    await request(runnerPath + waiting.topic + '/claim', {}, bearer(key), 409)
+    const last = (await recipient(thread + waiting.topic)).request.steps.at(-1).id
+    await recipient(status + waiting.topic, { state: 'queued', last, version: current.version }, 409)
+    await recipient(status + waiting.topic, { state: 'queued', last, version: updated.version })
+    const disconnected = await recipient(config, { action: 'disconnect', version: updated.version })
+    assert.equal((await asker(thread + waiting.topic)).item.state, 'pending')
+    assert.equal((await asker(thread + claimed.topic)).item.state, 'running')
+    const replacement = await recipient(config, { action: 'connect', version: disconnected.version })
+    await request(runnerPath + claimed.topic + '/finish', { state: 'failed' }, bearer(key), 401)
+    await request(runnerPath + claimed.topic + '/finish', { state: 'failed' }, bearer(replacement.key), 404)
+    await recipient(status + claimed.topic, { state: 'failed', note: 'Stopped on the original machine.' })
+  })
 })

@@ -6,7 +6,7 @@ import { useDraft } from './draft.ts'
 import './workflows.css'
 
 export const requestLabels = {
-  pending: 'Needs review', running: 'In progress', completed: 'Completed', failed: 'Failed',
+  pending: 'Needs review', queued: 'Queued', running: 'In progress', completed: 'Completed', failed: 'Failed',
   cancelled: 'Cancelled', declined: 'Declined'
 }
 const filters = { all: 'All requests', review: 'Assigned to me', mine: 'Sent by me' }

@@ -505,7 +505,7 @@ function Workspace({ account }: { account: Account }) {
                   </button>)}
                   {board.home?.map(row => {
                     const Icon = row.action === 'Accepted' ? Lightbulb : row.action.startsWith('Assigned') ? SquareKanban :
-                      row.action === 'Review request' || row.action === 'In progress' ? Flow : CircleHelp
+                      ['Review request', 'Queued', 'In progress'].includes(row.action) ? Flow : CircleHelp
                     return <button key={row.topic} onClick={() => openThread(row.topic)} aria-current={topic === row.topic || undefined}>
                       <Icon/><span>{row.title}</span>
                       <small>{row.unread && <i aria-label="Unread" role="img"/>}{row.action}</small>

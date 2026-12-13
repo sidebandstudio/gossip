@@ -20,8 +20,8 @@ async function derive(password: string, salt: string) {
   }
 }
 
-const token = () => randomBytes(32).toString('base64url')
-const hash = (key: string) => createHash('sha256').update(key).digest('hex')
+export const token = () => randomBytes(32).toString('base64url')
+export const hash = (key: string) => createHash('sha256').update(key).digest('hex')
 const day = 86400000
 const cookie = 'gossip'
 const credentials = z.object({ name, password: z.string().min(10).max(256) })

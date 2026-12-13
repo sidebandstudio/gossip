@@ -120,9 +120,9 @@ export function home(project: number, member: number, query: z.infer<typeof filt
      (t.recipient=:member AND t.member!=:member AND last.member IS NOT :member))
     ORDER BY unread DESC,t.updated DESC,t.id DESC LIMIT 4`).all({ member }, project)
   const requests = db.prepare(`SELECT t.id AS topic,t.title,${unread} AS unread,
-    CASE WHEN t.state='pending' THEN 'Review request' ELSE 'In progress' END AS action
+    CASE t.state WHEN 'pending' THEN 'Review request' WHEN 'queued' THEN 'Queued' ELSE 'In progress' END AS action
     FROM topics t ${activity} WHERE t.project=? AND t.kind='request' AND t.recipient=:member
-    AND t.state IN ('pending','running') ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
+    AND t.state IN ('pending','queued','running') ORDER BY t.state='pending' DESC,t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
   const assigned = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread, 'Assigned · ' || w.status AS action
     FROM topics t JOIN work_items w ON w.topic=t.id ${activity}
     WHERE t.project=? AND w.owner=:member AND w.status!='done' ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
@@ -159,7 +159,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'workflows') {
     where.push("t.kind='request'")
     if (query.requests === 'mine') where.push('t.member=:member')
-    if (query.requests === 'review') where.push("t.recipient=:member AND t.state IN ('pending','running')")
+    if (query.requests === 'review') where.push("t.recipient=:member AND t.state IN ('pending','queued','running')")
   }
   if (query.view === 'documents') where.push("t.kind='document'")
   if (query.view === 'all' && !query.q) where.push("t.kind NOT IN ('document','work')")

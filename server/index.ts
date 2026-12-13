@@ -10,7 +10,7 @@ import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { origin } from './links.ts'
 import { mcp } from './mcp.ts'
-import { requestDetail, routes as workflowRoutes, workflows } from './workflows.ts'
+import { requestDetail, routes as workflowRoutes, runner, workflows } from './workflows.ts'
 import { routes as work } from './work.ts'
 
 const port = Number(process.env.PORT || 4310)
@@ -43,6 +43,7 @@ app.post('/mcp', (req, res, next) => {
   parse(req, res, next)
 }, mcp)
 app.all('/mcp', (_req, res) => res.set('Allow', 'POST').sendStatus(405))
+app.use('/api/runner', express.json({ limit: '24kb' }), runner)
 app.use('/api', auth)
 
 const api = express.Router({ mergeParams: true })
@@ -97,7 +98,7 @@ api.get('/board', (req, res) => {
     : undefined
   const hasWorkflows = query.channel ? !!db.prepare('SELECT 1 FROM workflows WHERE project=? AND channel=?').get(project, query.channel) : undefined
   res.json({ ...directory(project), ...counts, reactions, hasWorkflows, unreadInbox: unreadInbox(project, member),
-    workflows: query.view === 'workflows' ? workflows(project, query.channel) : undefined,
+    workflows: query.view === 'workflows' ? workflows(project, member, query.channel) : undefined,
     home: home(project, member, query), topics: rows })
 })
 api.get('/agents/:agent/history', (req, res) => {

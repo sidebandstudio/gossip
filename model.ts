@@ -39,18 +39,25 @@ export function posterCase(item: Pick<Topic, 'kind' | 'title'>, enabled: boolean
 
 export type Reply = Author & { id: number; body: string; created: number }
 export type FocusItem = { topic: number; title: string; action: string; unread: boolean }
-export type RequestState = 'pending' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
+export type RequestState = 'pending' | 'queued' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
+export type RunnerRule = { members: number[]; when?: { field: number; value: string | boolean } }
 export type FormField = {
   label: string; type: 'text' | 'paragraph' | 'choice' | 'checkbox'; required: boolean; hint: string; choices: string[]
 }
 export type Workflow = {
   id: number; name: string; channel: string; description: string; fields: FormField[]
   owner: number; creator: number; version: number; paused: boolean
+  runner?: { online: boolean; rule: RunnerRule }
+}
+export function canRunAutomatically(item: Workflow, member: number, values: (string | boolean)[]) {
+  const rule = item.runner?.rule
+  return !!rule?.members.includes(member) && (!rule.when || values[rule.when.field] === rule.when.value)
 }
 export type RequestDetail = {
   workflow: number; name: string; version: number
+  runner?: { online: boolean; version: number }
   inputs: { label: string; type: FormField['type']; value: string | boolean }[]
-  steps: { state: RequestState; note: string; url: string; member: number | null; created: number }[]
+  steps: { id: number; state: RequestState; note: string; url: string; member: number | null; created: number }[]
 }
 export type Board = {
   hasWorkflows?: boolean
