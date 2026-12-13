@@ -20,6 +20,7 @@ export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
   view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents']).default('all'),
+  before: z.string().regex(/^\d{1,16}:\d{1,16}$/).optional(),
   offset: z.coerce.number().int().min(0).default(0)
 })
 
@@ -107,6 +108,10 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     values.push(word, word)
   }
   const order = query.channel && query.view === 'all' && !query.q ? 't.created' : 't.updated'
+  if (query.before) {
+    where.push(`(${order}, t.id) < (?, ?)`)
+    values.push(...query.before.split(':').map(Number))
+  }
   return db.prepare(`SELECT ${fields}, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
     FROM topics t WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
     .all(...values, limit, query.offset).map(row => ({ ...row, loopIn: JSON.parse(String(row.loopIn)) }) as Topic)

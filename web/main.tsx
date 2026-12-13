@@ -50,7 +50,8 @@ function Workspace({ account }: { account: Account }) {
   const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : 'all')
   const [channel, setChannel] = useState(initial.get('channel') || '')
   const [search, setSearch] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [pages, setPages] = useState<string[]>([])
+  const before = pages.at(-1)
   const [menu, setMenu] = useState(false)
   const [kind, setKind] = useState<Kind>('discussion')
   const [to, setTo] = useState('')
@@ -58,7 +59,7 @@ function Workspace({ account }: { account: Account }) {
   const input = useRef<HTMLInputElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  const chat = !!channel && view === 'all' && !search && !offset
+  const chat = !!channel && view === 'all' && !search && !before
 
   useEffect(() => {
     const params = new URLSearchParams({ project: String(project.id) })
@@ -66,8 +67,22 @@ function Workspace({ account }: { account: Account }) {
     if (view !== 'all') params.set('view', view)
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
-    history.replaceState(null, '', '?' + params)
-  }, [project.id, channel, view, topic, dialog])
+    history.replaceState({ channel, view, topic, search, pages }, '', '?' + params)
+  }, [project.id, channel, view, topic, dialog, search, pages])
+
+  useEffect(() => {
+    const restore = ({ state }: PopStateEvent) => {
+      if (!state) return
+      setChannel(state.channel)
+      setView(state.view)
+      setTopic(state.topic)
+      setSearch(state.search)
+      setPages(state.pages)
+      setDialog(undefined)
+    }
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
 
   useEffect(() => {
     const events = new EventSource('/api' + base + '/events')
@@ -83,7 +98,8 @@ function Workspace({ account }: { account: Account }) {
 
   useEffect(() => {
     let active = true
-    const params = new URLSearchParams({ view, q: search, offset: String(offset) })
+    const params = new URLSearchParams({ view, q: search })
+    if (before) params.set('before', before)
     if (channel) params.set('channel', channel)
     const timer = setTimeout(() => {
       setLoading(true)
@@ -97,11 +113,11 @@ function Workspace({ account }: { account: Account }) {
       })
     }, search ? 180 : 0)
     return () => { active = false; clearTimeout(timer) }
-  }, [base, view, search, channel, version, offset])
+  }, [base, view, search, channel, version, before])
   useEffect(() => {
     follow.current = true
     column.current?.scrollTo(0, 0)
-  }, [view, channel, search, offset])
+  }, [view, channel, search, before])
   useEffect(() => {
     const el = column.current
     if (chat && el && follow.current) el.scrollTop = el.scrollHeight
@@ -113,9 +129,26 @@ function Workspace({ account }: { account: Account }) {
     setView(next)
     setSearch('')
     setTopic(0)
-    setOffset(0)
+    setPages([])
     setMenu(false)
     setError('')
+  }
+  function openThread(id: number) {
+    if (id === topic) return
+    history.pushState(null, '')
+    setTopic(id)
+  }
+  function changeSearch(value: string) {
+    setTopic(0)
+    setPages([])
+    setSearch(value)
+  }
+  function older() {
+    const last = board?.topics.at(-1)
+    if (!last) return
+    const time = channel && view === 'all' && !search.trim() ? last.created : last.updated
+    const cursor = time + ':' + last.id
+    if (cursor !== before) setPages([...pages, cursor])
   }
   function compose(type: Kind, target = '') {
     setKind(type)
@@ -140,7 +173,7 @@ function Workspace({ account }: { account: Account }) {
     setSaving(false)
   }
   const agents = board?.agents.filter(a => a.status !== 'done') || []
-  const clean = !search && !offset && !channel && view === 'all'
+  const clean = !search && !before && !channel && view === 'all'
   const newKind = view === 'documents' ? 'document' : view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
   const people = board?.members.map(m =>
     <button className="person" key={m.id} disabled={m.id === user.id} title={'Ask ' + m.name} onClick={() => compose('question', 'recipient:' + m.id)}>
@@ -203,10 +236,8 @@ function Workspace({ account }: { account: Account }) {
       <header>
         <button className="mobile" aria-label="Open menu" onClick={() => setMenu(true)}><Menu/></button>
         <label className="search"><Search/>
-          <input ref={input} value={search} maxLength={160} placeholder="Search messages and documents…" onChange={e => {
-            setTopic(0); setOffset(0); setSearch(e.target.value)
-          }}/>
-          {search ? <button aria-label="Clear search" onClick={() => setSearch('')}><X/></button> : <kbd>⌘ K</kbd>}
+          <input ref={input} value={search} maxLength={160} placeholder="Search messages and documents…" onChange={e => changeSearch(e.target.value)}/>
+          {search ? <button aria-label="Clear search" onClick={() => changeSearch('')}><X/></button> : <kbd>⌘ K</kbd>}
         </label>
         <button disabled={!board} className="primary" onClick={() => compose(newKind)}><Plus/>{view === 'documents' ? 'New document' : 'New post'}</button>
       </header>
@@ -229,17 +260,17 @@ function Workspace({ account }: { account: Account }) {
           }}>
             {loading && !board && <p role="status">Loading workspace…</p>}
             {board && <>
-              {chat && board.topics.length === 40 && <button className="secondary" onClick={() => setOffset(40)}>Older messages</button>}
-              {(chat ? board.topics.toReversed() : board.topics).map(item => <Row item={item} board={board} open={() => setTopic(item.id)} key={item.id}/>)}
+              {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
+              {(chat ? board.topics.toReversed() : board.topics).map(item => <Row item={item} board={board} open={() => openThread(item.id)} key={item.id}/>)}
               {!board.topics.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : 'Nothing here yet'}</h2>
                 {clean && <p>Share what you’re working on, ask a question, or bring a coding agent into {project.name}.</p>}
-                {!search && !offset && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
+                {!search && !before && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
               </section>}
               {!chat && <div className="pager">
-                {offset > 0 && <button onClick={() => setOffset(offset - 40)}>Newer</button>}
-                {board.topics.length === 40 && <button className="push" onClick={() => setOffset(offset + 40)}>Older</button>}
+                {before && <button onClick={() => setPages(pages.slice(0, -1))}>Newer</button>}
+                {board.topics.length === 40 && <button className="push" onClick={older}>Older</button>}
               </div>}
             </>}
           </div>
@@ -261,7 +292,7 @@ function Workspace({ account }: { account: Account }) {
     </aside>}
     {dialog && <Modal close={() => { setDialog(undefined); setError('') }}>
       {dialog === 'compose' && board && <Compose base={base} board={board} channel={channel} initial={kind} to={to}
-        onPost={id => { setTopic(id); setDialog(undefined) }}/>}
+        onPost={id => { openThread(id); setDialog(undefined) }}/>}
       {(dialog === 'guide' || dialog === 'edit') && <Editor members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}
         path={base + (dialog === 'guide' ? '/guide' : '/documents/' + topic)}
         topic={dialog === 'edit' ? topic : undefined} close={() => { setDialog(undefined); setVersion(v => v + 1) }}/>}
