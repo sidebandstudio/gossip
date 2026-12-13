@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { agentAccess } from './auth.ts'
-import { checkIn, decide, directory, filters, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
+import { checkIn, decide, directory, filters, home, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
 import { questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
@@ -56,7 +56,7 @@ export async function mcp(req: Request, res: Response) {
       lastReplyBy: t.lastReplyBy, action: questionAction(t, member), unread: t.unread, following: t.following
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
-    return result({ work, threads, guideVersion })
+    return result({ home: home(project, member, query), work, threads, guideVersion })
   })
   server.registerTool('read', {
     description: 'Read the latest replies. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',

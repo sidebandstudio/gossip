@@ -435,3 +435,26 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .comparison del { background: #ff693d12; color: #ffaf9f }
 .comparison ins::before { content: '+ ' }
 .comparison del::before { content: '− ' }
+
+.focus-list { border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 20px }
+.focus-list summary { cursor: pointer; font-size: 16px; font-weight: 600; padding-block: 6px 10px }
+.focus-list summary small { margin-left: 6px; font-weight: 450 }
+.focus-list button { display: grid; grid-template-columns: 18px minmax(0,1fr) auto; gap: 10px; width: 100%; padding: 9px 10px }
+.focus-list button:hover, .focus-list [aria-current] { background: var(--control) }
+.focus-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.focus-list button small { display: flex; align-items: center; gap: 6px }
+.focus-list i { width: 7px; height: 7px; background: var(--accent); border-radius: 50% }
+.focus-list svg:not(.blocked) { color: #ffb08d }
+.latest { margin-bottom: 6px }
+.agent-entry { position: relative }
+.agent-entry .task span { padding-right: 28px }
+.agent-entry > button:last-child { position: absolute; top: 2px; right: 0; padding: 8px; color: var(--muted) }
+.agent-entry > button:last-child:hover { color: var(--text); background: var(--hover) }
+.timeline > div { position: relative; border-left: 1px solid var(--border); padding: 0 0 18px 18px }
+.timeline > div::before { content: ''; position: absolute; left: -4px; top: 6px; width: 7px; height: 7px; background: var(--accent); border-radius: 50% }
+.timeline p { color: var(--text); margin-top: 3px }
+.timeline time { margin-left: 6px }
+@media (max-width: 480px) {
+  .focus-list button { min-height: 44px; padding-inline: 4px }
+  .focus-list button span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere }
+}

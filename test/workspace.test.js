@@ -79,9 +79,12 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const { topic } = await asker(project + '/threads', { kind: 'question', title: 'Ready?', recipient: 2 })
     const question = (await recipient(inbox)).topics[0]
     assert.equal(question.unread, true)
+    assert.deepEqual((await recipient(project + '/board')).home, [{ topic, title: 'Ready?', action: 'Reply requested', unread: true }])
     await recipient(project + '/replies', { topic, body: 'Which version?' })
     const { item, replies } = await asker(project + '/threads/' + topic)
     assert.equal(item.state, 'open')
+    assert.deepEqual((await recipient(project + '/board')).home, [])
+    assert.equal((await asker(project + '/board')).home[0].action, 'Review reply')
     assert.equal((await asker(inbox)).unreadInbox, 1)
     await asker(project + '/seen', { topic, updated: question.updated, reply: 0 })
     assert.equal((await asker(inbox)).unreadInbox, 1)
@@ -114,5 +117,28 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(reactions.length, 1)
     await recipient(project + '/follow', { topic, following: false })
     assert.deepEqual((await recipient(inbox)).topics, [])
+  })
+
+  await t.test('home and activity distinguish assignments, decisions and task changes across projects', async () => {
+    const { topic } = await asker(project + '/work', { title: 'Prepare demo', owner: 2 })
+    const proposal = await asker(project + '/threads', { kind: 'proposal', title: 'Publish' })
+    await asker(project + '/decide', { topic: proposal.topic, state: 'accepted' })
+    assert.deepEqual((await recipient(project + '/board')).home.map(r => r.topic), [topic, proposal.topic])
+    assert.deepEqual((await asker(project + '/board')).home.map(r => r.topic), [proposal.topic])
+    assert.equal((await recipient(inbox)).home, undefined)
+    const { key } = await recipient(project + '/keys', { name: 'Reporter', scope: 'participate' })
+    async function check(agent, status) {
+      const res = await request('/mcp', {
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'check_in',
+          arguments: { name: 'Reporter', task: 'Demo', status, agent, quiet: true } }
+      }, { authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream' })
+      return JSON.parse((await res.json()).result.content[0].text).id
+    }
+    const agent = await check(undefined, 'working')
+    await check(agent, 'working')
+    await check(agent, 'blocked')
+    const path = '/agents/' + agent + '/history'
+    assert.deepEqual((await asker(project + path)).history.map(r => r.status), ['blocked', 'working'])
+    await asker('/projects/2' + path, undefined, 404)
   })
 })

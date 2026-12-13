@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { keyScopes, reactions } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
+import { channel, decide, directory, filters, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
 import { db, dir, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
@@ -127,7 +127,18 @@ api.get('/board', (req, res) => {
   const { project, member } = res.locals
   const counts = db.prepare(`SELECT count(*) FILTER (WHERE kind='question') AS questions,
     count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
-  res.json({ ...directory(project), ...counts, unreadInbox: unreadInbox(project, member), topics: topics(project, member, filters.parse(req.query)) })
+  const query = filters.parse(req.query)
+  res.json({ ...directory(project), ...counts, unreadInbox: unreadInbox(project, member),
+    home: home(project, member, query), topics: topics(project, member, query) })
+})
+api.get('/agents/:agent/history', (req, res) => {
+  const agent = id.parse(Number(req.params.agent))
+  const owner = db.prepare('SELECT k.member FROM agents a JOIN keys k ON k.id=a.key WHERE a.id=? AND k.project=?')
+    .get(agent, res.locals.project)
+  if (!owner) throw new Problem('Agent not found.', 404)
+  const areas = db.prepare('SELECT name FROM areas WHERE project=? AND owner=? ORDER BY name').all(res.locals.project, owner.member)
+  const history = db.prepare('SELECT task,status,created FROM check_ins WHERE agent=? ORDER BY id DESC LIMIT 40').all(agent)
+  res.json({ areas: areas.map(a => a.name), history })
 })
 api.get('/guide', (req, res) => {
   const { project } = res.locals

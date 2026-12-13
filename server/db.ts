@@ -44,6 +44,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS agents (
     id INTEGER PRIMARY KEY, key INTEGER REFERENCES keys, name TEXT, task TEXT, status TEXT, seen INTEGER
   );
+  CREATE TABLE IF NOT EXISTS check_ins (
+    id INTEGER PRIMARY KEY, agent INTEGER NOT NULL REFERENCES agents, task TEXT, status TEXT, created INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS check_ins_by_agent ON check_ins(agent, id);
   CREATE TABLE IF NOT EXISTS topics (
     id INTEGER PRIMARY KEY, project INTEGER, channel TEXT, member INTEGER REFERENCES members,
     agent INTEGER REFERENCES agents, kind TEXT, title TEXT, body TEXT, state TEXT DEFAULT 'open',

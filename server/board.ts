@@ -52,9 +52,14 @@ export function checkIn(project: number, key: number, input: {
       : db.prepare('INSERT INTO agents(key,name,task,status,seen) VALUES (?,?,?,?,?) RETURNING id')
           .get(key, name, task, status, now)
     if (!row) throw new Problem('Unknown agent for this key.')
+    const changed = !previous || previous.status !== status || previous.task !== task
+    if (changed) {
+      db.prepare('INSERT INTO check_ins(agent,task,status,created) VALUES (?,?,?,?)').run(row.id, task, status, now)
+      db.prepare('DELETE FROM check_ins WHERE agent=? AND id < (SELECT id FROM check_ins WHERE agent=? ORDER BY id DESC LIMIT 1 OFFSET 39)')
+        .run(row.id, row.id)
+    }
     const reporting = status === 'working' || input.quiet ? 'quiet' : guide(project).settings.reporting
-    if ((reporting === 'milestones' || (reporting === 'blockers' && status === 'blocked')) &&
-      (!previous || previous.status !== status || previous.task !== task)) {
+    if (changed && (reporting === 'milestones' || (reporting === 'blockers' && status === 'blocked'))) {
       const author = identify(key, Number(row.id))
       const topic = insertTopic(project, author, {
         channel: 'general', kind: 'update', title: name + (status === 'done' ? ' finished' : ' is blocked'), body: task
@@ -100,6 +105,23 @@ const unread = `(CASE WHEN t.decidedBy IS NOT NULL AND (last.created IS NULL OR 
       (SELECT member FROM revisions WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)
     ELSE coalesce(last.member,t.member) END != :member AND
   (seen.updated IS NULL OR seen.updated<t.updated OR seen.reply<coalesce(last.id,0)))`
+
+export function home(project: number, member: number, query: z.infer<typeof filters>) {
+  if (query.q || query.channel || query.before || query.offset || query.view !== 'all') return
+  const questions = db.prepare(`SELECT t.id AS topic, t.title, ${unread} AS unread,
+    CASE WHEN t.member=:member THEN 'Review reply' ELSE 'Reply requested' END AS action
+    FROM topics t ${activity} WHERE t.project=? AND t.kind='question' AND t.state='open' AND
+    ((t.member=:member AND last.member!=:member) OR
+     (t.recipient=:member AND t.member!=:member AND last.member IS NOT :member))
+    ORDER BY unread DESC,t.updated DESC,t.id DESC LIMIT 4`).all({ member }, project)
+  const assigned = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread, 'Assigned · ' || w.status AS action
+    FROM topics t JOIN work_items w ON w.topic=t.id ${activity}
+    WHERE t.project=? AND w.owner=:member AND w.status!='done' ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
+  const decisions = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread,'Accepted' AS action
+    FROM topics t ${activity} WHERE t.project=? AND t.kind='proposal' AND t.state='accepted'
+    ORDER BY t.updated DESC,t.id DESC LIMIT 2`).all({ member }, project)
+  return [...questions, ...assigned, ...decisions].map(row => ({ ...row, unread: !!row.unread }))
+}
 
 export function unreadInbox(project: number, member: number) {
   return db.prepare(`SELECT count(*) AS total FROM topics t ${activity}

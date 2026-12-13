@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
-import type { Account, Board, Kind } from '../model.ts'
+import { ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
+import type { Account, Agent, Board, Kind } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
@@ -42,9 +42,34 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
-type Dialog = 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas'
+type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas'
 
 const initial = new URLSearchParams(location.search)
+
+function Timeline({ base, agent, owner, version }: { base: string; agent: Agent; owner?: string; version: number }) {
+  const [data, setData] = useState<{ areas: string[]; history: { status: string; task: string; created: number }[] }>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    request<NonNullable<typeof data>>(base + '/agents/' + agent.id + '/history').then(value => {
+      if (active) { setData(value); setError('') }
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [base, agent.id, version])
+  return <>
+    <h2>{agent.name}</h2>
+    <p>Working for {owner} · Last seen {new Date(agent.seen).toLocaleString()}</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    {!data && !error && <p role="status">Loading activity…</p>}
+    {!!data?.areas.length && <p>{owner} owns {data.areas.join(', ')}</p>}
+    {data && <div className="timeline">
+      {data.history.length ? data.history.map((entry, i) => <div key={i}>
+        <small className={entry.status}>{entry.status}</small> <time>{new Date(entry.created).toLocaleString()}</time>
+        <p>{entry.task}</p>
+      </div>) : <p>{agent.status} · {agent.task}</p>}
+    </div>}
+  </>
+}
 
 function Workspace({ account }: { account: Account }) {
   const { user, projects } = account
@@ -225,7 +250,14 @@ function Workspace({ account }: { account: Account }) {
     setSaving(false)
   }
   const matches = suggesting && board ? board.channels.filter(c => c.includes(search.trim().replace(/^#/, '').toLowerCase())).slice(0, 6) : []
+  const [selectedAgent, setSelectedAgent] = useState<number>()
+  const selected = board?.agents.find(a => a.id === selectedAgent)
+  function timeline(id: number) {
+    setSelectedAgent(id)
+    setDialog('timeline')
+  }
   const agents = board?.agents.filter(a => a.status !== 'done') || []
+  const blocked = agents.filter(a => a.status === 'blocked' && Date.now() - a.seen < 86400000)
   const clean = !search && !before && !channel && view === 'all'
   const newKind = view === 'documents' ? 'document' : view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
   const people = board?.members.map(m =>
@@ -235,11 +267,14 @@ function Workspace({ account }: { account: Account }) {
   )
   const tasks = agents.map(a => {
     const stale = Date.now() - a.seen > 86400000
-    return <button key={a.id} className="task" title={'Ask ' + a.name} onClick={() => compose('question', 'target:' + a.id)}>
-      <span><Bot/><b>{a.name}</b><small className={stale ? '' : a.status}>{a.status}{stale && ' · stale'}</small></span>
-      {a.task}
-      <small>{board?.members.find(m => m.id === a.member)?.name} · Last seen {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
-    </button>
+    return <div className="agent-entry" key={a.id}>
+      <button className="task" title={'Ask ' + a.name} onClick={() => compose('question', 'target:' + a.id)}>
+        <span><Bot/><b>{a.name}</b><small className={stale ? '' : a.status}>{a.status}{stale && ' · stale'}</small></span>
+        {a.task}
+        <small>{board?.members.find(m => m.id === a.member)?.name} · Last seen {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
+      </button>
+      <button aria-label={'Activity for ' + a.name} title="Activity history" onClick={() => timeline(a.id)}><History/></button>
+    </div>
   })
   const sessionNotice = expired && <div role="alert" className="notice">
     Your session changed. <a href="/" target="_blank" rel="noreferrer">Sign in as {user.name} in a new tab</a>, then return here. <button onClick={() => {
@@ -338,7 +373,7 @@ function Workspace({ account }: { account: Account }) {
       {loadError && <div className="error" role="alert">{loadError} <button onClick={() => setVersion(v => v + 1)}>Retry</button></div>}
       {detail && !split ? <div className="content">{detail}</div> : <>
           <div className="feedtitle">
-            <h1>{search ? 'Search results' : channel ? '# ' + channel : view === 'all' ? 'Activity' : views[view].label}</h1>
+            <h1>{search ? 'Search results' : channel ? '# ' + channel : views[view].label}</h1>
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
           </div>
@@ -354,6 +389,22 @@ function Workspace({ account }: { account: Account }) {
             {board && work && <WorkBoard base={base} board={board} version={version} open={openThread}
               create={() => setDialog('work')} manage={() => setDialog('areas')}/>}
             {board && !work && <>
+              {clean && (!!board.home?.length || !!blocked.length) && <>
+                <details className="focus-list" open>
+                  <summary>For you <small>{user.name}</small></summary>
+                  {blocked.slice(0, 3).map(a => <button key={a.id} onClick={() => timeline(a.id)}>
+                    <Bot className="blocked"/><span>{a.name} · {a.task}</span><small className="blocked">Blocked</small>
+                  </button>)}
+                  {board.home?.map(row => {
+                    const Icon = row.action === 'Accepted' ? Lightbulb : row.action.startsWith('Assigned') ? SquareKanban : CircleHelp
+                    return <button key={row.topic} onClick={() => openThread(row.topic)} aria-current={topic === row.topic || undefined}>
+                      <Icon/><span>{row.title}</span>
+                      <small>{row.unread && <i aria-label="Unread" role="img"/>}{row.action}</small>
+                    </button>
+                  })}
+                </details>
+                <h3 className="latest">Latest activity</h3>
+              </>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
               {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row
                 channel={chat} previous={index % 5 ? items[index - 1] : undefined} selected={topic === item.id} member={user.id} item={item} board={board} open={() => openThread(item.id)} key={item.id}/>)}
@@ -380,7 +431,7 @@ function Workspace({ account }: { account: Account }) {
       <h3>Needs attention</h3>
       <button className="stat" onClick={() => navigate('open')}><CircleHelp/>Open questions<b>{board?.questions ?? '–'}</b></button>
       <button className="stat" onClick={() => navigate('pending')}><Lightbulb/>Pending decisions<b>{board?.proposals ?? '–'}</b></button>
-      <h3>Agent activity<button title="Connect agent" onClick={() => setDialog('agent')}><Plus/></button></h3>
+      <h3>Agent activity<span className="inline"><button title="All activity" onClick={() => setDialog('team')}><History/></button><button title="Connect agent" onClick={() => setDialog('agent')}><Plus/></button></span></h3>
       {tasks.length ? tasks : <section className="connect"><Bot/><p>No agents working yet</p>
         <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
       <h3>Team<button title="Invite teammate" onClick={() => setDialog('invite')}><UserPlus/></button></h3>
@@ -423,7 +474,13 @@ function Workspace({ account }: { account: Account }) {
       {dialog === 'work' && board && <NewWork base={base} board={board} member={user.id} created={id => { openThread(id); setDialog(undefined) }}/>}
       {dialog === 'areas' && board && <Areas base={base} board={board}/>}
       {dialog === 'agent' && <Connections project={project} member={user.id}/>}
-      {dialog === 'team' && <><h2>Team & agents</h2>{people}{tasks}</>}
+      {dialog === 'timeline' && selected && <Timeline base={base} agent={selected} version={version}
+        owner={board?.members.find(m => m.id === selected.member)?.name}/>}
+      {dialog === 'team' && <><h2>Team & agents</h2>{people}{tasks}
+        {board?.agents.filter(a => a.status === 'done').map(a => <button key={a.id} onClick={() => timeline(a.id)}>
+          <History/>{a.name}<small>Finished</small>
+        </button>)}
+      </>}
       {(dialog === 'channel' || dialog === 'project') && <form onSubmit={create}>
         <h2>New {dialog}</h2>
         <label>Name<input name="name" autoFocus required maxLength={dialog === 'channel' ? 32 : 48}/></label>

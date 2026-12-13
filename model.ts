@@ -30,7 +30,9 @@ export type Topic = Author & {
 export const reactions = ['Like', 'Love', 'Celebrate'] as const
 export type Reaction = { reply: number; member: number; kind: typeof reactions[number] }
 export type Reply = Author & { id: number; body: string; created: number }
+export type FocusItem = { topic: number; title: string; action: string; unread: boolean }
 export type Board = {
+  home?: FocusItem[]
   members: Person[]
   agents: Agent[]
   channels: string[]
