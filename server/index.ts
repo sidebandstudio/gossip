@@ -10,6 +10,7 @@ import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { origin } from './links.ts'
 import { mcp } from './mcp.ts'
+import { requestDetail, routes as workflowRoutes, workflows } from './workflows.ts'
 import { routes as work } from './work.ts'
 
 const port = Number(process.env.PORT || 4310)
@@ -56,6 +57,7 @@ api.use((req, res, next) => {
 api.post(['/threads', '/documents/:topic'], documentBody)
 api.use(express.json())
 api.use(work)
+api.use(workflowRoutes)
 api.get('/events', (req, res) => {
   const { project } = res.locals
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
@@ -93,7 +95,7 @@ api.get('/board', (req, res) => {
     ? Object.groupBy(db.prepare(`SELECT topic,reply,member,kind FROM reactions
         WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
     : undefined
-  res.json({ ...directory(project), ...counts, reactions, unreadInbox: unreadInbox(project, member),
+  res.json({ ...directory(project), ...counts, reactions, workflows: query.view === 'workflows' ? workflows(project) : undefined, unreadInbox: unreadInbox(project, member),
     home: home(project, member, query), topics: rows })
 })
 api.get('/agents/:agent/history', (req, res) => {
@@ -132,7 +134,8 @@ api.get('/links', (req, res) => {
 api.get('/threads/:topic', (req, res) => {
   const topic = id.parse(Number(req.params.topic))
   const thread = read(res.locals.project, topic, res.locals.member)
-  res.json({ ...thread, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+  const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
+  res.json({ ...thread, request, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
 })
 api.post('/reactions', (req, res) => {
   const { project, member } = res.locals

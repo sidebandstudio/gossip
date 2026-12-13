@@ -8,7 +8,7 @@ const message = z.string().trim().min(1).max(8000)
 export const channel = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Use lowercase letters, numbers and dashes.')
 const loopIn = z.array(id).max(32).optional()
 export const post = z.object({
-  kind: z.enum(kinds).refine(k => k !== 'work', 'Work items live on the board. Use New work item in Board, or track over MCP.'),
+  kind: z.enum(kinds).exclude(['request']).refine(k => k !== 'work', 'Work items live on the board. Use New work item in Board, or track over MCP.'),
   channel: channel.default('general'),
   title: z.string().trim().min(1).max(140),
   body: z.string().default(''),
@@ -20,7 +20,8 @@ export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
-  view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents']).default('all'),
+  view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents', 'workflows']).default('all'),
+  requests: z.enum(['all', 'mine', 'review']).default('all'),
   before: z.string().regex(/^\d{1,16}:\d{1,16}$/).optional(),
   offset: z.coerce.number().int().min(0).default(0)
 })
@@ -102,7 +103,9 @@ const activity = `${latestReply} LEFT JOIN thread_reads seen ON seen.topic=t.id 
 const inbox = `(seen.following=1 OR (t.kind='question' AND t.state='open' AND
   (t.recipient=:member OR (t.member=:member AND last.member!=t.member))) OR EXISTS
   (SELECT 1 FROM inbox_copies WHERE topic=t.id AND member=:member AND dismissed=0))`
-const unread = `(CASE WHEN t.decidedBy IS NOT NULL AND (last.created IS NULL OR last.created<t.updated) THEN t.decidedBy
+const unread = `(CASE WHEN t.kind='request' AND (last.created IS NULL OR last.created<t.updated) THEN
+      coalesce((SELECT member FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1),0)
+    WHEN t.decidedBy IS NOT NULL AND (last.created IS NULL OR last.created<t.updated) THEN t.decidedBy
     WHEN t.kind='document' AND (last.created IS NULL OR last.created<t.updated) THEN
       (SELECT member FROM revisions WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)
     ELSE coalesce(last.member,t.member) END != :member AND
@@ -116,13 +119,17 @@ export function home(project: number, member: number, query: z.infer<typeof filt
     ((t.member=:member AND last.member!=:member) OR
      (t.recipient=:member AND t.member!=:member AND last.member IS NOT :member))
     ORDER BY unread DESC,t.updated DESC,t.id DESC LIMIT 4`).all({ member }, project)
+  const requests = db.prepare(`SELECT t.id AS topic,t.title,${unread} AS unread,
+    CASE WHEN t.state='pending' THEN 'Review request' ELSE 'In progress' END AS action
+    FROM topics t ${activity} WHERE t.project=? AND t.kind='request' AND t.recipient=:member
+    AND t.state IN ('pending','running') ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
   const assigned = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread, 'Assigned · ' || w.status AS action
     FROM topics t JOIN work_items w ON w.topic=t.id ${activity}
     WHERE t.project=? AND w.owner=:member AND w.status!='done' ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
   const decisions = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread,'Accepted' AS action
     FROM topics t ${activity} WHERE t.project=? AND t.kind='proposal' AND t.state='accepted'
     ORDER BY t.updated DESC,t.id DESC LIMIT 2`).all({ member }, project)
-  return [...questions, ...assigned, ...decisions].map(row => ({ ...row, unread: !!row.unread }))
+  return [...questions, ...requests, ...assigned, ...decisions].map(row => ({ ...row, unread: !!row.unread }))
 }
 
 export function unreadInbox(project: number, member: number) {
@@ -148,6 +155,11 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.channel) {
     where.push('t.channel = ?')
     values.push(query.channel)
+  }
+  if (query.view === 'workflows') {
+    where.push("t.kind='request'")
+    if (query.requests === 'mine') where.push('t.member=:member')
+    if (query.requests === 'review') where.push("t.recipient=:member AND t.state IN ('pending','running')")
   }
   if (query.view === 'documents') where.push("t.kind='document'")
   if (query.view === 'all' && !query.q) where.push("t.kind NOT IN ('document','work')")

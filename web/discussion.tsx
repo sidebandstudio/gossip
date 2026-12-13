@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, posterCase, wallReactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
@@ -8,7 +8,7 @@ import { WorkControls } from './board.tsx'
 
 const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
 
-const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban }
+const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban, request: Workflow }
 
 export function Avatar({ label, bot = false }: { label: string; bot?: boolean }) {
   return <span className={'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
@@ -312,7 +312,7 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
       <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
       <div className="inline">
         <select aria-label="Post type" value={kind} onChange={e => change({ ...draft, kind: e.target.value as Kind })}>
-          {kinds.filter(k => k !== 'work').map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
+          {kinds.filter(k => k !== 'work' && k !== 'request').map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
         </select>
         <select name="channel" aria-label="Channel" value={draft.channel} onChange={e => change({ ...draft, channel: e.target.value })}>
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}

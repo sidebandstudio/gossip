@@ -1,4 +1,4 @@
-export const kinds = ['discussion', 'question', 'update', 'proposal', 'transcript', 'document', 'work'] as const
+export const kinds = ['discussion', 'question', 'update', 'proposal', 'transcript', 'document', 'work', 'request'] as const
 export type Kind = typeof kinds[number]
 export type Person = { id: number; name: string }
 export type Agent = Person & {
@@ -17,7 +17,7 @@ export type Topic = Author & {
   recipient: number | null
   loopIn: number[]
   target: number | null
-  state: 'open' | 'resolved' | 'accepted' | 'rejected' | 'superseded'
+  state: 'open' | 'resolved' | 'accepted' | 'rejected' | 'superseded' | RequestState
   decidedBy: number | null
   created: number
   updated: number
@@ -39,7 +39,21 @@ export function posterCase(item: Pick<Topic, 'kind' | 'title'>, enabled: boolean
 
 export type Reply = Author & { id: number; body: string; created: number }
 export type FocusItem = { topic: number; title: string; action: string; unread: boolean }
+export type RequestState = 'pending' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
+export type FormField = {
+  label: string; type: 'text' | 'paragraph' | 'choice' | 'checkbox'; required: boolean; hint: string; choices: string[]
+}
+export type Workflow = {
+  id: number; name: string; channel: string; description: string; fields: FormField[]
+  owner: number; creator: number; version: number; paused: boolean
+}
+export type RequestDetail = {
+  workflow: number; name: string; version: number
+  inputs: { label: string; type: FormField['type']; value: string | boolean }[]
+  steps: { state: RequestState; note: string; url: string; member: number | null; created: number }[]
+}
 export type Board = {
+  workflows?: Workflow[]
   home?: FocusItem[]
   reactions?: Record<number, Reaction[]>
   members: Person[]

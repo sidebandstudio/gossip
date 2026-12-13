@@ -208,4 +208,74 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await recipient(project + '/links?q=Standards'))[0].id, doc.topic)
     assert.deepEqual(await recipient('/projects/2/links?q=Standards'), [])
   })
+  const workflows = project + '/workflows'
+  const form = {
+    name: 'Prepare preview', channel: 'general', owner: 2, description: 'Prepare a version for review.',
+    fields: [
+      { label: 'Source', type: 'text', required: true },
+      { label: 'Audience', type: 'choice', choices: ['Team', 'Partners'], required: true },
+      { label: 'Notes', type: 'paragraph', required: false },
+      { label: 'Keep a copy', type: 'checkbox', required: false }
+    ]
+  }
+  const submission = () => ({ version: 1, nonce: crypto.randomUUID(), values: ['main', 'Team', '', false] })
+
+  await t.test('workflow inputs, ownership, snapshots and one request per submission', async () => {
+    await asker(workflows, { ...form, fields: [form.fields[0], form.fields[0]] }, 400)
+    await asker(workflows, { ...form, owner: 99999 }, 400)
+    await asker(workflows, { ...form, channel: 'missing' }, 400)
+    const { id } = await asker(workflows, form)
+    const path = workflows + '/' + id
+    const endpoint = path + '/requests'
+    await asker(workflows, form, 409)
+    await asker(project + '/threads', { kind: 'request', title: 'Forged' }, 400)
+    await asker('/projects/2/workflows/' + id + '/requests', submission(), 404)
+    const original = submission()
+    for (const values of [[], ['', 'Team', '', true], ['a', 'Outside', '', false], ['ok', 'Team', '', 'yes']]) {
+      await asker(endpoint, { ...original, values }, 400)
+    }
+    const [{ topic }, again] = await Promise.all([asker(endpoint, original), asker(endpoint, original)])
+    assert.equal(again.topic, topic)
+    await recipient(endpoint, original, 409)
+    await asker(endpoint, { ...original, values: ['other', 'Team', '', false] }, 409)
+    assert.equal((await recipient(inbox)).topics[0].id, topic)
+    assert.equal((await recipient(project + '/board')).home.find(r => r.topic === topic).action, 'Review request')
+    assert.equal((await asker(project + '/board?view=workflows&requests=mine')).topics.length, 1)
+    assert.equal((await recipient(project + '/board?view=workflows&requests=review')).topics.length, 1)
+    const changes = { ...form, fields: [], version: 1, paused: true }
+    await asker(path, changes, 403)
+    await recipient(path, changes)
+    await recipient(path, changes, 409)
+    await asker(endpoint, submission(), 409)
+    await asker(endpoint, { ...submission(), version: 2, values: [] }, 409)
+    assert.equal((await asker(endpoint, original)).topic, topic)
+    const status = project + '/requests/' + topic
+    await asker(status, { state: 'running' }, 403)
+    await recipient(status, { state: 'completed' }, 409)
+    await recipient(status, { state: 'running' })
+    await asker(status, { state: 'cancelled' }, 409)
+    await recipient(status, { state: 'completed', url: 'http://example.com' }, 400)
+    await recipient(status, { state: 'completed', url: 'https://example.com/report', note: 'Ready' })
+    await recipient(status, { state: 'failed' }, 409)
+    const { item, request } = await asker(project + '/threads/' + topic)
+    assert.equal(item.state, 'completed')
+    assert.deepEqual(request.inputs.map(i => i.value), original.values)
+    assert.deepEqual(request.steps.map(s => s.state), ['pending', 'running', 'completed'])
+    assert.equal(request.steps.at(-1).url, 'https://example.com/report')
+    assert.equal((await asker(inbox)).topics.find(t => t.id === topic).unread, true)
+    assert.equal((await recipient(project + '/board?view=workflows&requests=review')).topics.length, 0)
+  })
+
+  await t.test('a requester can withdraw and only the owner can decline', async () => {
+    const { id } = await recipient(workflows, { ...form, name: 'Review a draft' })
+    const submit = () => asker(workflows + '/' + id + '/requests', submission())
+    const first = await submit()
+    await recipient(project + '/requests/' + first.topic, { state: 'cancelled' }, 403)
+    await asker(project + '/requests/' + first.topic, { state: 'cancelled' })
+    await recipient(project + '/requests/' + first.topic, { state: 'running' }, 409)
+    const second = await submit()
+    await asker(project + '/requests/' + second.topic, { state: 'declined' }, 403)
+    await recipient(project + '/requests/' + second.topic, { state: 'declined', note: 'Needs more detail' })
+    assert.equal((await asker(project + '/threads/' + second.topic)).item.state, 'declined')
+  })
 })

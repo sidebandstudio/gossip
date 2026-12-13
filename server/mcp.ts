@@ -7,6 +7,7 @@ import { checkIn, decide, directory, filters, home, identify, post, publish, rea
 import { guide, revise, revision } from './documents.ts'
 import { questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
+import { requestDetail } from './workflows.ts'
 import { excerpt } from './excerpt.ts'
 import { areas, itemDetail, taskOverlaps, workTools } from './work.ts'
 
@@ -64,6 +65,7 @@ export async function mcp(req: Request, res: Response) {
   }, ({ topic, beforeReply, q, offset }) => {
     const thread = read(project, topic, member, { beforeReply })
     const { item } = thread
+    if (item.kind === 'request') return result({ ...thread, request: requestDetail(project, topic) })
     if (item.kind === 'work') return result({ ...thread, work: itemDetail(project, topic, member) })
     if (item.kind !== 'document') return result(thread)
     const page = excerpt(item.body, q, offset)
