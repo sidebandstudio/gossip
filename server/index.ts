@@ -133,8 +133,13 @@ api.post('/documents/:topic', (req, res) => {
 })
 api.get('/links', (req, res) => {
   const query = z.string().trim().max(140).parse(req.query.q)
-  res.json(db.prepare(`SELECT id,title,kind,channel FROM topics WHERE project=? AND instr(lower(title),lower(?))
-    ORDER BY updated DESC,id DESC LIMIT 10`).all(res.locals.project, query))
+  const project = res.locals.project
+  const forms = req.query.forms === '1' && query ? db.prepare(`SELECT id,name AS title,'workflow' AS kind,channel
+    FROM workflows WHERE project=? AND paused=0 AND instr(lower(name),lower(?))
+    ORDER BY name=? DESC,name LIMIT 3`).all(project, query, query) : []
+  const threads = db.prepare(`SELECT id,title,kind,channel FROM topics WHERE project=? AND instr(lower(title),lower(?))
+    ORDER BY updated DESC,id DESC LIMIT ?`).all(project, query, 10 - forms.length)
+  res.json([...forms, ...threads])
 })
 api.get('/threads/:topic', (req, res) => {
   const topic = id.parse(Number(req.params.topic))

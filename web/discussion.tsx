@@ -4,7 +4,7 @@ import { kinds, questionAction, reactions, posterCase, wallReactions, type Reque
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
-import { RequestPanel, requestLabels } from './workflows.tsx'
+import { formPath, RequestPanel, requestLabels } from './workflows.tsx'
 import { WorkControls } from './board.tsx'
 
 const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
@@ -98,6 +98,11 @@ type Draft = { text: string; mentions: number[]; copies?: number[] }
 const empty: Draft = { text: '', mentions: [] }
 
 type Reference = Pick<Topic, 'id' | 'title' | 'kind' | 'channel'>
+export type LinkTarget = Reference | (Pick<Reference, 'id' | 'title' | 'channel'> & { kind: 'workflow' })
+
+export function linkTitle(row: LinkTarget) {
+  return row.kind === 'request' ? '#' + row.id + ' · ' + row.title : row.title
+}
 
 function MessageInput({ base, board, member, draft, change, busy, channel }: {
   base: string; board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string
@@ -109,7 +114,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
   const [previewText, setPreviewText] = useState<string>()
   const preview = !!text && previewText === text
   const [query, setQuery] = useState<string>()
-  const [results, setResults] = useState<Reference[]>()
+  const [results, setResults] = useState<LinkTarget[]>()
   const [error, setError] = useState('')
   useEffect(() => {
     if (!text) setPreviewText(undefined)
@@ -118,7 +123,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
     if (query === undefined) return
     let active = true
     const timer = setTimeout(() => {
-      request<Reference[]>(base + '/links?q=' + encodeURIComponent(query)).then(rows => {
+      request<LinkTarget[]>(base + '/links?forms=1&q=' + encodeURIComponent(query)).then(rows => {
         if (active) setResults(rows)
       }).catch(e => { if (active) setError(e.message) })
     }, 120)
@@ -165,7 +170,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
           const prefix = el.selectionStart && text[el.selectionStart - 1] !== '\n' ? '\n- ' : '- '
           insert(prefix, '', 'List item')
         }}><List/></button>
-        <button type="button" disabled={busy || preview} aria-label="Link a thread or document" title="Link a thread or document"
+        <button type="button" disabled={busy || preview} aria-label="Link a thread, document or form" title="Link a thread, document or form"
           aria-expanded={query !== undefined} onClick={() => { setError(''); setResults(undefined); setQuery(query === undefined ? '' : undefined) }}><Link2/></button>
         <button type="button" className="push" aria-pressed={preview} disabled={!text || busy} onClick={() => {
           setQuery(undefined)
@@ -181,14 +186,14 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
           e.currentTarget.querySelector('button')?.click()
         }
       }}>
-        <input autoFocus aria-label="Find a thread or document" placeholder="Search titles…" value={query} maxLength={140}
+        <input autoFocus aria-label="Find a thread, document or form" placeholder="Search titles or forms…" value={query} maxLength={140}
           onChange={e => { setQuery(e.target.value); setResults(undefined); setError('') }}/>
         {!results && !error && <small>Searching…</small>}
         {results?.length === 0 && <small>No matching titles</small>}
-        {results?.map(row => <button key={row.id} type="button" disabled={busy} onClick={() => {
-          const href = '/?project=' + base.split('/').at(-1) + '&topic=' + row.id
-          insert('[', '](' + href + ')', row.title.replace(/[\[\]\\]/g, '\\$&'))
-        }}><span>{row.title}</span><small>{row.kind} · #{row.channel}</small></button>)}
+        {results?.map(row => <button key={row.kind + row.id} type="button" disabled={busy} onClick={() => {
+          const href = row.kind === 'workflow' ? formPath(base, row.id) : '/?project=' + base.split('/').at(-1) + '&topic=' + row.id
+          insert('[', '](' + href + ')', linkTitle(row).replace(/[\[\]\\]/g, '\\$&'))
+        }}><span>{linkTitle(row)}</span><small>{row.kind === 'workflow' ? 'Request form' : row.kind} · #{row.channel}</small></button>)}
       </div>}
       {error && <small className="error" role="alert">{error}</small>}
       {preview && <div className="draft-preview" tabIndex={0}><PostBody body={text}/></div>}

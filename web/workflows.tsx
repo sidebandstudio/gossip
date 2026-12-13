@@ -16,8 +16,8 @@ function person(board: Board, id: number) {
   return board.members.find(m => m.id === id)?.name || 'Member'
 }
 
-function formLink(base: string, id: number) {
-  return location.origin + '/?project=' + base.split('/').at(-1) + '&view=workflows&form=' + id
+export function formPath(base: string, id: number) {
+  return '/?project=' + base.split('/').at(-1) + '&view=workflows&form=' + id
 }
 
 export function Workflows({ board, member, open, edit, configure, start, filter, select, create, before, search }: {
@@ -160,7 +160,7 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
       : person(board, published.owner) + ' can review them and connect a runner.'}</p>
     <div>
       <b>Share the form</b>
-      <CopyField label="Form link" value={formLink(base, published.id)}/>
+      <CopyField label="Form link" value={location.origin + formPath(base, published.id)}/>
       <small>Teammates sign in to use this link. Opening it never starts a job.</small>
     </div>
     <div className="inline">
@@ -354,7 +354,7 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
     <div className="inline flow-owner"><UserRound/>{person(board, item.owner)} · #{item.channel}
       <button type="button" className="push" aria-label="Copy form link" title="Copy form link" onClick={async () => {
         try {
-          await navigator.clipboard.writeText(formLink(base, item.id))
+          await navigator.clipboard.writeText(location.origin + formPath(base, item.id))
           setCopied(true)
         } catch { setError('Couldn’t copy the form link. Check clipboard permissions.') }
       }}>{copied ? <Check/> : <Link2/>}</button>

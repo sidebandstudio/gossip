@@ -7,7 +7,7 @@ import gfm from 'remark-gfm'
 
 const components: Components = {
   img: ({ alt }) => <span>{alt}</span>,
-  a: ({ href, children }) => href && /^\/\?project=\d+&topic=\d+(#reply-\d+)?$/.test(href)
+  a: ({ href, children }) => href && /^\/\?project=\d+&(?:topic=\d+(?:#reply-\d+)?|view=workflows&form=\d+)$/.test(href)
     ? <a href={href}>{children}</a> : href && /^https?:\/\//i.test(href)
     ? <a href={href} rel="noreferrer" target="_blank">{children}</a> : <span>{children}</span>
 }

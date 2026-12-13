@@ -252,9 +252,16 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await recipient(project + '/board?view=workflows&requests=pending')).topics[0].id, topic)
     assert.equal((await asker(project + '/board?view=workflows&requests=mine')).topics.length, 1)
     assert.equal((await recipient(project + '/board?view=workflows&requests=review')).topics.length, 1)
+    const links = '/links?forms=1&q=prepare%20preview'
+    const match = { id, title: form.name, kind: 'workflow', channel: form.channel }
+    const thread = { ...match, kind: 'request', id: topic }
+    assert.deepEqual(await recipient(project + links), [match, thread])
+    assert.deepEqual(await asker(project + '/links?q=prepare%20preview'), [thread])
+    assert.deepEqual(await asker('/projects/2' + links), [])
     const changes = { ...form, fields: [], version: 1, paused: true }
     await asker(path, changes, 403)
     await recipient(path, changes)
+    assert.deepEqual(await asker(project + links), [thread])
     await recipient(path, changes, 409)
     await asker(endpoint, submission(), 409)
     await asker(endpoint, { ...submission(), version: 2, values: [] }, 409)

@@ -1,12 +1,12 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
-import type { Account, Agent, Board, Kind, Topic, Workflow } from '../model.ts'
+import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
 import { RunnerSettings } from './runner.tsx'
 import { Editor } from './documents.tsx'
-import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
+import { Avatar, Compose, linkTitle, MessageBox, Row, Thread, type LinkTarget } from './discussion.tsx'
 import { Areas, NewWork, WorkBoard } from './board.tsx'
 import illustration from './conversation.svg'
 import '@fontsource-variable/ibm-plex-sans'
@@ -107,7 +107,7 @@ function Workspace({ account }: { account: Account }) {
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1)
   const [collapsed, setCollapsed] = useState(preferences.has('collapsed'))
-  const [recent, setRecent] = useState<Pick<Topic, 'id' | 'title' | 'kind' | 'channel'>[]>([])
+  const [recent, setRecent] = useState<LinkTarget[]>([])
   const [suggesting, setSuggesting] = useState(false)
   const [highlight, setHighlight] = useState(0)
   const [menu, setMenu] = useState(false)
@@ -327,7 +327,7 @@ function Workspace({ account }: { account: Account }) {
     if (!suggesting || search.trim().startsWith('#') || expired) return
     let active = true
     const timer = setTimeout(() => {
-      request<typeof recent>(base + '/links?q=' + encodeURIComponent(search.trim().slice(0, 140))).then(items => {
+      request<LinkTarget[]>(base + '/links?forms=1&q=' + encodeURIComponent(search.trim().slice(0, 140))).then(items => {
         if (active) setRecent(items)
       }).catch(() => { if (active) setRecent([]) })
     }, search ? 160 : 0)
@@ -335,14 +335,15 @@ function Workspace({ account }: { account: Account }) {
   }, [suggesting, search, base, expired])
   const matches = suggesting ? [
     ...channels.filter(c => c.includes(search.trim().replace(/^#/, '').toLowerCase())).slice(0, 5),
-    ...recent.filter(item => item.title !== 'Message' && item.id !== topic).slice(0, 5)
+    ...recent.filter(item => item.kind === 'workflow' || item.title !== 'Message' && item.id !== topic).slice(0, 5)
   ] : []
   function jump(item: typeof matches[number]) {
     input.current?.blur()
     if (typeof item === 'string') navigate('all', item)
+    else if (item.kind === 'workflow') startRequest(item.id)
     else {
       history.pushState(null, '')
-      navigate(item.kind === 'document' ? 'documents' : item.kind === 'work' ? 'board' : 'all')
+      navigate(item.kind === 'document' ? 'documents' : item.kind === 'work' ? 'board' : item.kind === 'request' ? 'workflows' : 'all')
       setTopic(item.id)
     }
   }
@@ -440,7 +441,7 @@ function Workspace({ account }: { account: Account }) {
         <div className="search" onBlur={e => {
           if (!e.currentTarget.contains(e.relatedTarget)) setSuggesting(false)
         }}><Search/>
-          <input ref={input} value={search} maxLength={160} aria-label="Search or jump to a channel, thread or document"
+          <input ref={input} value={search} maxLength={160} aria-label="Search or jump to a channel, thread, document or form"
             placeholder="Search or jump…" role="combobox" aria-expanded={!!matches.length}
             aria-controls={matches.length ? 'channel-list' : undefined} aria-autocomplete="list"
             aria-activedescendant={matches[highlight] ? 'jump-' + highlight : undefined}
@@ -465,11 +466,11 @@ function Workspace({ account }: { account: Account }) {
             <small>{search ? 'Jump to' : 'Channels and recent activity'}</small>
             {matches.map((entry, i) => {
               const room = typeof entry === 'string'
-              const Icon = room ? (favorites.includes(entry) ? Star : Hash) : entry.kind === 'request' ? Flow : entry.kind === 'document' ? FileText :
+              const Icon = room ? (favorites.includes(entry) ? Star : Hash) : entry.kind === 'workflow' || entry.kind === 'request' ? Flow : entry.kind === 'document' ? FileText :
                 entry.kind === 'work' ? SquareKanban : entry.kind === 'proposal' ? Lightbulb : entry.kind === 'question' ? CircleHelp : History
-              return <button key={room ? entry : entry.id + '-topic'} id={'jump-' + i} role="option" tabIndex={-1} aria-selected={highlight === i}
+              return <button key={room ? entry : entry.kind + ':' + entry.id} id={'jump-' + i} role="option" tabIndex={-1} aria-selected={highlight === i}
                 onMouseDown={e => e.preventDefault()} onClick={() => jump(entry)}>
-                <Icon/><span>{room ? entry : entry.title}</span>{!room && <small>#{entry.channel}</small>}
+                <Icon/><span>{room ? entry : linkTitle(entry)}</span>{!room && <small>{entry.kind === 'workflow' && 'Form · '}#{entry.channel}</small>}
               </button>
             })}
           </div>}
