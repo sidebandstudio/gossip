@@ -270,6 +270,18 @@ function Workspace({ account }: { account: Account }) {
     setWorkflow(item)
     setDialog('workflow')
   }
+  function startRequest(id: number) {
+    const item = board?.workflows?.find(w => w.id === id)
+    if (!item) {
+      sharedForm.current = id
+      history.pushState(null, '')
+      navigate('workflows')
+      return
+    }
+    if (item.paused) return setError('This workflow is paused.')
+    setWorkflow(item)
+    setDialog('request')
+  }
   function compose(type: Kind, target = '') {
     setKind(type)
     setTo(target)
@@ -368,7 +380,7 @@ function Workspace({ account }: { account: Account }) {
   </div>
   const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
     inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
-    live={version} member={user.id} edit={() => setDialog('edit')}
+    live={version} member={user.id} edit={() => setDialog('edit')} startRequest={startRequest}
     back={() => setTopic(0)} backLabel={view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
   const forms = view === 'workflows'
   const split = !!detail && !forms && !posters && view !== 'documents' && view !== 'board' && !search
@@ -499,7 +511,7 @@ function Workspace({ account }: { account: Account }) {
             {board && forms && <Workflows board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
               select={filter => { setPages([]); setRequestFilter(filter) }} create={() => editWorkflow()}
               open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
-              start={item => { setWorkflow(item); setDialog('request') }}/>}
+              start={startRequest}/>}
             {board && !work && !forms && <>
               {clean && (!!board.home?.length || !!blocked.length) && <>
                 <details className="focus-list" open>

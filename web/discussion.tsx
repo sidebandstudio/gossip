@@ -438,10 +438,10 @@ function QuickReactions({ wall, ...props }: ReactionTarget & { wall: boolean }) 
   </div>
 }
 
-export function Thread({ base, board, id, member, live, back, backLabel, edit, inbox, posters, focusReply }: {
+export function Thread({ base, board, id, member, live, back, backLabel, edit, startRequest, inbox, posters, focusReply }: {
   posters: boolean; focusReply: boolean
   base: string; board: Board; id: number; member: number; live: number; inbox: boolean
-  back: () => void; backLabel: string; edit: () => void
+  back: () => void; backLabel: string; edit: () => void; startRequest: (workflow: number) => void
 }) {
   const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id, empty)
   const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
@@ -582,7 +582,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
         : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
-      {thread?.request ? <RequestPanel key={thread.request.steps.at(-1)?.id} base={base} board={board} member={member} item={item} detail={thread.request}/>
+      {thread?.request ? <RequestPanel key={thread.request.steps.at(-1)?.id} base={base} board={board} member={member}
+        item={item} detail={thread.request} start={startRequest}/>
         : item.kind === 'document' ? <>
         <div className="inline">
           <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>

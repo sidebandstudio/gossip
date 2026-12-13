@@ -19,7 +19,7 @@ function person(board: Board, id: number) {
 export function Workflows({ board, member, open, edit, configure, start, filter, select, create, before, search }: {
   board: Board; member: number; open: (topic: number) => void; edit: (item: Workflow) => void
   configure: (item: Workflow) => void
-  start: (item: Workflow) => void; filter: RequestFilter; select: (filter: RequestFilter) => void; create: () => void; before: boolean; search: string
+  start: (id: number) => void; filter: RequestFilter; select: (filter: RequestFilter) => void; create: () => void; before: boolean; search: string
 }) {
   const words = search.toLowerCase().split(/\s+/)
   const items = board.workflows?.filter(item => words.every(word =>
@@ -34,7 +34,7 @@ export function Workflows({ board, member, open, edit, configure, start, filter,
     {!before && !!items.length && <details className="catalog" open={filter !== 'pending' || !!search}>
       <summary><ChevronRight/>Start a request <small>{items.length}</small></summary>
       {items.map(item => <div className="flow-row" key={item.id}>
-        <button disabled={item.paused} onClick={() => start(item)}>
+        <button disabled={item.paused} onClick={() => start(item.id)}>
           <span className="flow-icon">{item.paused ? <Pause/> : item.runner ? <Zap/> : <Flow/>}</span>
           <span><b>{item.name}</b>{item.description && <span className="flow-description">{item.description}</span>}
             <small>#{item.channel} · {person(board, item.owner)}
@@ -197,15 +197,20 @@ function Answers({ inputs }: { inputs: RequestDetail['inputs'] }) {
   </dl>
 }
 
+type RequestDraft = {
+  nonce: string; version: number; reviewOnly: boolean; from?: number
+  inputs: RequestDetail['inputs']; previous: RequestDetail['inputs']
+}
+
 export function RequestForm({ base, board, member, item: opened, submitted }: FormProps & {
   item: Workflow; submitted: (topic: number) => void
 }) {
   const latest = board.workflows?.find(w => w.id === opened.id)
   const item = latest ?? opened
   const path = base + '/workflows/' + item.id
-  const blank = useMemo(() => ({
-    nonce: '', version: item.version, reviewOnly: false, previous: [] as RequestDetail['inputs'],
-    inputs: item.fields.map(({ label, type }) => ({ label, type, value: type === 'checkbox' ? false : '' })) as RequestDetail['inputs']
+  const blank = useMemo<RequestDraft>(() => ({
+    nonce: '', version: item.version, reviewOnly: false, previous: [],
+    inputs: item.fields.map(({ label, type }) => ({ label, type, value: type === 'checkbox' ? false : '' }))
   }), [item.id, item.version])
   const [draft, change, clear, busy, setBusy, temporary] = useDraft(member + base + '/submit/' + item.id, blank)
   const [error, setError] = useState('')
@@ -231,7 +236,7 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
       if (!match || input.type === 'choice' && !item.fields[i].choices.includes(String(match.value))) return input
       return match
     })
-    change({ ...blank, nonce: draft.nonce, inputs, reviewOnly: true, previous: draft.inputs })
+    change({ ...blank, from: draft.from, nonce: draft.nonce, inputs, reviewOnly: true, previous: draft.inputs })
     setReview(false)
     setError('')
   }
@@ -265,6 +270,7 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
       }}>{copied ? <Check/> : <Link2/>}</button>
     </div>
     {item.description && <p>{item.description}</p>}
+    {draft.from && !sent && <small>Copied from request #{draft.from}. Check the details before sending a new request.</small>}
     {!!draft.previous.length && <details className="previous-answers"><summary>Previous answers</summary><Answers inputs={draft.previous}/></details>}
     {sent ? <>
       <p role="status">Your request was already received. No need to send it again.</p>
@@ -303,10 +309,13 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
 
 const emptyNote = { note: '', url: '' }
 
-export function RequestPanel({ base, board, member, item, detail }: FormProps & { item: Topic; detail: RequestDetail }) {
+export function RequestPanel({ base, board, member, item, detail, start }: FormProps & {
+  item: Topic; detail: RequestDetail; start: (id: number) => void
+}) {
   const [action, setAction] = useState<RequestState>()
   const last = detail.steps.at(-1)!
   const [draft, change, clear, busy, setBusy] = useDraft(member + base + '/requests/' + item.id + '/' + last.id + '/' + action, emptyNote)
+  const [existing, prepare, , sending] = useDraft<RequestDraft | null>(member + base + '/submit/' + detail.workflow, null)
   const [error, setError] = useState('')
   const owner = item.recipient === member
   const actions: [RequestState, string][] = []
@@ -330,6 +339,13 @@ export function RequestPanel({ base, board, member, item, detail }: FormProps & 
       {entry.note && <p>{entry.note}</p>}
       {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
     </li>)}</ol>
+    {!detail.paused && ['completed', 'failed', 'cancelled', 'declined'].includes(item.state) &&
+      <div><button disabled={sending} className="secondary" onClick={() => {
+        if (!existing && item.member === member) prepare({
+          nonce: '', version: detail.version, inputs: detail.inputs, from: item.id, reviewOnly: true, previous: []
+        })
+        start(detail.workflow)
+      }}><FileInput/>{existing ? 'Continue draft' : item.member === member ? 'Request again' : 'Use this form'}</button></div>}
     {item.state === 'queued' && <p className="flow-hint" role="status">{detail.runner?.online
       ? 'Waiting for the runner to claim this request.' : 'Waiting for the runner to connect. You can still withdraw an unclaimed request.'}</p>}
     {item.state === 'running' && last.member === null && owner &&

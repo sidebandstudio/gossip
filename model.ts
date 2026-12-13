@@ -54,7 +54,7 @@ export function canRunAutomatically(item: Workflow, member: number, values: (str
   return !!rule?.members.includes(member) && (!rule.when || values[rule.when.field] === rule.when.value)
 }
 export type RequestDetail = {
-  workflow: number; name: string; version: number
+  workflow: number; name: string; version: number; paused: boolean
   runner?: { online: boolean; version: number }
   inputs: { label: string; type: FormField['type']; value: string | boolean }[]
   steps: { id: number; state: RequestState; note: string; url: string; member: number | null; created: number }[]

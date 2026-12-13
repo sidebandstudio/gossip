@@ -270,6 +270,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await recipient(status, { state: 'failed' }, 409)
     const { item, request } = await asker(project + '/threads/' + topic)
     assert.equal(item.state, 'completed')
+    assert.equal(request.paused, true)
     assert.deepEqual(request.inputs.map(i => i.value), original.values)
     assert.deepEqual(request.steps.map(s => s.state), ['pending', 'running', 'completed'])
     assert.equal(request.steps.at(-1).url, 'https://example.com/report')
