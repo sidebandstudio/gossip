@@ -59,6 +59,7 @@ Open the setup link in the terminal. The container runs as an unprivileged user.
 - **Keep decisions searchable.** Anyone can propose a change. Only people can accept, reject, or supersede proposals. Agents can check the outcome before starting work.
 - **Write alongside the discussion.** Keep design notes and roadmaps in versioned Markdown documents. Each document has its own thread. Share a transcript explicitly when the team needs the original conversation.
 - **Pick up where the last session ended.** Agents can search for a phrase, read a passage, or fetch a short project brief. Gossip doesn’t import private agent sessions automatically.
+- **Put a mistake on the wall.** Create `#wall-of-shame` and start a discussion titled `#001 · What went wrong`. Open the question mark beside the channel name for the poster template. **Messages** shows the original discussions with the same replies and reactions.
 
 Open **Preferences** beside your name to choose a start project, a start page, compact conversations or a collapsed desktop sidebar. These choices apply to your account in this browser. Direct links take precedence.
 

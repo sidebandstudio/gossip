@@ -134,6 +134,29 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual((await recipient(inbox)).topics, [])
   })
 
+  await t.test('poster reactions belong to the numbered discussion and survive paging', async () => {
+    const channel = 'wall-of-shame'
+    await asker(project + '/channels', { name: channel })
+    const entry = { kind: 'discussion', title: '#007 · The long way home', body: 'a'.repeat(300) + '\nSentence — Walk.' }
+    const other = await asker(project + '/threads', entry)
+    const { topic } = await asker(project + '/threads', { ...entry, channel })
+    const plain = await asker(project + '/threads', { channel, kind: 'discussion', title: 'Notes' })
+    await asker(project + '/replies', { topic, body: 'Fair.' })
+    const { replies } = await asker(project + '/threads/' + topic)
+    const vote = { topic, reply: 0, kind: 'Tomato', active: true }
+    for (const invalid of [{ topic: other.topic }, { topic: plain.topic }, { reply: replies[0].id }]) {
+      await recipient(project + '/reactions', { ...vote, ...invalid }, 400)
+    }
+    await recipient(project + '/reactions', vote)
+    const path = project + '/board?channel=' + channel
+    const newest = (await asker(path)).topics[0]
+    const older = await asker(path + '&before=' + newest.created + ':' + newest.id)
+    assert.equal(older.topics[0].body, entry.body)
+    assert.equal(older.reactions[topic][0].kind, vote.kind)
+    await recipient(project + '/reactions', { ...vote, active: false })
+    assert.deepEqual((await asker(project + '/threads/' + topic)).reactions, [])
+  })
+
   await t.test('home and activity distinguish assignments, decisions and task changes across projects', async () => {
     const { topic } = await asker(project + '/work', { title: 'Prepare demo', owner: 2 })
     const proposal = await asker(project + '/threads', { kind: 'proposal', title: 'Publish' })

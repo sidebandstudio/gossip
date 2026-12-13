@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
-import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
+import { kinds, questionAction, reactions, wallCase, wallReactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
 import { WorkControls } from './board.tsx'
+import { Poster } from './wall.tsx'
 
 const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban }
 
@@ -44,10 +45,14 @@ function Meta({ item, board, member }: { item: Topic; board: Board; member: numb
   </div>
 }
 
-export function Row({ base, item, board, member, open, selected, previous, channel, regroup }: {
-  base: string; regroup: boolean
+export function Row({ base, item, board, member, open, selected, previous, channel, regroup, posters }: {
+  base: string; regroup: boolean; posters: boolean
   item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel: boolean
 }) {
+  const entry = wallCase(item)
+  if (posters && entry) return <Poster item={item} entry={entry} board={board}>
+    <PosterActions base={base} board={board} member={member} item={item} open={open}/>
+  </Poster>
   const simple = channel && item.kind === 'discussion' && !item.loopIn.length && !item.following
   const day = new Date(item.created)
   const divider = channel && (!previous || day.toDateString() !== new Date(previous.created).toDateString())
@@ -70,7 +75,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
         <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
         {item.replies > 0 && <Time value={item.updated}/>}
       </button>
-      {channel && <QuickReactions base={base} board={board} member={member} topic={item.id}/>}
+      {channel && <QuickReactions base={base} board={board} member={member} topic={item.id} wall={!!entry}/>}
     </div>
   </>
 }
@@ -375,14 +380,16 @@ function OriginalContext({ path, version, line }: { path: string; version: numbe
   </details>
 }
 
-const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper }
+const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper, Clown: '🤡', Tomato: '🍅', Skull: '💀' }
+const allReactions = [...reactions, ...wallReactions]
 
 type ReactionTarget = { base: string; board: Board; topic: number; member: number }
 
-function ReactionButtons({ base, board, topic, member, reply, list, fail, refresh }: ReactionTarget & {
+function ReactionButtons({ base, board, topic, member, reply, list, fail, refresh, kinds = reactions }: ReactionTarget & {
+  kinds?: readonly Reaction['kind'][]
   reply: number; list?: Reaction[]; fail: (error: string) => void; refresh: () => void
 }) {
-  return reactions.map(kind => {
+  return kinds.map(kind => {
     const Icon = reactionIcons[kind]
     const people = list?.filter(r => r.kind === kind) || []
     const active = people.some(r => r.member === member)
@@ -394,11 +401,24 @@ function ReactionButtons({ base, board, topic, member, reply, list, fail, refres
           await request(base + '/reactions', { topic, reply, kind, active: !active })
           refresh()
         } catch (e) { fail((e as Error).message) }
-      }}><Icon/>{people.length || null}</button>
+      }}>{typeof Icon === 'string' ? <span className="reaction-emoji">{Icon}</span> : <Icon/>}{people.length || null}</button>
   })
 }
 
-function QuickReactions(props: ReactionTarget) {
+function PosterActions({ item, open, ...props }: Omit<ReactionTarget, 'topic'> & { item: Topic; open: () => void }) {
+  const [error, setError] = useState('')
+  return <div className="reactions">
+    <ReactionButtons {...props} topic={item.id} reply={0} kinds={wallReactions} list={props.board.reactions?.[item.id]}
+      fail={setError} refresh={() => setError('')}/>
+    <button className="push" onClick={open}>
+      {item.unread && <i aria-label="Unread" role="img"/>}<MessageCircle/>
+      {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
+    </button>
+    {error && <small role="alert" className="error">{error}</small>}
+  </div>
+}
+
+function QuickReactions({ wall, ...props }: ReactionTarget & { wall: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const [error, setError] = useState('')
   const list = props.board.reactions?.[props.topic]
@@ -406,12 +426,13 @@ function QuickReactions(props: ReactionTarget) {
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setExpanded(false) }}
     onKeyDown={e => { if (e.key === 'Escape') { e.currentTarget.querySelector('button')?.focus(); setExpanded(false) } }}>
     <button title="React" aria-label="React" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><SmilePlus/></button>
-    <ReactionButtons {...props} reply={0} list={list} fail={setError} refresh={() => setError('')}/>
+    <ReactionButtons {...props} reply={0} kinds={wall ? allReactions : reactions} list={list} fail={setError} refresh={() => setError('')}/>
     {error && <small role="alert" className="error">{error}</small>}
   </div>
 }
 
-export function Thread({ base, board, id, member, live, back, backLabel, edit, inbox }: {
+export function Thread({ base, board, id, member, live, back, backLabel, edit, inbox, posters, focusReply }: {
+  posters: boolean; focusReply: boolean
   base: string; board: Board; id: number; member: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void
 }) {
@@ -427,8 +448,10 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
     if (target?.classList.contains('reply')) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'center' })
+    } else if (focusReply) {
+      composer.current?.querySelector('textarea')?.focus()
     }
-  }, [loaded])
+  }, [loaded, focusReply])
   async function copyLink(reply: number) {
     const link = new URL(location.href)
     link.hash = reply ? 'reply-' + reply : ''
@@ -485,6 +508,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
   function reactionBar(reply: number, message: Author & { body: string }) {
     return <div className="reactions">
       <ReactionButtons base={base} board={board} topic={id} member={member} reply={reply} list={byReply[reply]}
+        kinds={!reply && entry ? allReactions : reactions}
         fail={setError} refresh={() => setRetry(r => r + 1)}/>
       {message.body && !(reply === 0 && thread?.item.kind === 'document') && <button type="button" disabled={busy}
         onClick={() => quote(board.agents.find(a => a.id === message.agent)?.name || board.members.find(m => m.id === message.member)?.name || 'Member', message.body)}>
@@ -494,6 +518,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
     </div>
   }
   const item = thread?.item
+  const entry = item && wallCase(item)
+  const poster = posters && entry
   const passages = useMemo(() => {
     if (!thread || thread.item.kind !== 'document') return []
     return thread.replies.flatMap(reply => {
@@ -518,7 +544,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
     seen()
     return () => document.removeEventListener('visibilitychange', seen)
   }, [base, id, updated, last])
-  return <article>
+  return <article className={poster ? 'wall-thread' : undefined}>
     <div className="back">
       <button onClick={back} aria-label={backLabel}><ArrowLeft/>Back</button>
       {item && <button className="push" aria-pressed={item.following} disabled={busy}
@@ -545,7 +571,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
             back()
           } catch (e) { setError((e as Error).message) }
         }}>Dismiss inbox copy</button>}
-      <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>
+      {poster ? <Poster item={item} entry={poster} board={board}/>
+        : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
       {item.kind === 'document' ? <>
@@ -561,7 +588,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
         </div>
         <DocumentBody body={item.body} notes={notes}
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
-      </> : item.kind === 'transcript' ? <p>{item.body}</p> : item.body && <PostBody body={item.body}/>}
+      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !poster && item.body && <PostBody body={item.body}/>}
       {reactionBar(0, item.body ? item : { ...item, body: item.title })}
       {!!thread?.backlinks.length && <details className="backlinks" open>
         <summary>Linked from · {thread.backlinks.length}</summary>
