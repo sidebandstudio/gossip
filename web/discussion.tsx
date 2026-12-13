@@ -193,7 +193,16 @@ export function Thread({ base, board, id, member, version, back, edit }: {
       <h1>{item.title}</h1>
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'document' ? <>
-        <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>
+        <div className="inline">
+          <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>
+          <button className="secondary" onClick={() => {
+            const link = document.createElement('a')
+            link.href = URL.createObjectURL(new Blob([item.body], { type: 'text/markdown' }))
+            link.download = item.title.replace(/\.md$/i, '').split('/').pop() + '.md'
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+          }}>Download Markdown</button>
+        </div>
         <DocumentBody body={item.body}/>
       </> : item.body && <p>{item.body}</p>}
       {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}

@@ -32,9 +32,11 @@ const views = {
 type View = keyof typeof views
 type Dialog = 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team'
 
+const initial = new URLSearchParams(location.search)
+
 function Workspace({ account }: { account: Account }) {
   const { user, projects } = account
-  const project = projects.find(p => p.id === Number(new URLSearchParams(location.search).get('project'))) || projects[0]
+  const project = projects.find(p => p.id === Number(initial.get('project'))) || projects[0]
   const base = '/projects/' + project.id
   const [board, setBoard] = useState<Board>()
   const [version, setVersion] = useState(0)
@@ -43,19 +45,29 @@ function Workspace({ account }: { account: Account }) {
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [dialog, setDialog] = useState<Dialog>()
-  const [view, setView] = useState<View>('all')
-  const [channel, setChannel] = useState('')
+  const [dialog, setDialog] = useState<Dialog | undefined>(initial.has('guide') ? 'guide' : undefined)
+  const initialView = initial.get('view') as View
+  const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : 'all')
+  const [channel, setChannel] = useState(initial.get('channel') || '')
   const [search, setSearch] = useState('')
   const [offset, setOffset] = useState(0)
   const [menu, setMenu] = useState(false)
   const [kind, setKind] = useState<Kind>('discussion')
   const [to, setTo] = useState('')
-  const [topic, setTopic] = useState(0)
+  const [topic, setTopic] = useState(Number(initial.get('topic')) || 0)
   const input = useRef<HTMLInputElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const chat = !!channel && view === 'all' && !search && !offset
+
+  useEffect(() => {
+    const params = new URLSearchParams({ project: String(project.id) })
+    if (channel) params.set('channel', channel)
+    if (view !== 'all') params.set('view', view)
+    if (topic) params.set('topic', String(topic))
+    if (dialog === 'guide') params.set('guide', '1')
+    history.replaceState(null, '', '?' + params)
+  }, [project.id, channel, view, topic, dialog])
 
   useEffect(() => {
     const events = new EventSource('/api' + base + '/events')
@@ -143,7 +155,7 @@ function Workspace({ account }: { account: Account }) {
     </button>
   )
   const detail = topic > 0 && board && <Thread key={topic} base={base} id={topic} board={board}
-    version={version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/>
+    version={board.topics.find(t => t.id === topic)?.updated ?? version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/>
   const split = !!detail && view !== 'documents' && !search
   return <div className={split ? 'shell split' : 'shell'}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}

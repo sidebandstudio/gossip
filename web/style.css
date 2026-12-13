@@ -174,7 +174,6 @@ aside { background: var(--panel); border-left: 1px solid var(--line); padding: 2
 .thread .back { position: sticky; top: 0; padding: 15px 0; width: 100%; background: var(--panel); margin-bottom: 10px }
 .thread article { padding-top: 0 }
 .thread form.reply { position: sticky; bottom: 0; background: var(--panel); padding: 12px 0; gap: 8px }
-.thread .inline { flex-wrap: wrap }
 aside h3 { display: flex; align-items: center; justify-content: space-between; font-size: 15px; margin-bottom: 14px }
 aside h3:not(:first-child) { border-top: 1px solid var(--line); padding-top: 15px; margin: 21px 0 9px }
 aside h3 button, .person > svg { color: var(--muted) }
@@ -193,7 +192,7 @@ article { padding-top: 26px; overflow-wrap: anywhere }
 .back { margin-bottom: 26px; color: var(--muted) }
 article h1 { margin: 12px 0 17px }
 article p { white-space: pre-wrap; font-size: 15px; line-height: 1.72; margin: 16px 0; color: #d6dbd5 }
-article > .inline { margin-top: 20px }
+article > .inline { margin-top: 20px; flex-wrap: wrap }
 .reply { border-top: 1px solid var(--line); margin-top: 25px; padding-top: 24px }
 dialog { padding: 0; border: none; width: min(500px, 94vw); color: inherit; background: var(--panel); border-radius: 15px; box-shadow: 0 0 0 1px var(--line), 0 18px 90px #0008 }
 dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
