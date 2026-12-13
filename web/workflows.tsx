@@ -1,6 +1,6 @@
 import { useMemo, useState, type SubmitEvent } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, FileInput, Link2, Pause, Pencil, Plus, Send, Trash2, UserRound, Workflow as Flow } from 'lucide-react'
-import type { Board, FormField, RequestDetail, RequestState, Topic, Workflow } from '../model.ts'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
+import { canRunAutomatically, type Board, type FormField, type RequestDetail, type RequestState, type Topic, type Workflow } from '../model.ts'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
 import './workflows.css'
@@ -16,8 +16,9 @@ function person(board: Board, id: number) {
   return board.members.find(m => m.id === id)?.name || 'Member'
 }
 
-export function Workflows({ board, member, open, edit, start, filter, select, create, before, search }: {
+export function Workflows({ board, member, open, edit, configure, start, filter, select, create, before, search }: {
   board: Board; member: number; open: (topic: number) => void; edit: (item: Workflow) => void
+  configure: (item: Workflow) => void
   start: (item: Workflow) => void; filter: RequestFilter; select: (filter: RequestFilter) => void; create: () => void; before: boolean; search: string
 }) {
   const words = search.toLowerCase().split(/\s+/)
@@ -26,7 +27,7 @@ export function Workflows({ board, member, open, edit, start, filter, select, cr
   if (!items.length && !board.topics.length && !before && !search) return <section className="flow-empty">
     <div aria-hidden="true"><FileInput/><ArrowRight/><UserRound/><ArrowRight/><CircleCheck/></div>
     <h2>Give recurring requests a home</h2>
-    <p>Choose what people need to provide and who handles it. Each request gets a thread where the team can follow progress and find the result.</p>
+    <p>Build a form, choose an owner and follow each request in a thread. The owner can handle requests here or connect a runner to automate the work.</p>
     <button className="primary" onClick={create}><Plus/>Create your first workflow</button>
   </section>
   return <>
@@ -34,14 +35,19 @@ export function Workflows({ board, member, open, edit, start, filter, select, cr
       <h3>Start a request</h3>
       {items.map(item => <div className="flow-row" key={item.id}>
         <button disabled={item.paused} onClick={() => start(item)}>
-          <span className="flow-icon">{item.paused ? <Pause/> : <Flow/>}</span>
+          <span className="flow-icon">{item.paused ? <Pause/> : item.runner ? <Zap/> : <Flow/>}</span>
           <span><b>{item.name}</b>{item.description && <span className="flow-description">{item.description}</span>}
-            <small>#{item.channel} · {person(board, item.owner)}{item.paused && ' · Paused'}</small>
+            <small>#{item.channel} · {person(board, item.owner)}
+              {item.paused ? ' · Paused' : item.runner && (item.runner.online ? ' · Runner online' : ' · Runner offline')}</small>
           </span>
           {!item.paused && <ChevronRight/>}
         </button>
-        {item.owner === member && <button title={'Edit ' + item.name} aria-label={'Edit ' + item.name}
-          onClick={() => edit(item)}><Pencil/></button>}
+        {item.owner === member && <>
+          <button title="Automation settings" aria-label={'Automation settings for ' + item.name}
+            onClick={() => configure(item)}><Plug/><span>{item.runner ? 'Runner' : 'Automate'}</span></button>
+          <button title={'Edit ' + item.name} aria-label={'Edit ' + item.name}
+            onClick={() => edit(item)}><Pencil/></button>
+        </>}
       </div>)}
     </section>}
     <div className="flow-filter">
@@ -129,12 +135,13 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
       <Fields fields={fields} values={preview} change={(i, value) => setPreview(preview.with(i, value))}/>
       <button type="button" className="secondary" onClick={() => setPreview(undefined)}><ArrowLeft/>Back to editing</button>
     </> : <fieldset disabled={busy}>
-      <label>Workflow name<input name="name" required maxLength={60} value={draft.name} placeholder="What can the team request?"
+      {item?.runner && <p className="flow-hint">Disconnect the runner in Automation settings to change the name, channel or fields.</p>}
+      <label>Workflow name<input name="name" required disabled={!!item?.runner} maxLength={60} value={draft.name} placeholder="What can the team request?"
         onChange={e => save({ ...draft, name: e.target.value })}/></label>
       <label>Description<textarea rows={2} maxLength={500} value={draft.description} placeholder="When should someone use this form?"
         onChange={e => save({ ...draft, description: e.target.value })}/></label>
       <div className="flow-grid">
-        <label>Post requests in<select value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
+        <label>Post requests in<select disabled={!!item?.runner} value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}</select>
         </label>
         <label>Owner<select disabled={!!item} value={draft.owner} onChange={e => save({ ...draft, owner: Number(e.target.value) })}>
@@ -142,6 +149,7 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
         </label>
       </div>
       <small>{draft.owner === member ? 'You' : person(board, draft.owner) + ' will'} manage this form and review incoming requests. Everyone in this project can use it.</small>
+      <fieldset disabled={!!item?.runner}>
       <div className="inline"><h3>Request fields</h3><small className="push">{draft.fields.length} / 12</small></div>
       {draft.fields.map((field, i) => <div className="field-card" key={i}>
         <div className="inline">
@@ -165,6 +173,7 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
       </div>)}
       {draft.fields.length < 12 && <button className="secondary" type="button"
         onClick={() => save({ ...draft, fields: [...draft.fields, blankField] })}><Plus/>Add field</button>}
+      </fieldset>
       {item && <label className="inline"><input type="checkbox" checked={draft.paused}
         onChange={e => save({ ...draft, paused: e.target.checked })}/>Pause new requests</label>}
       {draft !== blank && <div className="inline"><small>{temporary ? 'Keep this tab open to retain your edits.' : 'Draft saved in this tab'}</small>
@@ -192,15 +201,20 @@ export function RequestForm({ base, board, member, item, submitted }: FormProps 
   item: Workflow; submitted: (topic: number) => void
 }) {
   const blank = useMemo(() => ({
-    nonce: crypto.randomUUID(), version: item.version, values: item.fields.map<string | boolean>(f => f.type === 'checkbox' ? false : '')
+    nonce: crypto.randomUUID(), version: item.version, reviewOnly: false,
+    values: item.fields.map<string | boolean>(f => f.type === 'checkbox' ? false : '')
   }), [item])
   const [draft, change, clear, busy, setBusy] = useDraft(member + base + '/submit/' + item.id + '/' + item.version, blank)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [review, setReview] = useState(false)
+  const eligible = canRunAutomatically(item, member, draft.values)
+  const automatic = eligible && !draft.reviewOnly
+  const latest = board.workflows?.find(w => w.id === item.id)
+  const stale = !latest || latest.version !== item.version
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (busy) return
+    if (busy || stale) return
     if (!review) {
       change(draft === blank ? { ...draft } : draft)
       setReview(true)
@@ -210,7 +224,7 @@ export function RequestForm({ base, board, member, item, submitted }: FormProps 
     setBusy(true)
     setError('')
     try {
-      const result = await request<{ topic: number }>(base + '/workflows/' + item.id + '/requests', draft)
+      const result = await request<{ topic: number }>(base + '/workflows/' + item.id + '/requests', { ...draft, automatic })
       clear()
       if (form.isConnected) submitted(result.topic)
     } catch (e) { setError((e as Error).message) }
@@ -231,24 +245,40 @@ export function RequestForm({ base, board, member, item, submitted }: FormProps 
     <fieldset disabled={busy}>
       {review ? <Answers inputs={item.fields.map((f, i) => ({ ...f, value: draft.values[i] }))}/>
         : <Fields fields={item.fields} values={draft.values} change={(i, value) => change({ ...draft, values: draft.values.with(i, value) })}/>}
+      {stale ? <span className="notice" role="alert">The workflow changed. Copy any details you want to keep, then reopen the form.</span>
+        : eligible ? <label className="flow-check flow-automatic">
+          <input type="checkbox" checked={automatic} onChange={e => change({ ...draft, reviewOnly: !e.target.checked })}/>
+          <span>Send directly to the runner
+            <small>{automatic ? (latest.runner?.online ? 'This can start immediately' : 'This will run when the runner reconnects') +
+              ' without a review and may incur costs.' : person(board, item.owner) + ' will review this first.'}</small>
+          </span>
+        </label> : <div className="inline flow-owner"><UserRound/>{person(board, item.owner)} will review this request.</div>}
       <p className="flow-hint">The whole project can read this request. Keep passwords, tokens and signing keys out of the form.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="inline">
         {review && <button type="button" className="secondary" onClick={() => setReview(false)}><ArrowLeft/>Edit</button>}
-        <button type="submit" className="primary push">{review ? <><Send/>{busy ? 'Sending…' : 'Submit request'}</> : <>Review request<ArrowRight/></>}</button>
+        <button type="submit" disabled={stale} className="primary push">{review ? <>
+          {automatic ? <Zap/> : <Send/>}{busy ? 'Sending…' : automatic ? 'Queue request' : 'Submit request'}</> : <>Review request<ArrowRight/></>}</button>
       </div>
     </fieldset>
   </form>
 }
 
+const emptyNote = { note: '', url: '' }
+
 export function RequestPanel({ base, board, member, item, detail }: FormProps & { item: Topic; detail: RequestDetail }) {
   const [action, setAction] = useState<RequestState>()
-  const [busy, setBusy] = useState(false)
+  const last = detail.steps.at(-1)!
+  const [draft, change, clear, busy, setBusy] = useDraft(member + base + '/requests/' + item.id + '/' + last.id + '/' + action, emptyNote)
   const [error, setError] = useState('')
   const owner = item.recipient === member
   const actions: [RequestState, string][] = []
   if (item.state === 'pending') {
-    if (owner) actions.push(['running', 'Start work'], ['declined', 'Decline'])
+    if (owner && detail.runner) actions.push(['queued', 'Send to runner'])
+    if (owner) actions.push(['running', detail.runner ? 'Start manually' : 'Start work'], ['declined', 'Decline'])
+    if (item.member === member) actions.push(['cancelled', 'Cancel request'])
+  } else if (item.state === 'queued') {
+    if (owner) actions.push(['pending', 'Return to review'])
     if (item.member === member) actions.push(['cancelled', 'Cancel request'])
   } else if (owner && item.state === 'running') actions.push(['completed', 'Complete'], ['failed', 'Report failure'])
   const selected = actions.find(([key]) => key === action)
@@ -261,24 +291,32 @@ export function RequestPanel({ base, board, member, item, detail }: FormProps & 
       <b>{i === 0 ? 'Requested' : requestLabels[entry.state]}</b>
       <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
       {entry.note && <p>{entry.note}</p>}
-      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result <ArrowRight/></a>}
+      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
     </li>)}</ol>
+    {item.state === 'queued' && <p className="flow-hint" role="status">{detail.runner?.online
+      ? 'Waiting for the runner to claim this request.' : 'Waiting for the runner to connect. You can still withdraw an unclaimed request.'}</p>}
+    {item.state === 'running' && last.member === null && owner &&
+      <p className="flow-hint">The runner will report the result here. If it stops responding, verify the job on your machine before recording an outcome manually.</p>}
     {selected ? <form onSubmit={async e => {
       e.preventDefault()
       if (busy) return
-      const data = new FormData(e.currentTarget)
       setBusy(true)
       setError('')
       try {
-        await request(base + '/requests/' + item.id, { state: selected[0], ...Object.fromEntries(data) })
+        await request(base + '/requests/' + item.id, { state: selected[0], ...draft, last: last.id, version: detail.runner?.version })
+        clear()
         setAction(undefined)
         window.dispatchEvent(new Event('thread:' + item.id))
       } catch (e) { setError((e as Error).message) }
       setBusy(false)
     }}>
-      <label>Note<textarea rows={2} name="note" maxLength={2000} disabled={busy} placeholder="Optional update for the team"/></label>
+      {action === 'queued' && <span className="notice">{detail.runner?.online ? 'The runner can start this job immediately.' :
+        'The job will wait until the runner connects.'} Check the inputs before approving. This can incur costs.</span>}
+      <label>Note<textarea rows={2} name="note" maxLength={2000} disabled={busy} value={draft.note}
+        onChange={e => change({ ...draft, note: e.target.value })} placeholder="Optional update for the team"/></label>
       {(action === 'completed' || action === 'failed') && <label>Result link (optional)
-        <input name="url" type="url" maxLength={1500} disabled={busy} placeholder="https://…"/>
+        <input name="url" type="url" maxLength={1500} disabled={busy} placeholder="https://…" value={draft.url}
+          onChange={e => change({ ...draft, url: e.target.value })}/>
       </label>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="inline"><button type="button" disabled={busy} className="secondary" onClick={() => setAction(undefined)}>Back</button>

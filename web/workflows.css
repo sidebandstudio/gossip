@@ -75,3 +75,32 @@
 .flow-activity .flow-description { -webkit-line-clamp: 1 }
 .request-panel, .flow-row, .request-history, .flow-editor { overflow-wrap: anywhere }
 .request-panel > *, .field-card > *, .flow-editor > *, .flow-row > button > span { min-width: 0 }
+.flow-state.queued { color: #c6b1ff }
+.runner > .inline small, .runner h3 + p { display: block; margin-top: 4px }
+.runner p, .runner-help li { font-size: 13px; line-height: 1.55 }
+.runner .notice { line-height: 1.55 }
+.runner [disabled], .flow-editor :is(input,select,textarea):disabled { opacity: .65 }
+.runner-key { display: grid; gap: 10px; padding: 15px; background: #ff693d09; border: 1px solid #ff693d55; border-radius: 9px; min-width: 0 }
+.runner-help { padding: 14px 0; border-block: 1px solid var(--line); font-size: 13px }
+.runner-help summary { font-weight: 570; cursor: pointer }
+.runner-help p, .runner-help .copy { margin-top: 12px }
+.runner-help ol { padding-left: 20px }
+.runner-help li { margin-top: 10px; color: var(--muted) }
+.runner-help code { color: var(--text); font-size: 12px }
+.runner-members { max-height: 25dvh; overflow: auto; border: 1px solid var(--line); border-radius: 8px }
+.runner-members label { padding: 11px; cursor: pointer }
+.runner-members label:hover { background: var(--control) }
+.runner-members label + label { border-top: 1px solid var(--line) }
+.runner-disconnect { font-size: 13px; color: #ffad99; align-self: center; padding: 6px }
+.flow-automatic { background: #ff693d0d; border: 1px solid #ff693d44; border-radius: 9px; padding: 12px; cursor: pointer }
+.flow-automatic small { margin-top: 3px }
+.request-panel .flow-hint { margin: 0 }
+.request-panel .inline { flex-wrap: wrap }
+@media (max-width: 490px) {
+  .flow-row > button:not(:first-child) { padding: 10px; margin-right: 2px }
+}
+.runner-saved { color: #86d8ab; font-size: 13px }
+.flow-row > button:not(:first-child) { font-size: 13px; flex: none }
+@media (max-width: 760px) {
+  .flow-row > button:not(:first-child) span { display: none }
+}

@@ -65,6 +65,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
     previous.agent === item.agent && item.created - previous.created < 300000 && !previous.loopIn.length
   const author = grouped && (board.agents.find(a => a.id === item.agent) ?? board.members.find(m => m.id === item.member))
   const message = item.kind === 'discussion' && item.title === 'Message' && item.body
+  const review = item.kind === 'request' && item.state === 'pending' && item.recipient === member
   return <>
     {divider && <div className="day"><time dateTime={day.toISOString()}>
       {day.toDateString() === new Date().toDateString() ? 'Today' : day.toLocaleDateString(undefined, { dateStyle: 'medium' })}
@@ -76,8 +77,9 @@ export function Row({ base, item, board, member, open, selected, previous, chann
       {!message && <h3>{item.title}</h3>}
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
-        aria-label={'Open thread: ' + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
-        <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
+        aria-label={(review ? 'Review request: ' : 'Open thread: ') + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
+        {review ? <><Workflow/>Review request</> : <MessageCircle/>}
+        {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
         {item.replies > 0 && <Time value={item.updated}/>}
       </button>
       {channel && <QuickReactions base={base} board={board} member={member} topic={item.id} wall={!!entry}/>}
@@ -580,7 +582,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
         : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
-      {thread?.request ? <RequestPanel base={base} board={board} member={member} item={item} detail={thread.request}/>
+      {thread?.request ? <RequestPanel key={thread.request.steps.at(-1)?.id} base={base} board={board} member={member} item={item} detail={thread.request}/>
         : item.kind === 'document' ? <>
         <div className="inline">
           <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>

@@ -150,11 +150,11 @@ export function Login({ setup }: { setup: boolean }) {
   </div>
 }
 
-function CopyField({ value }: { value: string }) {
+export function CopyField({ value, label = 'Copy value' }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false)
   const [manual, setManual] = useState(false)
   return <><div className="copy">
-    <input aria-label="Copy value" readOnly value={value} onFocus={e => e.target.select()}/>
+    <input aria-label={label} readOnly value={value} onFocus={e => e.target.select()}/>
     <button type="button" aria-label={copied ? 'Copied' : 'Copy'} onClick={async e => {
       const field = e.currentTarget.parentElement?.querySelector('input')
       try {

@@ -4,6 +4,7 @@ import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen,
 import type { Account, Agent, Board, Kind, Topic, Workflow } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
+import { RunnerSettings } from './runner.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
 import { Areas, NewWork, WorkBoard } from './board.tsx'
@@ -46,7 +47,7 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
-type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request'
+type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request' | 'runner'
 
 const initial = new URLSearchParams(location.search)
 
@@ -495,7 +496,8 @@ function Workspace({ account }: { account: Account }) {
               create={() => setDialog('work')} manage={() => setDialog('areas')}/>}
             {board && forms && <Workflows board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
               select={filter => { setPages([]); setRequestFilter(filter) }} create={() => editWorkflow()}
-              open={openThread} edit={editWorkflow} start={item => { setWorkflow(item); setDialog('request') }}/>}
+              open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
+              start={item => { setWorkflow(item); setDialog('request') }}/>}
             {board && !work && !forms && <>
               {clean && (!!board.home?.length || !!blocked.length) && <>
                 <details className="focus-list" open>
@@ -593,6 +595,8 @@ function Workspace({ account }: { account: Account }) {
       </form>}
       {dialog === 'workflow' && board && <WorkflowEditor base={base} member={user.id} board={board} item={workflow}
         channel={channel} close={() => { setDialog(undefined); setVersion(v => v + 1) }}/>}
+      {dialog === 'runner' && board && workflow && <RunnerSettings base={base} board={board} item={workflow}
+        refresh={() => setVersion(v => v + 1)}/>}
       {dialog === 'request' && board && workflow && <RequestForm base={base} member={user.id} board={board} item={workflow}
         submitted={id => { setDialog(undefined); openThread(id) }}/>}
       {dialog === 'invite' && <Invite version={version}/>}
