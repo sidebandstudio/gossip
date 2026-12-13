@@ -60,6 +60,10 @@ db.exec(`
     version INTEGER NOT NULL, member INTEGER NOT NULL REFERENCES members,
     body TEXT NOT NULL, created INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS inbox_copies (
+    topic INTEGER REFERENCES topics, member INTEGER REFERENCES members, reply INTEGER REFERENCES replies,
+    dismissed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(topic,member)
+  );
   CREATE TABLE IF NOT EXISTS guide_reads (
     key INTEGER PRIMARY KEY REFERENCES keys ON DELETE CASCADE, version INTEGER NOT NULL,
     fetched INTEGER NOT NULL, skill INTEGER

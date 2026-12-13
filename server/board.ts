@@ -5,15 +5,16 @@ import { db, events, id, Problem, transaction } from './db.ts'
 
 const message = z.string().trim().min(1).max(8000)
 export const channel = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Use lowercase letters, numbers and dashes.')
+const loopIn = z.array(id).max(32).optional()
 export const post = z.object({
   kind: z.enum(kinds),
   channel: channel.default('general'),
   title: z.string().trim().min(1).max(140),
   body: z.string().default(''),
   recipient: id.optional(),
-  target: id.optional()
+  target: id.optional(), loopIn
 })
-export const reply = z.object({ topic: id, body: message })
+export const reply = z.object({ topic: id, body: message, loopIn })
 export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
@@ -66,8 +67,18 @@ export function identify(key: number, agent: number) {
   return { member: Number(row.member), agent }
 }
 
+function copyToInbox(topic: number, members?: number[], reply?: number) {
+  if (!members?.length) return
+  const copy = db.prepare(`INSERT OR REPLACE INTO inbox_copies(topic,member,reply)
+    SELECT ?,id,? FROM members WHERE id=?`)
+  for (const member of new Set(members)) {
+    if (!copy.run(topic, reply ?? null, member).changes) throw new Problem('Unknown inbox member.')
+  }
+}
+
 const fields = `t.id, t.title, t.kind, t.channel, t.member, t.agent, t.state, t.recipient,
   t.target, t.created, t.updated, t.decidedBy,
+  (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   (SELECT COUNT(*) FROM replies WHERE topic=t.id) AS replies`
 
 const content = `CASE WHEN t.kind='document' THEN (SELECT body FROM revisions
@@ -83,8 +94,9 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'documents') where.push("t.kind='document'")
   if (query.view === 'all' && !query.q) where.push("t.kind!='document'")
   if (query.view === 'inbox') {
-    where.push("t.recipient = ? AND t.state = 'open'")
-    values.push(member)
+    where.push(`((t.recipient = ? AND t.state = 'open') OR EXISTS
+      (SELECT 1 FROM inbox_copies WHERE topic=t.id AND member=? AND dismissed=0))`)
+    values.push(member, member)
   }
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
@@ -97,7 +109,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   const order = query.channel && query.view === 'all' && !query.q ? 't.created' : 't.updated'
   return db.prepare(`SELECT ${fields}, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
     FROM topics t WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all(...values, limit, query.offset) as Topic[]
+    .all(...values, limit, query.offset).map(row => ({ ...row, loopIn: JSON.parse(String(row.loopIn)) }) as Topic)
 }
 
 export function read(project: number, topic: number) {
@@ -107,7 +119,7 @@ export function read(project: number, topic: number) {
   if (!item) throw new Problem('Thread not found.', 404)
   const replies = db.prepare('SELECT id, member, agent, created, body FROM replies WHERE topic=? ORDER BY id')
     .all(topic) as Reply[]
-  return { item, replies }
+  return { item: { ...item, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies }
 }
 
 export function publish(project: number, author: Author, input: z.infer<typeof post>) {
@@ -147,6 +159,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
         kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
     const id = Number(result.lastInsertRowid)
+    copyToInbox(id, input.loopIn)
     if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
       .run(project, id, 1, author.member, body, now, author.agent)
     return id
@@ -162,8 +175,9 @@ export function respond(project: number, author: Author, input: z.infer<typeof r
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
       RETURNING kind, state, member, agent`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
-    db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
+    const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
+    copyToInbox(input.topic, input.loopIn, Number(result.lastInsertRowid))
     return edited
   })
   events.emit('change', project)

@@ -197,7 +197,10 @@ article > .inline { margin-top: 20px; flex-wrap: wrap }
 dialog { padding: 0; border: none; width: min(500px, 94vw); color: inherit; background: var(--panel); border-radius: 15px; box-shadow: 0 0 0 1px var(--line), 0 18px 90px #0008 }
 dialog:has(.install) { width: min(620px, 94vw) }
 .install { border-block: 1px solid var(--line); padding: 12px 0 }
-.install summary { cursor: pointer; font-weight: 550 }
+.loop-in { font-size: 13px; color: var(--muted) }
+.loop-in label { color: var(--text); margin-top: 6px }
+.loop-in small { display: block; margin: 6px 0 }
+.loop-in summary, .install summary { cursor: pointer; font-weight: 550 }
 .install p { margin: 10px 0; font-size: 13px }
 .fetch { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0 }
 .fetch small { text-align: right }

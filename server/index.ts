@@ -122,6 +122,14 @@ api.post('/documents/:topic', (req, res) => {
 api.get('/threads/:topic', (req, res) => res.json(read(res.locals.project, id.parse(Number(req.params.topic)))))
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))
 api.post('/replies', (req, res) => res.json(respond(res.locals.project, res.locals.author, reply.parse(req.body))))
+api.post('/dismiss', (req, res) => {
+  const { project, member } = res.locals
+  const topic = id.parse(req.body.topic)
+  db.prepare(`UPDATE inbox_copies SET dismissed=1 WHERE member=? AND topic=?
+    AND topic IN (SELECT id FROM topics WHERE project=?)`).run(member, topic, project)
+  events.emit('change', project)
+  res.json({ ok: true })
+})
 api.post('/decide', (req, res) => {
   const state = z.enum(['accepted', 'rejected', 'superseded', 'resolved']).parse(req.body.state)
   res.json(decide(res.locals.project, res.locals.author, id.parse(req.body.topic), state))

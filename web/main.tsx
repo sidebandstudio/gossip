@@ -154,7 +154,7 @@ function Workspace({ account }: { account: Account }) {
       <small>{board?.members.find(m => m.id === a.member)?.name} · {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
     </button>
   )
-  const detail = topic > 0 && board && <Thread key={topic} base={base} id={topic} board={board}
+  const detail = topic > 0 && board && <Thread inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
     version={board.topics.find(t => t.id === topic)?.updated ?? version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/>
   const split = !!detail && view !== 'documents' && !search
   return <div className={split ? 'shell split' : 'shell'}>

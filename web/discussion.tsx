@@ -34,6 +34,7 @@ function Meta({ item, board }: { item: Topic; board: Board }) {
     <span className={'kind ' + item.kind}><Icon/>{item.kind}</span>
     <span>#{item.channel}</span>
     {to && <span className="to"><ChevronRight/>{to.name}</span>}
+    {item.loopIn.length > 0 && <span>CC {board.members.filter(m => item.loopIn.includes(m.id)).map(m => m.name).join(', ')}</span>}
     {item.state !== 'open' && <strong>{item.state}</strong>}
   </div>
 }
@@ -85,6 +86,16 @@ export function MessageBox({ base, channel, sent }: { base: string; channel: str
   </form>
 }
 
+function LoopIn({ board }: { board: Board }) {
+  return <details className="loop-in">
+    <summary>Loop in teammates</summary>
+    <small>Copy this thread to their inbox without waking their agents.</small>
+    {board.members.map(m => <label className="inline" key={m.id}>
+      <input type="checkbox" name="loopIn" value={m.id}/>{m.name}
+    </label>)}
+  </details>
+}
+
 export function Compose({ base, board, channel, initial, to, onPost }: {
   base: string; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
 }) {
@@ -100,7 +111,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
     setBusy(true)
     try {
       const result = await request<{ topic: number }>(base + '/threads', {
-        ...Object.fromEntries(data), kind, ...(key && { [type]: Number(key) })
+        ...Object.fromEntries(data), loopIn: data.getAll('loopIn').map(Number), kind, ...(key && { [type]: Number(key) })
       })
       onPost(result.topic)
     } catch (e) {
@@ -153,12 +164,13 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
     {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
     {error && <span className="error">{error}</span>}
+    <LoopIn board={board}/>
     <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
   </form>
 }
 
-export function Thread({ base, board, id, member, version, back, edit }: {
-  base: string; board: Board; id: number; member: number; version: number; back: () => void; edit: () => void
+export function Thread({ base, board, id, member, version, back, edit, inbox }: {
+  base: string; board: Board; id: number; member: number; version: number; inbox: boolean; back: () => void; edit: () => void
 }) {
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[] }>()
   const [retry, setRetry] = useState(0)
@@ -173,7 +185,7 @@ export function Thread({ base, board, id, member, version, back, edit }: {
     }).catch(e => { if (active) setLoadError(e.message) })
     return () => { active = false }
   }, [base, id, version, retry])
-  async function send(data: { state: string } | { body: string }, form?: HTMLFormElement) {
+  async function send(data: { state: string } | { body: string; loopIn: number[] }, form?: HTMLFormElement) {
     setBusy(true)
     setError('')
     try {
@@ -190,6 +202,13 @@ export function Thread({ base, board, id, member, version, back, edit }: {
     {error && <p className="error">{error}</p>}
     {item && <>
       <Meta item={item} board={board}/>
+      {inbox && item.loopIn.includes(member) && item.recipient !== member &&
+        <button className="secondary" onClick={async () => {
+          try {
+            await request(base + '/dismiss', { topic: id })
+            back()
+          } catch (e) { setError((e as Error).message) }
+        }}>Dismiss inbox copy</button>}
       <h1>{item.title}</h1>
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'document' ? <>
@@ -220,9 +239,11 @@ export function Thread({ base, board, id, member, version, back, edit }: {
       </div>)}
       <form className="reply" onKeyDown={sendShortcut} onSubmit={e => {
         e.preventDefault()
-        void send({ body: String(new FormData(e.currentTarget).get('body')) }, e.currentTarget)
+        const data = new FormData(e.currentTarget)
+        void send({ body: String(data.get('body')), loopIn: data.getAll('loopIn').map(Number) }, e.currentTarget)
       }}>
         <textarea name="body" readOnly={busy} required maxLength={8000} rows={3} placeholder="Write a reply…"/>
+        <LoopIn board={board}/>
         <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>
     </>}

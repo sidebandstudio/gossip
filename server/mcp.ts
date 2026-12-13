@@ -39,7 +39,7 @@ export async function mcp(req: Request, res: Response) {
   })
 
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use keywords to narrow it, or view inbox for questions to your member.',
+    description: 'Compact project context and current work. Use keywords to narrow it, or view inbox for direct questions and silent copies.',
     inputSchema: filters
   }, query => {
     const rows = topics(project, member, query, 6)
@@ -50,7 +50,7 @@ export async function mcp(req: Request, res: Response) {
       : []
     const threads = rows.map(t => ({
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
-      member: t.member, agent: t.agent, target: t.target, replies: t.replies
+      member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
     return result({ work, threads, guideVersion })
@@ -80,7 +80,7 @@ export async function mcp(req: Request, res: Response) {
     }, input => result(checkIn(project, key, input)))
 
     server.registerTool('post', {
-      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target).',
+      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies.',
       inputSchema: post.extend({
         kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document']), agent: id,
         body: z.string().max(1500000).default('')
@@ -93,7 +93,7 @@ export async function mcp(req: Request, res: Response) {
     })
 
     server.registerTool('reply', {
-      description: 'Answer or follow up in a thread.',
+      description: 'Answer or follow up. Pass loopIn member IDs for silent inbox copies.',
       inputSchema: reply.extend({ agent: id })
     }, input => result(respond(project, identify(key, input.agent), input)))
 

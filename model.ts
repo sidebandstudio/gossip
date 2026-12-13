@@ -15,6 +15,7 @@ export type Topic = Author & {
   kind: Kind
   channel: string
   recipient: number | null
+  loopIn: number[]
   target: number | null
   state: 'open' | 'resolved' | 'accepted' | 'rejected' | 'superseded'
   decidedBy: number | null
