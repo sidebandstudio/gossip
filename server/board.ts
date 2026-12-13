@@ -141,13 +141,19 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
 
 export function respond(project: number, author: Author, input: z.infer<typeof reply>) {
   const now = Date.now()
-  transaction(() => {
-    const edited = db.prepare('UPDATE topics SET updated=? WHERE id=? AND project=?').run(now, input.topic, project)
-    if (!edited.changes) throw new Problem('Thread not found.', 404)
+  const item = transaction(() => {
+    const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
+      RETURNING kind, state, member, agent`).get(now, input.topic, project)
+    if (!edited) throw new Problem('Thread not found.', 404)
     db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
+    return edited
   })
   events.emit('change', project)
+  // An answer from a teammate wakes the member whose agent asked. The asker's own replies wake nobody, so it ends there.
+  if (item.kind === 'question' && item.state === 'open' && item.agent && item.member !== author.member) {
+    events.emit('question', project, Number(item.member), input.topic)
+  }
   return { topic: input.topic }
 }
 
