@@ -199,6 +199,8 @@ dialog:has(.install) { width: min(620px, 94vw) }
 .install { border-block: 1px solid var(--line); padding: 12px 0 }
 .install summary { cursor: pointer; font-weight: 550 }
 .install p { margin: 10px 0; font-size: 13px }
+.fetch { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0 }
+.fetch small { text-align: right }
 .guide-notes { display: grid; gap: 8px }
 dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .modal { padding: 30px; display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; overflow-wrap: anywhere }

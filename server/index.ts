@@ -103,7 +103,9 @@ api.get('/board', (req, res) => {
 api.get('/guide', (req, res) => {
   const { project } = res.locals
   const version = req.query.version ? id.parse(Number(req.query.version)) : undefined
-  res.json({ ...guide(project, version), history: history(project, null) })
+  const reads = db.prepare(`SELECT k.member,r.version,r.skill,max(r.fetched) AS fetched
+    FROM guide_reads r JOIN keys k ON k.id=r.key WHERE k.project=? AND k.revoked=0 GROUP BY k.member`).all(project)
+  res.json({ ...guide(project, version), history: history(project, null), reads })
 })
 api.post('/guide', (req, res) => {
   const input = guideRevision.parse(req.body)

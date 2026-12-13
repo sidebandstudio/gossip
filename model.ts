@@ -43,4 +43,6 @@ export type Scope = typeof keyScopes[number]
 export type Revision = Author & { version: number; created: number }
 export const reporting = ['milestones', 'blockers', 'quiet'] as const
 export type GuideSettings = { reporting: typeof reporting[number]; notes: Record<string, string> }
-export type Guide = { body: string; version: number; history: Revision[]; settings?: GuideSettings }
+export const skillVersion = 2
+export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
+export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }

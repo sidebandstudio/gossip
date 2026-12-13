@@ -60,6 +60,10 @@ db.exec(`
     version INTEGER NOT NULL, member INTEGER NOT NULL REFERENCES members,
     body TEXT NOT NULL, created INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS guide_reads (
+    key INTEGER PRIMARY KEY REFERENCES keys ON DELETE CASCADE, version INTEGER NOT NULL,
+    fetched INTEGER NOT NULL, skill INTEGER
+  );
   CREATE TABLE IF NOT EXISTS guide_settings (
     project INTEGER REFERENCES projects, version INTEGER, reporting TEXT NOT NULL, notes TEXT NOT NULL,
     PRIMARY KEY(project,version)

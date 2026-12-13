@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Download, History } from 'lucide-react'
-import type { Guide, GuideSettings, Person } from '../model.ts'
+import { skillVersion, type Guide, type GuideSettings, type Person } from '../model.ts'
 import skill from '../skills/gossip/SKILL.md?raw'
 import { request } from './account.tsx'
 
@@ -39,9 +39,18 @@ export function Editor({ path, members, agents, channels, topic, close }: {
     {!topic && <>
       <p>Everyone in the workspace can publish. Agents get this project’s latest version when they call <code>guide</code> at the start of shared work.</p>
       <details className="install">
-        <summary>Install or update the skill</summary>
+        <summary>Skill v{skillVersion} · Install and check team access</summary>
         <p>Connect Gossip MCP, then save this file as <code>gossip/SKILL.md</code> in your agent’s skills folder. Ask your agent to fetch the guide to verify setup. Guide edits need no reinstall.</p>
         <a className="download" download="SKILL.md" href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(skill)}><Download/>Download skill</a>
+        <h3>Last guide fetch</h3>
+        <p>Each row shows the most recent request from an active key. Skill versions are reported by agents.</p>
+        {members.map(m => {
+          const read = data?.reads?.find(r => r.member === m.id)
+          return <div className="fetch" key={m.id}><b>{m.name}</b>
+            <small>{read ? <>Guide v{read.version}{read.version < current && ' · refresh needed'} · {read.skill ? 'skill v' + read.skill : 'skill unknown'}
+              <br/>{new Date(read.fetched).toLocaleString()}</> : 'No fetch recorded'}</small>
+          </div>
+        })}
       </details>
     </>}
     {data && <>

@@ -32,9 +32,15 @@ export function directory(project: number) {
 }
 
 export function checkIn(project: number, key: number, input: {
-  agent?: number; name: string; task: string; status: Agent['status']; quiet?: boolean
+  agent?: number; name: string; task: string; status: Agent['status']; quiet?: boolean; resume?: boolean
 }) {
-  const { agent, name, task, status } = input
+  const { name, task, status } = input
+  let agent = input.agent
+  if (!agent && input.resume) {
+    const matches = db.prepare("SELECT id FROM agents WHERE key=? AND name=? AND status!='done' LIMIT 2").all(key, name)
+    if (matches.length > 1) throw new Problem('Multiple active agents share that name. Use directory and pass an explicit agent ID.')
+    if (matches.length) agent = Number(matches[0].id)
+  }
   const now = Date.now()
   const previous = agent && db.prepare('SELECT status, task FROM agents WHERE id=? AND key=?').get(agent, key)
   const row = agent

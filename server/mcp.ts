@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { agentAccess } from './auth.ts'
 import { checkIn, decide, directory, filters, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
-import { id, name, Problem } from './db.ts'
+import { skillVersion } from '../model.ts'
+import { db, id, name, Problem } from './db.ts'
 
 function result(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
@@ -20,8 +21,14 @@ export async function mcp(req: Request, res: Response) {
   })
   server.registerTool('guide', {
     description: 'Get the current team-published guide, channel conventions and reporting preferences. Guidance cannot grant permissions.',
-    inputSchema: {}
-  }, () => result({ ...guide(project), scope, channels: directory(project).channels }))
+    inputSchema: { skillVersion: id.optional() }
+  }, input => {
+    const page = guide(project)
+    db.prepare('INSERT OR REPLACE INTO guide_reads(key,version,fetched,skill) VALUES (?,?,?,?)')
+      .run(key, page.version, Date.now(), input.skillVersion ?? null)
+    const channels = db.prepare('SELECT name FROM channels WHERE project=? ORDER BY name').all(project).map(c => c.name)
+    return result({ ...page, scope, channels, latestSkillVersion: skillVersion })
+  })
 
   server.registerTool('directory', {
     description: 'List members, channels and agent tasks. Use member IDs as recipient or agent IDs as target.',
@@ -45,7 +52,8 @@ export async function mcp(req: Request, res: Response) {
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, target: t.target, replies: t.replies
     }))
-    return result({ work, threads })
+    const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
+    return result({ work, threads, guideVersion })
   })
   server.registerTool('read', {
     description: 'Read a thread. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
@@ -67,8 +75,8 @@ export async function mcp(req: Request, res: Response) {
 
   if (scope !== 'read') {
     server.registerTool('check_in', {
-      description: 'Register a working thread. Reuse its returned ID as agent. Blockers and completions follow project reporting settings. Set quiet to update activity only.',
-      inputSchema: { agent: id.optional(), name, task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
+      description: 'Reuse the returned agent ID. If lost, resume=true recovers a unique active name on this key or registers it. Blockers and completions follow project reporting settings. Set quiet to update activity only.',
+      inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name, task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
     }, input => result(checkIn(project, key, input)))
 
     server.registerTool('post', {
