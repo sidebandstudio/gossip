@@ -20,16 +20,16 @@ app.use((req, res, next) => {
   if (host === '127.0.0.1') allowed.push('localhost:' + port, '127.0.0.1:' + port)
   if (!allowed.includes(req.headers.host || '') ||
     (req.headers.origin && req.headers.origin !== origin.protocol + '//' + req.headers.host)) return res.sendStatus(403)
+  if (!dev) res.set('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:")
   res.set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY').set('X-Content-Type-Options', 'nosniff')
   next()
 })
-app.post(['/api/projects/:project/threads', '/api/projects/:project/documents/:topic'], express.json({ limit: '3mb' }))
-app.use(['/api', '/mcp'], express.json({ limit: '512kb' }), (req, res, next) => {
+app.use(['/api', '/mcp'], (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   if (req.method === 'POST' && !req.is('application/json')) return res.sendStatus(415)
   next()
 })
-app.post('/mcp', mcp)
+app.post('/mcp', express.json({ limit: '512kb' }), mcp)
 app.all('/mcp', (_req, res) => res.set('Allow', 'POST').sendStatus(405))
 app.use('/api', auth)
 
@@ -65,6 +65,8 @@ api.use((req, res, next) => {
   res.locals.author = { member: res.locals.member, agent: null }
   next()
 })
+api.post(['/threads', '/documents/:topic'], express.json({ limit: '3mb' }))
+api.use(express.json())
 api.get('/events', (req, res) => {
   const { project } = res.locals
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
@@ -75,7 +77,10 @@ api.get('/events', (req, res) => {
     res.write('data: changed\n\n')
   }
   events.on('change', notify)
-  const keepAlive = setInterval(() => res.write(': keepalive\n\n'), 25000)
+  const keepAlive = setInterval(() => {
+    if (!currentUser(req)) return res.end()
+    res.write(': keepalive\n\n')
+  }, 25000)
   res.on('close', () => {
     clearInterval(keepAlive)
     events.off('change', notify)

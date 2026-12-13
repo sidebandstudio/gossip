@@ -1,11 +1,24 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { Router, type Request } from 'express'
+import express, { Router, type Request } from 'express'
 import { z } from 'zod'
 import { addProject, db, events, name, Problem, transaction } from './db.ts'
 import type { Person } from '../model.ts'
 
-const derive = promisify(scrypt)
+const hashPassword = promisify(scrypt)
+let deriving = 0
+
+async function derive(password: string, salt: string) {
+  // Bound scrypt memory and queued work when the host is under load.
+  if (deriving >= 4) throw new Problem('Sign-in is busy. Try again shortly.', 429)
+  deriving++
+  try {
+    return await hashPassword(password, salt, 64) as Buffer
+  } finally {
+    deriving--
+  }
+}
+
 const token = () => randomBytes(32).toString('base64url')
 const hash = (key: string) => createHash('sha256').update(key).digest('hex')
 const day = 86400000
@@ -37,18 +50,18 @@ auth.get('/account', (req, res) => {
   res.json({ user, workspace: workspace(), projects: db.prepare('SELECT * FROM projects').all() })
 })
 
-auth.post('/login', async (req, res) => {
+auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
   const { name: username, password, invite, team, project } = credentials.extend({
     invite: z.string().optional(), team: name.optional(), project: name.optional()
   }).parse(req.body)
   const lookup = db.prepare('SELECT id,password FROM members WHERE name = ?')
   let account = lookup.get(username)
   const salt = account ? String(account.password).split('.')[0] : token()
-  let key = await derive(password, salt, 64) as Buffer
+  let key = await derive(password, salt)
   // An earlier submission can finish creating the account while scrypt runs.
   if (!account && invite) {
     account = lookup.get(username)
-    if (account) key = await derive(password, String(account.password).split('.')[0], 64) as Buffer
+    if (account) key = await derive(password, String(account.password).split('.')[0])
   }
 
   const invalidInvite = 'Check your name and password. If this link was used or expired, sign in or ask for a new invite.'
@@ -104,7 +117,7 @@ auth.post('/invite', (_req, res) => {
   res.json({ invite })
 })
 
-auth.post('/projects', (req, res) => {
+auth.post('/projects', express.json(), (req, res) => {
   res.json({ id: transaction(() => addProject(name.parse(req.body.name))) })
 })
 

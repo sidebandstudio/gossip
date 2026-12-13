@@ -93,6 +93,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
   const [busy, setBusy] = useState(false)
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (busy) return
     const data = new FormData(e.currentTarget)
     const [type, key] = String(data.get('to') || '').split(':')
     data.delete('to')
@@ -131,7 +132,15 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       const form = e.target.form!
       if (!file) return
       if (file.size > 3000000) return setError('Choose a smaller Markdown file.')
-      const text = await file.text()
+      setBusy(true)
+      let text
+      try {
+        text = await file.text()
+      } catch {
+        return setError('Could not read this file.')
+      } finally {
+        setBusy(false)
+      }
       if (text.length > 1500000) return setError('Keep documents under 1,500,000 characters.')
       const title = form.elements.namedItem('title') as HTMLInputElement
       const body = form.elements.namedItem('body') as HTMLTextAreaElement
