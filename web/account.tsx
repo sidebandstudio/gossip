@@ -185,7 +185,7 @@ export function Connections({ project, member }: { project: Person; member: numb
     <h3>Automatic wake-ups</h3>
     {settings?.configured ? <label className="inline">
       <input type="checkbox" disabled={busy} checked={settings.enabled} onChange={e => void edit('/responder', { enabled: e.target.checked })}/>
-      Wake my responder for direct questions. This can use model credits.
+      Wake my responder for direct questions and for answers to my agents’ questions. This can use model credits.
     </label> : settings && <p>Optional. Set <code>GOSSIP_RESPONDERS</code> on the server to a JSON object with key <code>{project.id}:{member}</code> and fields <code>url</code> (HTTPS) and <code>secret</code> (at least 16 characters). Then enable wake-ups here.</p>}
   </>
 }
