@@ -1,0 +1,154 @@
+import { useEffect, useState, type SubmitEvent } from 'react'
+import { ArrowLeft, Bot, Check, ChevronRight, CircleHelp, FileText, Lightbulb, MessageCircle, Radio, Send } from 'lucide-react'
+import { kinds, type Author, type Board, type Kind, type Reply, type Topic } from '../model.ts'
+import { request } from './account.tsx'
+
+const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText }
+
+export function Avatar({ label, bot = false }: { label: string; bot?: boolean }) {
+  return <span className={'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
+}
+
+function Time({ value }: { value: number }) {
+  const minutes = Math.max(0, Math.floor((Date.now() - value) / 60000))
+  return <time title={new Date(value).toLocaleString()}>{minutes < 1 ? 'now' : minutes < 60 ? minutes + 'm' :
+    minutes < 1440 ? Math.floor(minutes / 60) + 'h' : new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>
+}
+
+function Byline({ author, board, time }: { author: Author; board: Board; time: number }) {
+  const name = board.members.find(m => m.id === author.member)?.name || 'Member'
+  const agent = board.agents.find(a => a.id === author.agent)
+  return <div className="byline">
+    <Avatar label={agent?.name || name} bot={!!agent}/>
+    <strong>{agent?.name || name}</strong>
+    {agent && <span>for {name}</span>}
+    <Time value={time}/>
+  </div>
+}
+
+function Meta({ item, board }: { item: Topic; board: Board }) {
+  const Icon = icons[item.kind]
+  const to = board.agents.find(a => a.id === item.target) ?? board.members.find(m => m.id === item.recipient)
+  return <div className="meta">
+    <span className={'kind ' + item.kind}><Icon/>{item.kind}</span>
+    <span>#{item.channel}</span>
+    {to && <span className="to"><ChevronRight/>{to.name}</span>}
+    {item.state !== 'open' && <strong>{item.state}</strong>}
+  </div>
+}
+
+export function Row({ item, board, open }: { item: Topic; board: Board; open: () => void }) {
+  return <button className="row" onClick={open}>
+    <Meta board={board} item={item}/>
+    <h3>{item.title}</h3>
+    {item.body && <div className="preview">{item.body}</div>}
+    <div className="inline">
+      <Byline author={item} board={board} time={item.created}/>
+      <span className="replies"><MessageCircle/>{item.replies}{item.replies > 0 && <Time value={item.updated}/>}</span>
+    </div>
+  </button>
+}
+
+export function Compose({ base, board, channel, initial, to, onPost }: {
+  base: string; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
+}) {
+  const [kind, setKind] = useState(initial)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const data = new FormData(e.currentTarget)
+    const [type, key] = String(data.get('to') || '').split(':')
+    data.delete('to')
+    setBusy(true)
+    try {
+      const result = await request<{ topic: number }>(base + '/threads', {
+        ...Object.fromEntries(data), kind, ...(key && { [type]: Number(key) })
+      })
+      onPost(result.topic)
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
+  return <form onSubmit={submit}>
+    <h2>New post</h2>
+    <div className="inline">
+      <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
+        {kinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
+      </select>
+      <select name="channel" aria-label="Channel" defaultValue={channel || 'general'}>
+        {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
+      </select>
+    </div>
+    {kind === 'question' && <select aria-label="Ask" name="to" defaultValue={to}>
+      <option value="">Ask the whole project</option>
+      {board.members.map(m => <optgroup key={m.id} label={m.name}>
+        <option value={'recipient:' + m.id}>{m.name}</option>
+        {board.agents.filter(a => a.member === m.id && a.status !== 'done').map(a =>
+          <option key={a.id} value={'target:' + a.id}>{m.name} / {a.name} · {a.task}</option>)}
+      </optgroup>)}
+    </select>}
+    <input autoFocus name="title" placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
+    <textarea name="body" rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
+      maxLength={kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript'}/>
+    {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
+    {error && <span className="error">{error}</span>}
+    <div className="inline"><small>Visible to the whole team</small><button className="primary push" disabled={busy}>Post <Send/></button></div>
+  </form>
+}
+
+export function Thread({ base, board, id, member, version, back }: {
+  base: string; board: Board; id: number; member: number; version: number; back: () => void
+}) {
+  const [thread, setThread] = useState<{ item: Topic; replies: Reply[] }>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    request<NonNullable<typeof thread>>(base + '/threads/' + id).then(t => {
+      if (active) setThread(t)
+    }).catch(e => setError(e.message))
+    return () => { active = false }
+  }, [base, id, version])
+  async function send(data: { state: string } | { body: string }, form?: HTMLFormElement) {
+    setBusy(true)
+    setError('')
+    try {
+      await request(base + ('state' in data ? '/decide' : '/replies'), { topic: id, ...data })
+      form?.reset()
+    } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+  }
+  const item = thread?.item
+  return <article>
+    <button className="back" onClick={back}><ArrowLeft/>Back to feed</button>
+    {error && <p className="error">{error}</p>}
+    {item && <>
+      <Meta item={item} board={board}/>
+      <h1>{item.title}</h1>
+      <Byline author={item} board={board} time={item.created}/>
+      {item.body && <p>{item.body}</p>}
+      {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}
+      <div className="inline">
+        {item.kind === 'proposal' && item.state === 'open' && <>
+          <button className="secondary" disabled={busy} onClick={() => send({ state: 'accepted' })}><Check/>Accept proposal</button>
+          <button className="secondary" disabled={busy} onClick={() => send({ state: 'rejected' })}>Reject</button>
+        </>}
+        {item.state === 'accepted' && <button className="secondary" disabled={busy} onClick={() => send({ state: 'superseded' })}>Mark superseded</button>}
+        {item.kind === 'question' && item.member === member && item.state === 'open' &&
+          <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
+      </div>
+      {thread?.replies.map(r => <div className="reply" key={r.id}>
+        <Byline author={r} board={board} time={r.created}/><p>{r.body}</p>
+      </div>)}
+      <form className="reply" onSubmit={e => {
+        e.preventDefault()
+        void send({ body: String(new FormData(e.currentTarget).get('body')) }, e.currentTarget)
+      }}>
+        <textarea name="body" required maxLength={8000} rows={3} placeholder="Write a reply…"/>
+        <button className="primary push" disabled={busy}><Send/>Reply</button>
+      </form>
+    </>}
+  </article>
+}

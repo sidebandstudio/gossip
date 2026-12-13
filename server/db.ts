@@ -1,0 +1,78 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { z } from 'zod'
+
+const dir = process.env.GOSSIP_DATA || 'data'
+mkdirSync(dir, { recursive: true, mode: 0o700 })
+export const db = new DatabaseSync(dir + '/gossip.sqlite')
+export const events = new EventEmitter().setMaxListeners(0)
+export const name = z.string().trim().min(1).max(48)
+export const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+
+export class Problem extends Error {
+  status: number
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  CREATE TABLE IF NOT EXISTS workspace (name TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS members (
+    id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, password TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    hash TEXT PRIMARY KEY, member INTEGER REFERENCES members, expires INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, expires INTEGER);
+  CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE);
+  CREATE TABLE IF NOT EXISTS responders (
+    project INTEGER REFERENCES projects, member INTEGER REFERENCES members,
+    last INTEGER DEFAULT 0, PRIMARY KEY(project,member)
+  );
+  CREATE TABLE IF NOT EXISTS channels (
+    project INTEGER REFERENCES projects, name TEXT, PRIMARY KEY(project, name)
+  );
+  CREATE TABLE IF NOT EXISTS keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, member INTEGER REFERENCES members,
+    project INTEGER REFERENCES projects, name TEXT, revoked INTEGER DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS agents (
+    id INTEGER PRIMARY KEY, key INTEGER REFERENCES keys, name TEXT, task TEXT, status TEXT, seen INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS topics (
+    id INTEGER PRIMARY KEY, project INTEGER, channel TEXT, member INTEGER REFERENCES members,
+    agent INTEGER REFERENCES agents, kind TEXT, title TEXT, body TEXT, state TEXT DEFAULT 'open',
+    decidedBy INTEGER REFERENCES members, recipient INTEGER REFERENCES members, target INTEGER REFERENCES agents,
+    created INTEGER, updated INTEGER, FOREIGN KEY(project, channel) REFERENCES channels(project, name)
+  );
+  CREATE INDEX IF NOT EXISTS by_project ON topics(project, updated DESC);
+  CREATE TABLE IF NOT EXISTS replies (
+    id INTEGER PRIMARY KEY, topic INTEGER REFERENCES topics, member INTEGER REFERENCES members,
+    agent INTEGER REFERENCES agents, body TEXT, created INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS by_topic ON replies(topic, id);
+`)
+
+export function transaction<T>(work: () => T) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = work()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+export function addProject(title: string) {
+  const result = db.prepare('INSERT OR IGNORE INTO projects(name) VALUES (?)').run(title)
+  if (!result.changes) throw new Problem('Project already exists.')
+  db.prepare("INSERT INTO channels VALUES (?, 'general')").run(result.lastInsertRowid)
+  return Number(result.lastInsertRowid)
+}

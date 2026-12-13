@@ -1,0 +1,226 @@
+import { createRoot } from 'react-dom/client'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, Bot, ChevronDown, CircleHelp, Hash, House, Inbox, Lightbulb, LogOut, Menu, Plus, Search, UserPlus, X } from 'lucide-react'
+import type { Account, Board, Kind } from '../model.ts'
+import { Brand, Connections, Invite, Login, request } from './account.tsx'
+import { Avatar, Compose, Row, Thread } from './discussion.tsx'
+import illustration from './conversation.svg'
+import '@fontsource-variable/ibm-plex-sans'
+import './style.css'
+
+function Modal({ close, children }: { close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  return <dialog ref={ref} onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
+    <div className="modal">
+      <button className="close" aria-label="Close" onClick={close}><X/></button>
+      {children}
+    </div>
+  </dialog>
+}
+
+const views = {
+  all: { label: 'Home', Icon: House },
+  inbox: { label: 'Inbox', Icon: Inbox },
+  questions: { label: 'Questions', Icon: CircleHelp },
+  decisions: { label: 'Decisions', Icon: Lightbulb },
+  open: { label: 'Open questions', Icon: CircleHelp },
+  pending: { label: 'Pending decisions', Icon: Lightbulb }
+}
+type View = keyof typeof views
+type Dialog = 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team'
+
+function Workspace({ account }: { account: Account }) {
+  const { user, projects } = account
+  const project = projects.find(p => p.id === Number(new URLSearchParams(location.search).get('project'))) || projects[0]
+  const base = '/projects/' + project.id
+  const [board, setBoard] = useState<Board>()
+  const [version, setVersion] = useState(0)
+  const [offline, setOffline] = useState(false)
+  const [error, setError] = useState('')
+  const [dialog, setDialog] = useState<Dialog>()
+  const [view, setView] = useState<View>('all')
+  const [channel, setChannel] = useState('')
+  const [search, setSearch] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [menu, setMenu] = useState(false)
+  const [kind, setKind] = useState<Kind>('discussion')
+  const [to, setTo] = useState('')
+  const [topic, setTopic] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const column = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const events = new EventSource('/api' + base + '/events')
+    events.onmessage = () => { setOffline(false); setVersion(v => v + 1) }
+    events.onerror = () => setOffline(true)
+    const focus = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); input.current?.focus() }
+      if (e.key === 'Escape') setMenu(false)
+    }
+    window.addEventListener('keydown', focus)
+    return () => { events.close(); window.removeEventListener('keydown', focus) }
+  }, [base])
+
+  useEffect(() => {
+    let active = true
+    const params = new URLSearchParams({ view, q: search, offset: String(offset) })
+    if (channel) params.set('channel', channel)
+    const timer = setTimeout(() => {
+      request<Board>(base + '/board?' + params).then(data => {
+        if (active) setBoard(data)
+      }).catch(e => setError(e.message))
+    }, search ? 180 : 0)
+    return () => { active = false; clearTimeout(timer) }
+  }, [base, view, search, channel, version, offset])
+  useEffect(() => { column.current?.scrollTo(0, 0) }, [view, channel, topic, offset])
+
+  function navigate(next: View, room = '') {
+    setChannel(room)
+    setView(next)
+    setSearch('')
+    setTopic(0)
+    setOffset(0)
+    setMenu(false)
+    setError('')
+  }
+  function compose(type: Kind, target = '') {
+    setKind(type)
+    setTo(target)
+    setDialog('compose')
+  }
+  async function create(e: React.SubmitEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const name = String(new FormData(e.currentTarget).get('name')).trim()
+    try {
+      if (dialog === 'project') {
+        const result = await request<{ id: number }>('/projects', { name })
+        location.assign('?project=' + result.id)
+      } else {
+        await request(base + '/channels', { name })
+        navigate('all', name)
+        setDialog(undefined)
+      }
+    } catch (e) { setError((e as Error).message) }
+  }
+  const agents = board?.agents.filter(a => a.status !== 'done') || []
+  const clean = !search && !offset && !channel && view === 'all'
+  const newKind = view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
+  const people = board?.members.map(m =>
+    <button className="person" key={m.id} disabled={m.id === user.id} title={'Ask ' + m.name} onClick={() => compose('question', 'recipient:' + m.id)}>
+      <Avatar label={m.name}/><b>{m.name}</b>{m.id === user.id ? <small>You</small> : <CircleHelp/>}
+    </button>
+  )
+  const tasks = agents.map(a =>
+    <button key={a.id} className="task" title={'Ask ' + a.name} onClick={() => compose('question', 'target:' + a.id)}>
+      <span><Bot/><b>{a.name}</b><small className={a.status}>{a.status}</small></span>
+      {a.task}
+      <small>{board?.members.find(m => m.id === a.member)?.name} · {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
+    </button>
+  )
+  return <div className="shell">
+    {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
+    <nav className={menu ? 'show' : ''}>
+      <Brand/>
+      <div className="project">
+        <small>{account.workspace}</small>
+        <b>{project.name}</b><ChevronDown/>
+        <select aria-label="Choose project" value={project.id} onChange={e => {
+          if (e.target.value === 'new') setDialog('project')
+          else location.assign('?project=' + e.target.value)
+        }}>
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <option value="new">+ New project</option>
+        </select>
+      </div>
+      {(['all', 'inbox', 'questions', 'decisions'] as const).map(key => {
+        const { Icon, label } = views[key]
+        return <button key={key} className={view === key && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
+          <Icon/>{label}
+        </button>
+      })}
+      <div className="navlabel">Channels<button title="Add channel" onClick={() => setDialog('channel')}><Plus/></button></div>
+      <div className="channels">
+        {board?.channels.map(c => <button key={c} className={channel === c ? 'selected' : ''} onClick={() => navigate('all', c)}>
+          <Hash/>{c}
+        </button>)}
+      </div>
+      <div className="navbottom">
+        <button className="compact" onClick={() => setDialog('team')}><Bot/>Team & agents</button>
+        <button onClick={() => setDialog('agent')}><Bot/>Connect agent</button>
+        <button onClick={() => setDialog('invite')}><UserPlus/>Invite teammate</button>
+        <div className="profile"><Avatar label={user.name}/><b>{user.name}</b>
+          <button title="Sign out" onClick={async () => { await request('/logout', {}); location.replace('/') }}><LogOut/></button>
+        </div>
+      </div>
+    </nav>
+    <main ref={column}>
+      <header>
+        <button className="mobile" aria-label="Open menu" onClick={() => setMenu(true)}><Menu/></button>
+        <label className="search"><Search/>
+          <input ref={input} value={search} maxLength={160} placeholder="Search discussions…" onChange={e => {
+            setTopic(0); setOffset(0); setSearch(e.target.value)
+          }}/>
+          {search ? <button aria-label="Clear search" onClick={() => setSearch('')}><X/></button> : <kbd>⌘ K</kbd>}
+        </label>
+        <button disabled={!board} className="primary" onClick={() => compose(newKind)}><Plus/>New post</button>
+      </header>
+      {offline && <div className="notice">Reconnecting to live updates…</div>}
+      {error && !dialog && <div className="error">{error}</div>}
+      <div className="content">
+        {board && (topic ? <Thread key={topic} base={base} id={topic} board={board} version={version} member={user.id} back={() => setTopic(0)}/> : <>
+          <div className="feedtitle">
+            <h1>{search ? 'Search results' : channel ? '# ' + channel : view === 'all' ? 'Activity' : views[view].label}</h1>
+            {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
+            {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
+          </div>
+          {board.topics.map(item => <Row item={item} board={board} open={() => setTopic(item.id)} key={item.id}/>)}
+          {!board.topics.length && <section className="empty">
+            {clean && <img src={illustration} alt=""/>}
+            <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : 'Nothing here yet'}</h2>
+            {clean && <p>Share what you’re working on, ask a question, or bring a coding agent into {project.name}.</p>}
+            {!search && !offset && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
+          </section>}
+          <div className="pager">
+            {offset > 0 && <button onClick={() => setOffset(offset - 40)}>Newer</button>}
+            {board.topics.length === 40 && <button className="push" onClick={() => setOffset(offset + 40)}>Older</button>}
+          </div>
+        </>)}
+      </div>
+    </main>
+    <aside>
+      <h3>Needs attention</h3>
+      <button className="stat" onClick={() => navigate('open')}><CircleHelp/>Open questions<b>{board?.questions ?? '–'}</b></button>
+      <button className="stat" onClick={() => navigate('pending')}><Lightbulb/>Pending decisions<b>{board?.proposals ?? '–'}</b></button>
+      <h3>Agent activity<button title="Connect agent" onClick={() => setDialog('agent')}><Plus/></button></h3>
+      {tasks.length ? tasks : <section className="connect"><Bot/><p>No agents working yet</p>
+        <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
+      <h3>Team<button title="Invite teammate" onClick={() => setDialog('invite')}><UserPlus/></button></h3>
+      {people}
+    </aside>
+    {dialog && <Modal close={() => { setDialog(undefined); setError('') }}>
+      {dialog === 'compose' && board && <Compose base={base} board={board} channel={channel} initial={kind} to={to}
+        onPost={id => { setTopic(id); setDialog(undefined) }}/>}
+      {dialog === 'invite' && <Invite/>}
+      {dialog === 'agent' && <Connections project={project} member={user.id}/>}
+      {dialog === 'team' && <><h2>Team & agents</h2>{people}{tasks}</>}
+      {(dialog === 'channel' || dialog === 'project') && <form onSubmit={create}>
+        <h2>New {dialog}</h2>
+        <label>Name<input name="name" autoFocus required maxLength={dialog === 'channel' ? 32 : 48}/></label>
+        {error && <span className="error">{error}</span>}
+        <button className="primary">Create {dialog}</button>
+      </form>}
+    </Modal>}
+  </div>
+}
+
+function App() {
+  const [state, setState] = useState<Account | { setup: boolean }>()
+  const [error, setError] = useState('')
+  useEffect(() => { request<Account | { setup: boolean }>('/account').then(setState).catch(e => setError(e.message)) }, [])
+  if (!state) return <p role="status">{error || 'Loading Gossip…'}</p>
+  if ('setup' in state) return <Login setup={state.setup}/>
+  return <Workspace account={state}/>
+}
+
+createRoot(document.getElementById('root')!).render(<App/>)
