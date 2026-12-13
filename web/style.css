@@ -494,3 +494,6 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .passage-notes span { color: #cdd2cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .past-passage { margin-block: 10px; padding: 10px; border-radius: 6px; background: var(--control) }
 .past-passage summary { cursor: pointer; color: var(--muted); font-size: 13px }
+.edit-draft { display: grid; gap: 10px; padding: 12px; background: var(--control); border-radius: 8px }
+.edit-draft .inline { flex-wrap: wrap }
+.edit-draft button { font-size: 13px }

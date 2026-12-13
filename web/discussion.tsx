@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type SubmitEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
+import { useDraft } from './draft.ts'
 import { WorkControls } from './board.tsx'
 
 const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban }
@@ -71,49 +72,8 @@ function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
   if (!event.repeat && !event.currentTarget.querySelector('button[type=submit]:disabled')) event.currentTarget.requestSubmit()
 }
 
-type Draft = { text: string; mentions: number[] }
-const sending = new Set<string>()
+type Draft = { text: string; mentions: number[]; copies?: number[] }
 const empty: Draft = { text: '', mentions: [] }
-const drafts = new Map<string, string>()
-
-function useDraft(path: string) {
-  const key = 'gossip:draft:' + path
-  function subscribe(notify: () => void) {
-    window.addEventListener(key, notify)
-    return () => window.removeEventListener(key, notify)
-  }
-  const busy = useSyncExternalStore(subscribe, () => sending.has(key))
-  function setBusy(value: boolean) {
-    if (value) sending.add(key)
-    else sending.delete(key)
-    window.dispatchEvent(new Event(key))
-  }
-  function read() {
-    try { return drafts.get(key) ?? sessionStorage.getItem(key) ?? '' }
-    catch { return drafts.get(key) || '' }
-  }
-  const value = useSyncExternalStore(subscribe, read)
-  const draft = useMemo<Draft>(() => {
-    if (!value) return empty
-    try { return JSON.parse(value) }
-    catch { return empty }
-  }, [value])
-  function change(next: Draft) {
-    const value = next.text ? JSON.stringify(next) : ''
-    try {
-      if (value) sessionStorage.setItem(key, value)
-      else sessionStorage.removeItem(key)
-      drafts.delete(key)
-    } catch {
-      drafts.set(key, value)
-    }
-    window.dispatchEvent(new Event(key))
-  }
-  function sent() {
-    if (read() === value) change(empty)
-  }
-  return [draft, change, sent, busy, setBusy] as const
-}
 
 type Reference = Pick<Topic, 'id' | 'title' | 'kind' | 'channel'>
 
@@ -150,7 +110,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
     if (next.length > el.maxLength) return setError('Keep the message under 8,000 characters.')
     setError('')
     setQuery(undefined)
-    change({ text: next, mentions })
+    change({ ...draft, text: next, mentions })
     el.focus()
     requestAnimationFrame(() => el.setSelectionRange(start + before.length, start + before.length + value.length))
   }
@@ -168,7 +128,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
     const start = cursor - match![1].length
     const next = text.slice(0, start) + person.name + ' ' + text.slice(cursor)
     if (next.length > el.maxLength) return
-    change({ text: next, mentions: [...new Set([...mentions, person.id])] })
+    change({ ...draft, text: next, mentions: [...new Set([...mentions, person.id])] })
     setCursor(0)
     el.focus()
     requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = start + person.name.length + 1 })
@@ -222,7 +182,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
         aria-activedescendant={choices[highlight] ? list + choices[highlight].id : undefined}
         onChange={e => {
           const value = e.target.value
-          change({ text: value, mentions: mentions.filter(id => board.members.some(m => m.id === id && value.includes('@' + m.name))) })
+          change(!value && !draft.copies?.length ? empty : { ...draft, text: value, mentions: mentions.filter(id => board.members.some(m => m.id === id && value.includes('@' + m.name))) })
           setCursor(e.target.selectionStart)
           setHighlight(0)
         }}
@@ -249,7 +209,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
     {!!mentions.length && <div className="mentions">
       {board.members.filter(m => mentions.includes(m.id)).map(m =>
         <button type="button" key={m.id} className="mention" disabled={busy} aria-label={'Remove inbox copy for ' + m.name}
-          onClick={() => change({ text, mentions: mentions.filter(id => id !== m.id) })}>
+          onClick={() => change({ ...draft, text, mentions: mentions.filter(id => id !== m.id) })}>
           Inbox · {m.name}<X/>
         </button>)}
     </div>}
@@ -259,7 +219,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
 export function MessageBox({ base, channel, member, board, sent }: {
   base: string; channel: string; member: number; board: Board; sent: () => void
 }) {
-  const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/channels/' + channel)
+  const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/channels/' + channel, empty)
   const [error, setError] = useState('')
   return <form className="messagebox" onKeyDown={sendShortcut} onSubmit={async e => {
     e.preventDefault()
@@ -288,27 +248,33 @@ export function MessageBox({ base, channel, member, board, sent }: {
   </form>
 }
 
-function LoopIn({ board }: { board: Board }) {
+function LoopIn({ board, selected = [], change, busy }: {
+  board: Board; selected?: number[]; change: (members: number[]) => void; busy: boolean
+}) {
   return <details className="loop-in">
-    <summary>Loop in teammates</summary>
+    <summary>Loop in teammates{selected.length ? ' · ' + selected.length : ''}</summary>
     <small>Copy this thread to their inbox without waking their agents.</small>
     {board.members.map(m => <label className="inline" key={m.id}>
-      <input type="checkbox" name="loopIn" value={m.id}/>{m.name}
+      <input type="checkbox" name="loopIn" value={m.id} disabled={busy} checked={selected.includes(m.id)}
+        onChange={e => change(e.target.checked ? [...selected, m.id] : selected.filter(id => id !== m.id))}/>{m.name}
     </label>)}
   </details>
 }
 
-export function Compose({ base, board, channel, initial, to, onPost }: {
-  base: string; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
+export function Compose({ base, member, board, channel, initial, to, onPost }: {
+  base: string; member: number; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
 }) {
-  const [kind, setKind] = useState(initial)
+  const blank = useMemo(() => ({ kind: initial, channel: channel || 'general', to, title: '', body: '', copies: [] as number[] }), [initial, channel, to])
+  const [draft, change, clear, busy, setBusy, temporary] = useDraft(member + base + '/compose/' + [channel, initial, to].join('/'), blank)
+  const { kind } = draft
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const retired = draft.to.startsWith('target:') && !board.agents.some(a => 'target:' + a.id === draft.to && a.status !== 'done')
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
     const form = e.currentTarget
     const data = new FormData(form)
+    if (kind === 'question' && retired) return setError('Select an active recipient before posting.')
     const [type, key] = String(data.get('to') || '').split(':')
     data.delete('to')
     setBusy(true)
@@ -316,6 +282,8 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       const result = await request<{ topic: number }>(base + '/threads', {
         ...Object.fromEntries(data), loopIn: data.getAll('loopIn').map(Number), kind, ...(key && { [type]: Number(key) })
       })
+      clear()
+      setBusy(false)
       if (form.isConnected) onPost(result.topic)
     } catch (e) {
       setError((e as Error).message)
@@ -326,14 +294,15 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
     <fieldset disabled={busy}>
       <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
       <div className="inline">
-        <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
+        <select aria-label="Post type" value={kind} onChange={e => change({ ...draft, kind: e.target.value as Kind })}>
           {kinds.filter(k => k !== 'work').map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
         </select>
-        <select name="channel" aria-label="Channel" defaultValue={channel || 'general'}>
+        <select name="channel" aria-label="Channel" value={draft.channel} onChange={e => change({ ...draft, channel: e.target.value })}>
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
         </select>
       </div>
-      {kind === 'question' && <select aria-label="Ask" name="to" defaultValue={to}>
+      {kind === 'question' && <select aria-label="Ask" name="to" value={draft.to} onChange={e => change({ ...draft, to: e.target.value })}>
+        {retired && <option value={draft.to} disabled>Agent unavailable · choose a recipient</option>}
         <option value="">Ask the whole project</option>
         {board.members.map(m => <optgroup key={m.id} label={m.name}>
           <option value={'recipient:' + m.id}>{m.name}</option>
@@ -341,10 +310,9 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
             <option key={a.id} value={'target:' + a.id}>{m.name} / {a.name} · {a.task}</option>)}
         </optgroup>)}
       </select>}
-      <input autoFocus name="title" placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
+      <input autoFocus name="title" value={draft.title} onChange={e => change({ ...draft, title: e.target.value })} placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
       {kind === 'document' && <label>Import Markdown<input type="file" accept=".md,.markdown,text/markdown" onChange={async e => {
         const file = e.target.files?.[0]
-        const form = e.target.form!
         if (!file) return
         // UTF-8 needs at most three bytes per UTF-16 code unit, plus an optional BOM.
         if (file.size > 3 * 1500000 + 3) return setError('Choose a smaller Markdown file.')
@@ -358,18 +326,24 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
           setBusy(false)
         }
         if (text.length > 1500000) return setError('Keep documents under 1,500,000 characters.')
-        const title = form.elements.namedItem('title') as HTMLInputElement
-        const body = form.elements.namedItem('body') as HTMLTextAreaElement
-        if (body.value && !confirm('Replace the draft with this file?')) return
-        title.value ||= file.name.slice(0, 140)
-        body.value = text
+        if (draft.body && !confirm('Replace the draft with this file?')) return
+        change({ ...draft, title: draft.title || file.name.slice(0, 140), body: text })
         setError('')
       }}/></label>}
-      <textarea name="body" rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
+      <textarea name="body" value={draft.body} onChange={e => change({ ...draft, body: e.target.value })} rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
         maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
       {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
       {error && <span className="error">{error}</span>}
-      <LoopIn board={board}/>
+      <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => change({ ...draft, copies })}/>
+      {(draft.title || draft.body) && <div className="inline">
+        <small>{temporary ? 'Only held in memory · keep this tab open' : 'Draft saved in this tab'}</small>
+        <button className="push" type="button" onClick={e => {
+          if (!confirm('Discard this draft?')) return
+          e.currentTarget.form?.reset()
+          setError('')
+          clear()
+        }}>Discard</button>
+      </div>}
       <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
     </fieldset>
   </form>
@@ -398,7 +372,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
   base: string; board: Board; id: number; member: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void
 }) {
-  const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id)
+  const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id, empty)
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
@@ -594,7 +568,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
         void send({ body: draft.text, loopIn }, e.currentTarget)
       }}>
         <MessageInput base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy}/>
-        <LoopIn board={board}/>
+        <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => setDraft({ ...draft, copies })}/>
         <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || !draft.text.trim()}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>
     </>}

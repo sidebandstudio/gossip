@@ -439,9 +439,9 @@ function Workspace({ account }: { account: Account }) {
     </aside>}
     {dialog && <Modal key={dialog} close={() => { setDialog(undefined); setError('') }}>
       {sessionNotice}
-      {dialog === 'compose' && board && <Compose base={base} board={board} channel={channel} initial={kind} to={to}
+      {dialog === 'compose' && board && <Compose member={user.id} base={base} board={board} channel={channel} initial={kind} to={to}
         onPost={id => { openThread(id); setDialog(undefined) }}/>}
-      {(dialog === 'guide' || dialog === 'edit') && <Editor members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}
+      {(dialog === 'guide' || dialog === 'edit') && <Editor member={user.id} members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}
         path={base + (dialog === 'guide' ? '/guide' : '/documents/' + topic)}
         topic={dialog === 'edit' ? topic : undefined} close={() => { setDialog(undefined); setVersion(v => v + 1) }}/>}
       {dialog === 'preferences' && <form onSubmit={e => {

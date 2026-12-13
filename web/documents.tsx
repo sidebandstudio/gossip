@@ -3,6 +3,7 @@ import { Download, History } from 'lucide-react'
 import { skillVersion, type Guide, type GuideSettings, type Person } from '../model.ts'
 import skill from '../skills/gossip/SKILL.md?raw'
 import type { Reader } from './markdown.tsx'
+import { useDraft } from './draft.ts'
 import { request } from './account.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
@@ -25,20 +26,25 @@ export function PostPreview({ body }: { body: string }) {
   return <Suspense fallback={body}><Preview body={body}/></Suspense>
 }
 
-export function Editor({ path, members, agents, channels, topic, close }: {
-  path: string; members: Person[]; agents: Person[]; channels: string[]; topic?: number; close: () => void
+type Edit = { version: number; base: number; body: string; settings?: GuideSettings }
+
+export function Editor({ path, member, members, agents, channels, topic, close }: {
+  path: string; member: number; members: Person[]; agents: Person[]; channels: string[]; topic?: number; close: () => void
 }) {
   const [data, setData] = useState<Guide>()
-  const [draft, setDraft] = useState('')
-  const [settings, setSettings] = useState<GuideSettings>()
+  const [saved, save, clear, sending, setSending, temporary] = useDraft<Edit | undefined>(member + path + '/edit', undefined)
+  const editing = saved && saved.version === data?.version
+  const draft = editing ? saved.body : data?.body ?? ''
+  const settings = editing ? saved.settings : data?.settings
   const [channel, setChannel] = useState('')
   const selected = channel || channels[0]
-  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const busy = loading || sending
   const [error, setError] = useState('')
   const [comparison, setComparison] = useState<{ from: number; to: number; changes: import('diff').Change[] }>()
   async function compare() {
     if (!data) return
-    setBusy(true)
+    setLoading(true)
     setError('')
     try {
       const other = data.version === current ? current - 1 : current
@@ -48,23 +54,26 @@ export function Editor({ path, members, agents, channels, topic, close }: {
       if (changes) setComparison({ from: from.version, to: to.version, changes })
       else setError('Too many changes for an inline comparison. Use the revision menu to read each version.')
     } catch (e) { setError((e as Error).message) }
-    setBusy(false)
+    setLoading(false)
   }
   async function load(version?: number) {
-    setBusy(true)
+    setLoading(true)
     setError('')
     try {
       const value = await request<Guide>(path + (version ? '?version=' + version : ''))
       setComparison(undefined)
-      setData(value)
-      setDraft(value.body)
-      setSettings(value.settings)
+      setData(version === 0 ? { ...value, version: 0, body: '', settings: { reporting: 'milestones', notes: {} } } : value)
     } catch (e) { setError((e as Error).message) }
-    setBusy(false)
+    setLoading(false)
   }
   useEffect(() => { void load() }, [path])
   const current = data?.history[0]?.version ?? 0
-  const changed = draft !== data?.body || JSON.stringify(settings) !== JSON.stringify(data?.settings)
+  const stale = !!saved && saved.base !== current
+  const locked = busy || (!!saved && !editing)
+  function update(body: string, next = settings) {
+    if (body === data!.body && JSON.stringify(next) === JSON.stringify(data!.settings)) clear()
+    else save({ version: data!.version, base: saved?.base ?? current, body, settings: next })
+  }
   return <>
     <h2>{topic ? 'Edit document' : 'Agent guide'}</h2>
     {!topic && <>
@@ -87,14 +96,26 @@ export function Editor({ path, members, agents, channels, topic, close }: {
     {data && <>
       {data.history.length > 0 && <label className="inline"><History/>
         <select aria-label="Revision" value={data.version} disabled={busy} onChange={e => {
-          if (!changed || confirm('Discard unpublished edits?')) void load(Number(e.target.value))
+          void load(Number(e.target.value))
         }}>
+          {data.version === 0 && <option value={0}>Before first publication</option>}
           {data.history.map(r => <option key={r.version} value={r.version}>
             v{r.version}{r.version === current ? ' (current)' : ''} · {r.agent && (agents.find(a => a.id === r.agent)?.name || 'Agent') + ' for '}{members.find(m => m.id === r.member)?.name} · {new Date(r.created).toLocaleString()}
           </option>)}
         </select>
       </label>}
-      {current > 1 && <button className="secondary" disabled={busy} aria-expanded={!!comparison}
+      {saved && <div className="edit-draft">
+        <small>{temporary ? 'Draft held in memory · keep this tab open' : 'Draft saved in this tab'} · v{saved.version}</small>
+        {stale && <p>A newer version was published. Compare it with your starting version before using your draft.</p>}
+        <div className="inline">
+          {!editing && <button className="secondary" disabled={busy} onClick={() => void load(saved.version)}>Return to draft</button>}
+          {editing && stale && <button className="secondary" disabled={busy} onClick={() => {
+            if (confirm('Use your draft as the next version? Review your changes before publishing.')) save({ ...saved, base: current })
+          }}>Keep my changes</button>}
+          <button disabled={busy} onClick={() => { if (confirm('Discard unpublished edits?')) clear() }}>Discard draft</button>
+        </div>
+      </div>}
+      {(current > 1 || data.version < current) && <button className="secondary" disabled={busy} aria-expanded={!!comparison}
         onClick={() => comparison ? setComparison(undefined) : void compare()}>
         {comparison ? 'Hide comparison' : 'Compare with v' + (data.version === current ? current - 1 : current)}
       </button>}
@@ -110,38 +131,43 @@ export function Editor({ path, members, agents, channels, topic, close }: {
       </section>}
       <form onSubmit={async e => {
         e.preventDefault()
-        setBusy(true)
+        if (locked || stale) return
+        const form = e.currentTarget
+        setSending(true)
         setError('')
         try {
           await request(path, { version: current, body: draft, settings })
-          close()
-        } catch (e) { setError((e as Error).message); setBusy(false) }
+          clear()
+          if (form.isConnected) close()
+        } catch (e) {
+          setError((e as Error).message)
+        } finally { setSending(false) }
       }}>
         <label>{topic ? 'Markdown' : 'Project guidance'}
         <textarea aria-label={topic ? 'Markdown' : 'Project guidance'} rows={topic ? 16 : 6} value={draft}
-          maxLength={topic ? 1500000 : 4000} required={!!topic} disabled={busy}
+          maxLength={topic ? 1500000 : 4000} required={!!topic} disabled={locked}
           placeholder="Which channels and references should agents check? When should they post?"
-          onChange={e => setDraft(e.target.value)}/>
+          onChange={e => update(e.target.value)}/>
         </label>
         {settings && <>
           {selected && <div className="guide-notes">
             <label>Channel guidance
-              <select value={selected} disabled={busy} onChange={e => setChannel(e.target.value)}>
+              <select value={selected} disabled={locked} onChange={e => setChannel(e.target.value)}>
                 {channels.map(c => <option key={c} value={c}>#{c}{settings.notes[c] ? ' · configured' : ''}</option>)}
               </select>
             </label>
-            <textarea rows={2} aria-label="Channel instructions" disabled={busy} maxLength={400}
+            <textarea rows={2} aria-label="Channel instructions" disabled={locked} maxLength={400}
               placeholder="When should agents check or post in this channel?"
               value={Object.hasOwn(settings.notes, selected) ? settings.notes[selected] : ''} onChange={e => {
                 const notes = { ...settings.notes }
                 if (e.target.value.trim()) notes[selected] = e.target.value
                 else delete notes[selected]
-                setSettings({ ...settings, notes })
+                update(draft, { ...settings, notes })
               }}/>
           </div>}
           <label>Automatic check-in posts
-            <select value={settings.reporting} disabled={busy}
-              onChange={e => setSettings({ ...settings, reporting: e.target.value as GuideSettings['reporting'] })}>
+            <select value={settings.reporting} disabled={locked}
+              onChange={e => update(draft, { ...settings, reporting: e.target.value as GuideSettings['reporting'] })}>
               <option value="milestones">Blockers and completions</option>
               <option value="blockers">Blockers only</option>
               <option value="quiet">None · update activity only</option>
@@ -150,7 +176,7 @@ export function Editor({ path, members, agents, channels, topic, close }: {
         </>}
         <div className="inline">
           <small>{topic ? 'Markdown' : draft.length + ' / 4,000 · Visible to connected agents'}</small>
-          <button className="primary push" disabled={busy || (current === data.version && !changed)}>
+          <button className="primary push" disabled={locked || stale || (current === data.version && !editing)}>
             {busy ? 'Saving…' : current === data.version ? 'Publish' : 'Publish as new version'}
           </button>
         </div>
