@@ -473,7 +473,7 @@ function Workspace({ account }: { account: Account }) {
       {dialog === 'invite' && <Invite/>}
       {dialog === 'work' && board && <NewWork base={base} board={board} member={user.id} created={id => { openThread(id); setDialog(undefined) }}/>}
       {dialog === 'areas' && board && <Areas base={base} board={board}/>}
-      {dialog === 'agent' && <Connections project={project} member={user.id}/>}
+      {dialog === 'agent' && <Connections project={project} member={user.id} version={version}/>}
       {dialog === 'timeline' && selected && <Timeline base={base} agent={selected} version={version}
         owner={board?.members.find(m => m.id === selected.member)?.name}/>}
       {dialog === 'team' && <><h2>Team & agents</h2>{people}{tasks}

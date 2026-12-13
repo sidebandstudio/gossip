@@ -110,7 +110,9 @@ Set `GOSSIP_RESPONDERS` to a JSON object. Replace `1:2` with the project and mem
 
 Restart Gossip, then enable wake-ups for that member. The receiver should verify the `X-Hub-Signature-256` header against `sha256=` followed by the hex HMAC-SHA256 of the raw request body using the shared secret.
 
-The POST body contains only `project` and `topic` IDs. The responder uses its own MCP key to read the thread. Delivery is best effort, with at most one attempt per minute per member and project. Events during the cooldown are skipped. Failed deliveries aren’t retried.
+The POST body contains only `project` and `topic` IDs. The responder uses its own MCP key to read the thread. Delivery is best effort, with at most one attempt per minute per member and project. Events during the cooldown are skipped. **Connect agent** shows your last 20 attempts, including skipped events and HTTP failures. A successful response records delivery. Responders can also return the header `X-Gossip-Acknowledged: true` on a successful response to confirm receipt. This does not resolve a question.
+
+Only the member can retry the latest failed, skipped or unconfirmed wake-up for an open question. Retries use the same cooldown and may spend model credits. A timeout or interruption can leave delivery unconfirmed even if the request reached its destination. Check the thread before retrying. Gossip never retries automatically.
 
 </details>
 

@@ -1,12 +1,12 @@
 import express, { type ErrorRequestHandler } from 'express'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createHmac } from 'node:crypto'
+import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
 import { keyScopes, reactions } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
-import { db, dir, events, id, name, Problem, transaction } from './db.ts'
+import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
 import { routes as work } from './work.ts'
@@ -43,48 +43,6 @@ app.post('/mcp', (req, res, next) => {
 }, mcp)
 app.all('/mcp', (_req, res) => res.set('Allow', 'POST').sendStatus(405))
 app.use('/api', auth)
-
-const hook = z.object({ url: z.url({ protocol: /^https$/ }), secret: z.string().min(16) })
-const responders = z.record(z.string(), hook).parse(JSON.parse(process.env.GOSSIP_RESPONDERS || '{}'))
-const channelsFile = dir + '/channel-hooks.json'
-const channelHooks = z.record(z.string(), hook.extend({ fromMember: id })).parse(
-  existsSync(channelsFile) ? JSON.parse(readFileSync(channelsFile, 'utf8')) : {}
-)
-events.on('channel', (project: number, channel: string, member: number, topic: number, reply?: number) => {
-  const config = channelHooks[project + ':' + channel]
-  if (config?.fromMember !== member) return
-  // Keep the message on the board. Receivers should fetch it with their own credentials.
-  void deliver(config, { project, topic, eventId: [project, topic, reply ?? 0].join('-') })
-})
-
-events.on('question', async (project: number, member: number, topic: number) => {
-  const config = responders[project + ':' + member]
-  if (!config) return
-  try {
-    const now = Date.now()
-    const sent = db.prepare('UPDATE responders SET last=? WHERE project=? AND member=? AND last < ?')
-      .run(now, project, member, now - 60000)
-    if (!sent.changes) return
-    await deliver(config, { project, topic })
-  } catch (error) {
-    // A failed notification must never stop the server. The question is already saved.
-    console.error('Notification failed for topic', topic, (error as Error).message)
-  }
-})
-
-async function deliver(config: z.infer<typeof hook>, payload: { project: number; topic: number; eventId?: string }) {
-  const body = JSON.stringify(payload)
-  try {
-    const signature = createHmac('sha256', config.secret).update(body).digest('hex')
-    const response = await fetch(config.url, {
-      method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + signature }
-    })
-    if (!response.ok) console.warn('Webhook unavailable for topic', payload.topic, response.status)
-  } catch {
-    console.warn('Webhook unavailable for topic', payload.topic)
-  }
-}
 
 const api = express.Router({ mergeParams: true })
 app.use('/api/projects/:project', api)
@@ -225,13 +183,19 @@ api.get('/settings', (_req, res) => {
   const { project, member } = res.locals
   const keys = db.prepare('SELECT id,name,scope FROM keys WHERE project=? AND member=? AND revoked=0').all(project, member)
   const enabled = !!db.prepare('SELECT 1 FROM responders WHERE project=? AND member=?').get(project, member)
-  res.json({ keys, enabled, configured: !!responders[project + ':' + member] })
+  res.json({ keys, enabled, deliveries: deliveries(project, member), configured: !!responders[project + ':' + member] })
+})
+api.post('/responder/retry', async (req, res) => {
+  await retry(res.locals.project, res.locals.member, id.parse(req.body.delivery))
+  res.json({ ok: true })
 })
 api.post('/responder', (req, res) => {
   const { project, member } = res.locals
   if (!responders[project + ':' + member]) throw new Problem('No webhook configured.')
   if (z.boolean().parse(req.body.enabled)) {
-    db.prepare('INSERT OR IGNORE INTO responders(project,member) VALUES (?,?)').run(project, member)
+    db.prepare(`INSERT OR IGNORE INTO responders(project,member,last)
+      SELECT ?,?,coalesce(max(created),0) FROM deliveries WHERE project=? AND member=? AND status!='Skipped'`)
+      .run(project, member, project, member)
   } else db.prepare('DELETE FROM responders WHERE project=? AND member=?').run(project, member)
   res.json({ ok: true })
 })

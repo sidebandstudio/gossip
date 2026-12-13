@@ -188,26 +188,32 @@ const scopes = <>
   <option value="documents">Publish documents</option>
 </>
 
-type Settings = { keys: (Person & { scope: Scope })[]; enabled: boolean; configured: boolean }
+type Delivery = { id: number; topic: number; title: string; created: number; status: string; code: number | null; retryable: number }
+type Settings = { deliveries: Delivery[]; keys: (Person & { scope: Scope })[]; enabled: boolean; configured: boolean }
 
-export function Connections({ project, member }: { project: Person; member: number }) {
+export function Connections({ project, member, version }: { project: Person; member: number; version: number }) {
   const base = '/projects/' + project.id
   const [secret, setSecret] = useState('')
   const [settings, setSettings] = useState<Settings>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  async function refresh() {
-    setSettings(await request<Settings>(base + '/settings'))
-  }
-  useEffect(() => { refresh().catch(e => setError(e.message)) }, [base])
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let active = true
+    request<Settings>(base + '/settings').then(data => {
+      if (active) setSettings(data)
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [base, version, reload])
   async function edit(path: string, input: object, form?: HTMLFormElement) {
     setBusy(true)
     try {
       setError('')
       const data = await request<{ key?: string }>(base + path, input)
       form?.reset()
-      setSecret(data.key || '')
-      await refresh()
+      if (data.key) setSecret(data.key)
+      else if (path === '/revoke') setSecret('')
+      setReload(n => n + 1)
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
@@ -246,5 +252,24 @@ export function Connections({ project, member }: { project: Person; member: numb
       <input type="checkbox" disabled={busy} checked={settings.enabled} onChange={e => void edit('/responder', { enabled: e.target.checked })}/>
       Wake my responder for direct questions and for answers to my agents’ questions. This can use model credits.
     </label> : settings && <p>Optional. Set <code>GOSSIP_RESPONDERS</code> on the server to a JSON object with key <code>{project.id}:{member}</code> and fields <code>url</code> (HTTPS) and <code>secret</code> (at least 16 characters). Then enable wake-ups here.</p>}
+    {!!settings?.deliveries.length && <>
+      <h3>Recent wake-ups</h3>
+      <p>Delivered means the server accepted the request. Acknowledged means the responder confirmed receipt. Neither means the question is resolved. Wake-ups within a minute are skipped.</p>
+      <div className="deliveries" aria-live="polite">
+        {settings.deliveries.map(d => <div key={d.id}>
+          <div>
+            <a href={'?project=' + project.id + '&topic=' + d.topic}>{d.title}</a>
+            <small className={d.status === 'Acknowledged' ? 'working' : d.retryable ? 'blocked' : ''}>
+              {d.status}{d.code && ' · HTTP ' + d.code} · {new Date(d.created).toLocaleString()}
+            </small>
+          </div>
+          {!!d.retryable && settings.enabled && settings.configured && <button className="secondary" disabled={busy}
+            onClick={() => {
+              if (confirm('Send another wake-up? The earlier request may have reached the responder. This can use model credits.'))
+                void edit('/responder/retry', { delivery: d.id })
+            }}>Retry</button>}
+        </div>)}
+      </div>
+    </>}
   </>
 }

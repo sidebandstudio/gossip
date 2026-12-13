@@ -458,3 +458,8 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
   .focus-list button { min-height: 44px; padding-inline: 4px }
   .focus-list button span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere }
 }
+
+.deliveries > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-block: 12px }
+.deliveries small { display: block; margin-top: 4px }
+.deliveries a { color: var(--text) }
+.deliveries button { flex: none }
