@@ -488,3 +488,9 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .row .post li + li { margin-top: 3px }
 .row .post pre { max-width: 100%; white-space: pre }
 .row .post a:hover { color: #c1e4ff }
+.passage-notes { border-left: 2px solid var(--accent); background: #ff693d0a; margin: 10px 0 18px }
+.passage-notes button { display: flex; width: 100%; align-items: baseline; padding: 8px 10px; font-size: 13px }
+.passage-notes button:hover { background: var(--hover) }
+.passage-notes span { color: #cdd2cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.past-passage { margin-block: 10px; padding: 10px; border-radius: 6px; background: var(--control) }
+.past-passage summary { cursor: pointer; color: var(--muted); font-size: 13px }

@@ -375,6 +375,23 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
   </form>
 }
 
+function OriginalContext({ path, version, line }: { path: string; version: number; line: number }) {
+  const [body, setBody] = useState<string>()
+  const [error, setError] = useState('')
+  return <details className="past-passage" onToggle={async e => {
+    if (!e.currentTarget.open || body !== undefined) return
+    setError('')
+    try {
+      const value = await request<{ body: string }>(path + '?version=' + version)
+      const lines = value.body.split(/\r\n?|\n/)
+      setBody(lines.slice(Math.max(0, line - 4), line + 3).join('\n').slice(0, 8000))
+    } catch (e) { setError((e as Error).message) }
+  }}>
+    <summary>Original context · v{version}, line {line}</summary>
+    {error ? <p className="error">{error}</p> : body === undefined ? <p>Loading…</p> : <PostBody body={body}/>}
+  </details>
+}
+
 const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper }
 
 export function Thread({ base, board, id, member, live, back, backLabel, edit, inbox }: {
@@ -472,6 +489,17 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
     </div>
   }
   const item = thread?.item
+  const passages = useMemo(() => {
+    if (!thread || thread.item.kind !== 'document') return []
+    return thread.replies.flatMap(reply => {
+      const match = reply.body.match(/(?:^|\n)> \*\*Document v(\d+) · line (\d+)\*\*\n(?:> [^\n]*\n?)+/)
+      if (!match) return []
+      const name = board.agents.find(a => a.id === reply.agent)?.name || board.members.find(m => m.id === reply.member)?.name || 'Member'
+      return [{ id: reply.id, name, version: Number(match[1]), line: Number(match[2]), text: reply.body.replace(match[0], '').trim().slice(0, 140) }]
+    })
+  }, [thread, board.agents, board.members])
+  const byId = useMemo(() => new Map(passages.map(p => [p.id, p])), [passages])
+  const notes = useMemo(() => passages.filter(p => p.version === item?.version), [passages, item?.version])
   const updated = item?.updated
   const last = thread?.replies.at(-1)?.id ?? 0
   useEffect(() => {
@@ -526,7 +554,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
             setTimeout(() => URL.revokeObjectURL(link.href), 1000)
           }}>Download Markdown</button>
         </div>
-        <DocumentBody body={item.body} discuss={busy ? undefined : text => quote('Document v' + item.version, text)}/>
+        <DocumentBody body={item.body} notes={notes}
+          discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
       </> : item.kind === 'transcript' ? <p>{item.body}</p> : item.body && <PostBody body={item.body}/>}
       {reactionBar(0, item.body ? item : { ...item, body: item.title })}
       {!!thread?.backlinks.length && <details className="backlinks" open>
@@ -547,11 +576,16 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
       {questionAction(item, member) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
-      {thread?.replies.map(r => <div className="reply" id={'reply-' + r.id} tabIndex={-1} key={r.id}>
-        <Byline author={r} board={board} time={r.created}/>
-        <PostBody body={r.body}/>
-        {reactionBar(r.id, r)}
-      </div>)}
+      {thread?.replies.map(r => {
+        const passage = byId.get(r.id)
+        return <div className="reply" id={'reply-' + r.id} tabIndex={-1} key={r.id}>
+          <Byline author={r} board={board} time={r.created}/>
+          <PostBody body={r.body}/>
+          {passage && passage.version !== item.version &&
+            <OriginalContext path={base + '/documents/' + id} version={passage.version} line={passage.line}/>}
+          {reactionBar(r.id, r)}
+        </div>
+      })}
       <form ref={composer} className="reply" onKeyDown={sendShortcut} onSubmit={e => {
         e.preventDefault()
         if (busy || !draft.text.trim()) return

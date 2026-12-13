@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import type { Root } from 'hast'
 import Markdown, { type Components } from 'react-markdown'
 import { unified } from 'unified'
 import parse from 'remark-parse'
@@ -81,7 +82,7 @@ function section(body: string) {
   return body
 }
 
-function outline(text: string) {
+function outline(text: string, offset = 0) {
   function label(node: Node): string {
     return node.value ?? node.children?.map(label).join('') ?? ''
   }
@@ -91,18 +92,33 @@ function outline(text: string) {
     else node.children?.forEach(visit)
   }
   visit(parser.parse(text))
-  return { text, headings }
+  return { text, headings, offset, lines: text.split(/\r\n?|\n/).length - 1 }
 }
 
-export default memo(function Document({ body, discuss }: { body: string; discuss?: (text: string) => void }) {
+export type Reader = {
+  body: string
+  discuss?: (text: string, line: number) => void
+  notes: { id: number; line: number; name: string; text: string }[]
+}
+
+export default memo(function Document({ body, discuss, notes }: Reader) {
   const reader = useRef<HTMLDivElement>(null)
-  const [selection, setSelection] = useState('')
+  const [selection, setSelection] = useState<{ text: string; line: number }>()
   const [heading, setHeading] = useState<number>()
   useEffect(() => {
+    setSelection(undefined)
     function select() {
-      const range = window.getSelection()
-      setSelection(range && reader.current?.contains(range.anchorNode) && reader.current.contains(range.focusNode)
-        ? range.toString().trim() : '')
+      const selection = window.getSelection()
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+      if (!range || range.collapsed || !reader.current?.contains(range.commonAncestorContainer)) {
+        setSelection(undefined)
+        return
+      }
+      const start = range.startContainer
+      const el = start instanceof HTMLElement ? start : start.parentElement
+      const line = Number(el?.closest<HTMLElement>('[data-line]')?.dataset.line)
+      const text = range.toString().trim()
+      setSelection(line && text ? { text, line } : undefined)
     }
     document.addEventListener('selectionchange', select)
     return () => document.removeEventListener('selectionchange', select)
@@ -113,10 +129,12 @@ export default memo(function Document({ body, discuss }: { body: string; discuss
   useEffect(() => {
     setPage(0)
     setRest([])
+    let offset = first.lines
     let start = first.text.length
     function next() {
       const part = section(body.slice(start))
-      const page = outline(part)
+      const page = outline(part, offset)
+      offset += page.lines
       setRest(parts => [...parts, page])
       start += part.length
       if (start < body.length) timer = setTimeout(next, 0)
@@ -127,13 +145,35 @@ export default memo(function Document({ body, discuss }: { body: string; discuss
   }, [body, first])
   const pages = [first, ...rest]
   const index = Math.min(page, pages.length - 1)
-  const { text } = pages[index]
+  const { text, offset } = pages[index]
   useEffect(() => {
     const el = reader.current!
     const target = heading === undefined ? null : el.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')[heading]
     el.scrollTop = target ? target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0
   }, [index, heading, text])
-  const content = useMemo(() => <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{text}</Markdown>, [text])
+  const content = useMemo(() => {
+    const byLine = Object.groupBy(notes, n => n.line)
+    function passages() {
+      return (root: Root) => {
+        root.children = root.children.flatMap(block => {
+          if (block.type !== 'element' || !block.position) return [block]
+          const line = offset + block.position.start.line
+          block.properties.dataLine = line
+          if (!byLine[line]) return [block]
+          return [block, { type: 'element', tagName: 'section', properties: { dataNotes: line }, children: [] }]
+        })
+      }
+    }
+    return <Markdown skipHtml remarkPlugins={[gfm]} rehypePlugins={[passages]} components={{ ...components,
+      section: ({ node }) => <section className="passage-notes">
+        {byLine[Number(node?.properties.dataNotes)]?.map(note => <button key={note.id} onClick={() => {
+          const reply = document.getElementById('reply-' + note.id)
+          reply?.focus({ preventScroll: true })
+          reply?.scrollIntoView({ block: 'center' })
+        }}><strong>{note.name}</strong><span>{note.text || 'View discussion'}</span></button>)}
+      </section>
+    }}>{text}</Markdown>
+  }, [text, offset, notes])
   return <>
     <div className="reader-tools">
       {(pages.length > 1 || first.headings.length > 0) && <select aria-label="Document section"
@@ -148,7 +188,7 @@ export default memo(function Document({ body, discuss }: { body: string; discuss
         </optgroup>)}
       </select>}
       {discuss && <button className="secondary" disabled={!selection} onMouseDown={e => e.preventDefault()}
-        onClick={() => discuss(selection)}>{selection ? 'Discuss selection' : 'Select text to discuss'}</button>}
+        onClick={() => selection && discuss(selection.text, selection.line)}>{selection ? 'Discuss selection' : 'Select text to discuss'}</button>}
     </div>
     <div ref={reader} className="markdown" tabIndex={0}>{content}</div>
   </>

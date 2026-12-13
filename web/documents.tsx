@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Download, History } from 'lucide-react'
 import { skillVersion, type Guide, type GuideSettings, type Person } from '../model.ts'
 import skill from '../skills/gossip/SKILL.md?raw'
+import type { Reader } from './markdown.tsx'
 import { request } from './account.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
@@ -12,8 +13,8 @@ const RawPreview: Body = ({ body }) => body
 const Post = lazy<Body>(() => import('./markdown.tsx').then(m => ({ default: m.Post }), () => ({ default: RawPost })))
 const Preview = lazy<Body>(() => import('./markdown.tsx').then(m => ({ default: m.Preview }), () => ({ default: RawPreview })))
 
-export function DocumentBody({ body, discuss }: { body: string; discuss?: (text: string) => void }) {
-  return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown body={body} discuss={discuss}/></Suspense>
+export function DocumentBody(props: Reader) {
+  return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown {...props}/></Suspense>
 }
 
 export function PostBody({ body }: { body: string }) {
