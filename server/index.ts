@@ -9,6 +9,7 @@ import { channel, decide, directory, filters, post, publish, read, reply, respon
 import { db, dir, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
+import { routes as work } from './work.ts'
 
 const port = Number(process.env.PORT || 4310)
 const dev = process.argv.includes('--dev')
@@ -96,6 +97,7 @@ api.use((req, res, next) => {
 })
 api.post(['/threads', '/documents/:topic'], documentBody)
 api.use(express.json())
+api.use(work)
 api.get('/events', (req, res) => {
   const { project } = res.locals
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })

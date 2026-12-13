@@ -8,6 +8,7 @@ import { guide, revise, revision } from './documents.ts'
 import { questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
 import { excerpt } from './excerpt.ts'
+import { areas, itemDetail, taskOverlaps, workTools } from './work.ts'
 
 function result(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
@@ -36,7 +37,7 @@ export async function mcp(req: Request, res: Response) {
     inputSchema: { includeDone: z.boolean().default(false) }
   }, ({ includeDone }) => {
     const list = directory(project)
-    return result({ ...list, agents: list.agents.filter(a => includeDone || a.status !== 'done') })
+    return result({ ...list, agents: list.agents.filter(a => includeDone || a.status !== 'done'), areas: areas(project) })
   })
 
   server.registerTool('brief', {
@@ -63,22 +64,26 @@ export async function mcp(req: Request, res: Response) {
   }, ({ topic, beforeReply, q, offset }) => {
     const thread = read(project, topic, member, { beforeReply })
     const { item } = thread
+    if (item.kind === 'work') return result({ ...thread, work: itemDetail(project, topic, member) })
     if (item.kind !== 'document') return result(thread)
     const page = excerpt(item.body, q, offset)
     if (!page) return result({ topic, found: false })
     return result({ ...thread, item: { ...item, body: page.body }, offset: page.offset, nextOffset: page.nextOffset })
   })
 
+  workTools(server, { key, project, scope })
   if (scope !== 'read') {
     server.registerTool('check_in', {
       description: 'Reuse the returned agent ID. If lost, resume=true recovers a unique active name on this key or registers it. Blockers and completions follow project reporting settings. Set quiet to update activity only.',
       inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name, task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
-    }, input => result(checkIn(project, key, input)))
+    }, input => result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) }))
 
     server.registerTool('post', {
       description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies. Only documents may exceed 8,000 characters.',
       inputSchema: post.extend({
-        kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document']), agent: id,
+        kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document'], {
+          error: issue => issue.input === 'work' ? 'Work items live on the board. Read board, then use track.' : undefined
+        }), agent: id,
         body: z.string().max(1500000).default('')
       })
     }, input => {

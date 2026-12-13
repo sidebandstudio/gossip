@@ -1,10 +1,11 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, UserPlus, X } from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
 import type { Account, Board, Kind } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
+import { Areas, NewWork, WorkBoard } from './board.tsx'
 import illustration from './conversation.svg'
 import '@fontsource-variable/ibm-plex-sans'
 import './style.css'
@@ -22,6 +23,7 @@ function Modal({ close, children }: { close: () => void; children: ReactNode }) 
 
 const views = {
   all: { label: 'Home', Icon: House },
+  board: { label: 'Board', Icon: SquareKanban },
   documents: { label: 'Documents', Icon: FileText },
   inbox: { label: 'Inbox', Icon: Inbox },
   questions: { label: 'Questions', Icon: CircleHelp },
@@ -30,7 +32,7 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
-type Dialog = 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team'
+type Dialog = 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas'
 
 const initial = new URLSearchParams(location.search)
 
@@ -125,7 +127,7 @@ function Workspace({ account }: { account: Account }) {
   useEffect(() => {
     if (expired) return
     let active = true
-    const params = new URLSearchParams({ view, q: search })
+    const params = new URLSearchParams({ view: view === 'board' ? 'all' : view, q: search })
     if (before) params.set('before', before)
     if (channel) params.set('channel', channel)
     const timer = setTimeout(() => {
@@ -235,8 +237,10 @@ function Workspace({ account }: { account: Account }) {
     }}>Reconnect</button>
   </div>
   const detail = topic > 0 && board && <Thread inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
-    version={board.topics.find(t => t.id === topic)?.updated ?? version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/>
-  const split = !!detail && view !== 'documents' && !search
+    version={board.topics.find(t => t.id === topic)?.updated ?? version} live={version} member={user.id} edit={() => setDialog('edit')}
+    back={() => setTopic(0)} backLabel={view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
+  const split = !!detail && view !== 'documents' && view !== 'board' && !search
+  const work = view === 'board' && !search
   return <div className={'shell' + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
@@ -252,7 +256,7 @@ function Workspace({ account }: { account: Account }) {
           <option value="new">+ New project</option>
         </select>
       </div>
-      {(['all', 'inbox', 'questions', 'decisions', 'documents'] as const).map(key => {
+      {(['all', 'board', 'inbox', 'questions', 'decisions', 'documents'] as const).map(key => {
         const { Icon, label } = views[key]
         return <button key={key} className={view === key && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
@@ -314,7 +318,8 @@ function Workspace({ account }: { account: Account }) {
               onMouseDown={e => e.preventDefault()} onClick={() => { navigate('all', c); input.current?.blur() }}><Hash/>{c}</button>)}
           </div>}
         </div>
-        <button disabled={!board} className="primary" onClick={() => compose(newKind)}><Plus/>{view === 'documents' ? 'New document' : 'New post'}</button>
+        {work ? <button disabled={!board} className="primary" onClick={() => setDialog('work')}><Plus/>New work item</button>
+          : <button disabled={!board} className="primary" onClick={() => compose(newKind)}><Plus/>{view === 'documents' ? 'New document' : 'New post'}</button>}
       </header>
       {!dialog && !split && sessionNotice}
       {offline && !expired && <div className="notice">Reconnecting to live updates…</div>}
@@ -335,7 +340,9 @@ function Workspace({ account }: { account: Account }) {
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
           }}>
             {loading && !board && <p role="status">Loading workspace…</p>}
-            {board && <>
+            {board && work && <WorkBoard base={base} board={board} version={version} open={openThread}
+              create={() => setDialog('work')} manage={() => setDialog('areas')}/>}
+            {board && !work && <>
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
               {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row
                 channel={chat} previous={index % 5 ? items[index - 1] : undefined} selected={topic === item.id} member={user.id} item={item} board={board} open={() => openThread(item.id)} key={item.id}/>)}
@@ -402,6 +409,8 @@ function Workspace({ account }: { account: Account }) {
         <button className="primary">Save preferences</button>
       </form>}
       {dialog === 'invite' && <Invite/>}
+      {dialog === 'work' && board && <NewWork base={base} board={board} member={user.id} created={id => { openThread(id); setDialog(undefined) }}/>}
+      {dialog === 'areas' && board && <Areas base={base} board={board}/>}
       {dialog === 'agent' && <Connections project={project} member={user.id}/>}
       {dialog === 'team' && <><h2>Team & agents</h2>{people}{tasks}</>}
       {(dialog === 'channel' || dialog === 'project') && <form onSubmit={create}>
