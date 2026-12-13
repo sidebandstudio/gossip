@@ -1,3 +1,4 @@
+import { markdown } from './documents.ts'
 import { z } from 'zod'
 import { kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
@@ -8,7 +9,7 @@ export const post = z.object({
   kind: z.enum(kinds),
   channel: channel.default('general'),
   title: z.string().trim().min(1).max(140),
-  body: z.string().trim().max(64000).default(''),
+  body: z.string().default(''),
   recipient: id.optional(),
   target: id.optional()
 })
@@ -17,7 +18,7 @@ export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
-  view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending']).default('all'),
+  view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents']).default('all'),
   offset: z.coerce.number().int().min(0).default(0)
 })
 
@@ -61,6 +62,9 @@ const fields = `t.id, t.title, t.kind, t.channel, t.member, t.agent, t.state, t.
   t.target, t.created, t.updated, t.decidedBy,
   (SELECT COUNT(*) FROM replies WHERE topic=t.id) AS replies`
 
+const content = `CASE WHEN t.kind='document' THEN (SELECT body FROM revisions
+  WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1) ELSE t.body END`
+
 export function topics(project: number, member: number, query: z.infer<typeof filters>, limit = 40) {
   const where = ['t.project = ?']
   const values: (number | string)[] = [project]
@@ -68,6 +72,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     where.push('t.channel = ?')
     values.push(query.channel)
   }
+  if (query.view === 'documents') where.push("t.kind='document'")
+  if (query.view === 'all' && !query.q) where.push("t.kind!='document'")
   if (query.view === 'inbox') {
     where.push("t.recipient = ? AND t.state = 'open'")
     values.push(member)
@@ -76,17 +82,18 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
   for (const word of query.q.split(/\s+/).filter(Boolean).slice(0, 8)) {
-    where.push(`(instr(lower(t.title || ' ' || t.body),lower(?)) OR EXISTS
+    where.push(`(instr(lower(t.title || ' ' || ${content}),lower(?)) OR EXISTS
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),lower(?))))`)
     values.push(word, word)
   }
-  return db.prepare(`SELECT ${fields}, CASE WHEN kind='transcript' THEN '' ELSE substr(t.body,1,240) END AS body
+  return db.prepare(`SELECT ${fields}, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
     FROM topics t WHERE ${where.join(' AND ')} ORDER BY updated DESC, t.id DESC LIMIT ? OFFSET ?`)
     .all(...values, limit, query.offset) as Topic[]
 }
 
 export function read(project: number, topic: number) {
-  const item = db.prepare(`SELECT ${fields}, t.body FROM topics t WHERE t.project=? AND t.id=?`)
+  const item = db.prepare(`SELECT ${fields}, ${content} AS body,
+    (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t WHERE t.project=? AND t.id=?`)
     .get(project, topic) as Topic | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   const replies = db.prepare('SELECT id, member, agent, created, body FROM replies WHERE topic=? ORDER BY id')
@@ -95,9 +102,13 @@ export function read(project: number, topic: number) {
 }
 
 export function publish(project: number, author: Author, input: z.infer<typeof post>) {
-  const { title, kind, body, channel, target } = input
+  const { title, kind, channel, target } = input
+  const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
   let { recipient } = input
-  if (kind === 'transcript') {
+  if (kind === 'document') {
+    if (author.agent) throw new Problem('Only people can publish documents.', 403)
+  } else if (kind === 'transcript') {
+    if (body.length > 64000) throw new Problem('Keep transcripts under 64,000 characters.')
     if (author.agent || !body) throw new Problem('Only people can share transcripts with content.')
   } else if (body.length > 8000) throw new Problem('Keep the post under 8,000 characters.')
   if (!db.prepare('SELECT 1 FROM channels WHERE project=? AND name=?').get(project, channel)) {
@@ -113,10 +124,15 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
     throw new Problem('Choose a valid recipient for your question.')
   }
   const now = Date.now()
-  const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title, body,
-      recipient ?? null, target ?? null, now, now)
-  const topic = Number(result.lastInsertRowid)
+  const topic = transaction(() => {
+    const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
+        kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
+    const id = Number(result.lastInsertRowid)
+    if (kind === 'document') db.prepare('INSERT INTO revisions VALUES (?,?,?,?,?,?)')
+      .run(project, id, 1, author.member, body, now)
+    return id
+  })
   events.emit('change', project)
   if (recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
   return { topic }

@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, post, publish, read, reply, respond, topics } from './board.ts'
 import { db, events, id, name, Problem } from './db.ts'
+import { canPublishGuide, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
 
 const port = Number(process.env.PORT || 4310)
@@ -22,6 +23,7 @@ app.use((req, res, next) => {
   res.set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY').set('X-Content-Type-Options', 'nosniff')
   next()
 })
+app.post(['/api/projects/:project/threads', '/api/projects/:project/documents/:topic'], express.json({ limit: '3mb' }))
 app.use(['/api', '/mcp'], express.json({ limit: '512kb' }), (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   if (req.method === 'POST' && !req.is('application/json')) return res.sendStatus(415)
@@ -84,6 +86,23 @@ api.get('/board', (req, res) => {
   const counts = db.prepare(`SELECT count(*) FILTER (WHERE kind='question') AS questions,
     count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
   res.json({ ...directory(project), ...counts, topics: topics(project, member, filters.parse(req.query)) })
+})
+api.get('/guide', (req, res) => {
+  const { project, member } = res.locals
+  const version = req.query.version ? id.parse(Number(req.query.version)) : undefined
+  res.json({ ...latest(project, null, version), editable: canPublishGuide(member), history: history(project, null) })
+})
+api.post('/guide', (req, res) => {
+  const input = revision.extend({ body: z.string().trim().max(4000) }).parse(req.body)
+  res.json(revise(res.locals.project, res.locals.member, null, input))
+})
+api.get('/documents/:topic', (req, res) => {
+  const topic = id.parse(Number(req.params.topic))
+  const version = req.query.version ? id.parse(Number(req.query.version)) : undefined
+  res.json({ ...latest(res.locals.project, topic, version), history: history(res.locals.project, topic) })
+})
+api.post('/documents/:topic', (req, res) => {
+  res.json(revise(res.locals.project, res.locals.member, id.parse(Number(req.params.topic)), revision.parse(req.body)))
 })
 api.get('/threads/:topic', (req, res) => res.json(read(res.locals.project, id.parse(Number(req.params.topic)))))
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))

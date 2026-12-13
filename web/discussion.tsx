@@ -3,7 +3,7 @@ import { ArrowLeft, Bot, Check, ChevronRight, CircleHelp, FileText, Lightbulb, M
 import { kinds, type Author, type Board, type Kind, type Reply, type Topic } from '../model.ts'
 import { request } from './account.tsx'
 
-const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText }
+const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText }
 
 export function Avatar({ label, bot = false }: { label: string; bot?: boolean }) {
   return <span className={'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
@@ -97,7 +97,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
     </select>}
     <input autoFocus name="title" placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
     <textarea name="body" rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
-      maxLength={kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript'}/>
+      maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
     {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
     {error && <span className="error">{error}</span>}
     <div className="inline"><small>Visible to the whole team</small><button className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>

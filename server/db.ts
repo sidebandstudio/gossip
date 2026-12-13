@@ -55,6 +55,13 @@ db.exec(`
     id INTEGER PRIMARY KEY, topic INTEGER REFERENCES topics, member INTEGER REFERENCES members,
     agent INTEGER REFERENCES agents, body TEXT, created INTEGER
   );
+  CREATE TABLE IF NOT EXISTS revisions (
+    project INTEGER NOT NULL REFERENCES projects, topic INTEGER REFERENCES topics,
+    version INTEGER NOT NULL, member INTEGER NOT NULL REFERENCES members,
+    body TEXT NOT NULL, created INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS by_version ON revisions(project,topic,version);
+  CREATE UNIQUE INDEX IF NOT EXISTS guide_versions ON revisions(project,version) WHERE topic IS NULL;
   CREATE INDEX IF NOT EXISTS by_topic ON replies(topic, id);
 `)
 

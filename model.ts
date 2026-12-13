@@ -1,4 +1,4 @@
-export const kinds = ['discussion', 'question', 'update', 'proposal', 'transcript'] as const
+export const kinds = ['discussion', 'question', 'update', 'proposal', 'transcript', 'document'] as const
 export type Kind = typeof kinds[number]
 export type Person = { id: number; name: string }
 export type Agent = Person & {
@@ -20,6 +20,7 @@ export type Topic = Author & {
   decidedBy: number | null
   created: number
   updated: number
+  version?: number
   replies: number
 }
 export type Reply = Author & { id: number; body: string; created: number }
@@ -36,3 +37,6 @@ export type Account = {
   workspace: string
   projects: Person[]
 }
+
+export type Revision = { version: number; member: number; created: number }
+export type Guide = { body: string; version: number; editable: boolean; history: Revision[] }
