@@ -4,17 +4,26 @@ import type { Person, Scope } from '../model.ts'
 import logo from './gossip.svg'
 import illustration from './conversation.svg'
 
+let member: number | undefined
+
 export async function request<T>(path: string, body?: unknown): Promise<T> {
   const signal = AbortSignal.timeout(15000)
   try {
-    const response = await fetch('/api' + path, body === undefined ? { signal } : {
-      signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    const headers = new Headers()
+    if (member) headers.set('X-Gossip-Member', String(member))
+    if (body !== undefined) headers.set('Content-Type', 'application/json')
+    const response = await fetch('/api' + path, {
+      signal, headers, method: body === undefined ? 'GET' : 'POST', body: JSON.stringify(body)
     })
-    if (response.status === 401 && path !== '/login') location.reload()
     if (!response.headers.get('content-type')?.includes('application/json')) {
       throw new Error('Gossip is unavailable. Try again in a moment.')
     }
     const data = await response.json()
+    if (member && (response.status === 401 || (response.status === 409 && data.accountChanged))) {
+      window.dispatchEvent(new Event('session-ended'))
+      throw new Error('This request was interrupted by a session change. Retry after reconnecting.')
+    }
+    if (path === '/account') member = data.user?.id
     if (!response.ok) throw new Error(data.error || 'Request failed.')
     return data
   } catch (error) {
@@ -35,8 +44,18 @@ export function Login({ setup }: { setup: boolean }) {
   const invite = new URLSearchParams(hash.slice(1)).get(setup ? 'setup' : 'invite')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [checked, setChecked] = useState<{ link: string; valid: boolean }>()
+  useEffect(() => {
+    if (setup || !invite) return
+    let active = true
+    request<{ valid: boolean }>('/check-invite', { invite }).then(({ valid }) => {
+      if (active) setChecked({ link: invite, valid })
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [setup, invite])
   useEffect(() => {
     function updateLink() {
+      setChecked(undefined)
       setHash(location.hash)
       setError('')
     }
@@ -65,14 +84,20 @@ export function Login({ setup }: { setup: boolean }) {
       </div>
     </section>
     <main>
-      <form onSubmit={submit} aria-busy={busy}>
+      <form key={hash} onSubmit={submit} aria-busy={busy}>
         <div className="mobile-brand"><Brand/></div>
         <small className="eyebrow">Gossip workspace</small>
         <h2>{setup ? 'Create your workspace' : invite ? 'Join your team' : 'Welcome back'}</h2>
         {setup && !invite ? <>
           <p>Open the full link ending in <code>#setup=…</code> from the terminal where you started Gossip. Restarting the server generates a new link.</p>
           <p>Joining someone else’s workspace? Ask them for an invite once setup is complete.</p>
+        </> : !setup && invite && checked?.link !== invite ? (
+          error ? <p role="alert" className="error">{error} <button type="button" onClick={() => location.reload()}>Retry</button></p>
+            : <p role="status">Checking invite…</p>
+        ) : !setup && invite && !checked?.valid ? <>
+          <p role="alert">This invite is invalid, expired or already used. Ask a teammate for a new link. Each link works once within 24 hours.</p>
         </> : <>
+          {!setup && invite && <p>Choose your own name and password. Joining gives you access to every project in this workspace.</p>}
           {setup && <>
             <label>Workspace name<input name="team" required maxLength={48} autoFocus placeholder="Team or organization"/></label>
             <label>First project<input name="project" required maxLength={48} placeholder="Project name"/>
@@ -89,8 +114,12 @@ export function Login({ setup }: { setup: boolean }) {
             {busy ? (setup ? 'Creating workspace…' : invite ? 'Joining…' : 'Signing in…')
               : (setup ? 'Create workspace' : invite ? 'Join workspace' : 'Sign in')} <ArrowRight/>
           </button>
-          {invite && !setup && <button type="button" disabled={busy} onClick={() => { location.hash = '' }}>Already joined? Sign in</button>}
         </>}
+        {!setup && (invite ? <button type="button" disabled={busy} onClick={() => { location.hash = '' }}>Already joined? Sign in</button>
+          : <div className="join-help">
+            <strong>New to this workspace?</strong>
+            <p>Network access only gets you to this page. Ask a teammate to choose <b>Invite teammate</b> and send you the full link ending in <code>#invite=…</code>. Open it to create your account.</p>
+          </div>)}
       </form>
     </main>
   </div>
@@ -114,7 +143,7 @@ export function Invite() {
   const [busy, setBusy] = useState(false)
   return <>
     <h2>Invite a teammate</h2>
-    <p>This link grants access to every project in the workspace. It expires in 24 hours and works once.</p>
+    <p>Send the full link to one teammate so they can create their account. It grants access to every project, works once and expires in 24 hours.</p>
     {link ? <CopyField value={link}/> : <button className="primary" disabled={busy} onClick={async () => {
       setBusy(true)
       setError('')
@@ -146,11 +175,12 @@ export function Connections({ project, member }: { project: Person; member: numb
     setSettings(await request<Settings>(base + '/settings'))
   }
   useEffect(() => { refresh().catch(e => setError(e.message)) }, [base])
-  async function edit(path: string, input: object) {
+  async function edit(path: string, input: object, form?: HTMLFormElement) {
     setBusy(true)
     try {
       setError('')
       const data = await request<{ key?: string }>(base + path, input)
+      form?.reset()
       setSecret(data.key || '')
       await refresh()
     } catch (e) { setError((e as Error).message) }
@@ -164,12 +194,11 @@ export function Connections({ project, member }: { project: Person; member: numb
     <form className="key-form" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
-      void edit('/keys', Object.fromEntries(new FormData(form)))
-      form.reset()
+      void edit('/keys', Object.fromEntries(new FormData(form)), form)
     }}>
-      <input name="name" placeholder="Key label, e.g. Laptop" aria-label="Key label" maxLength={48} required/>
+      <input disabled={busy} name="name" placeholder="Key label, e.g. Laptop" aria-label="Key label" maxLength={48} required/>
       <div className="inline">
-        <select name="scope" aria-label="New key permissions" defaultValue="participate">{scopes}</select>
+        <select disabled={busy} name="scope" aria-label="New key permissions" defaultValue="participate">{scopes}</select>
         <button className="primary" disabled={busy}><KeyRound/> {busy ? 'Saving…' : 'Create key'}</button></div>
     </form>
     {secret && <div className="notice">Copy this key now. It will only be shown once.<CopyField value={secret}/></div>}

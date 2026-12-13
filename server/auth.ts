@@ -50,6 +50,12 @@ auth.get('/account', (req, res) => {
   res.json({ user, workspace: workspace(), projects: db.prepare('SELECT * FROM projects').all() })
 })
 
+auth.post('/check-invite', express.json({ limit: '8kb' }), (req, res) => {
+  const invite = z.string().parse(req.body.invite)
+  const valid = db.prepare('SELECT 1 FROM invites WHERE hash=? AND expires>?').get(hash(invite), Date.now())
+  res.json({ valid: !!valid })
+})
+
 auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
   const { name: username, password, invite, team, project } = credentials.extend({
     invite: z.string().optional(), team: name.optional(), project: name.optional()
@@ -64,7 +70,7 @@ auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
     if (account) key = await derive(password, String(account.password).split('.')[0])
   }
 
-  const invalidInvite = 'Check your name and password. If this link was used or expired, sign in or ask for a new invite.'
+  const invalidInvite = 'Couldn’t join. Try a different display name or ask for a fresh invite. If you already joined, sign in.'
   let member: number
   if (account || !invite) {
     if (!account || !timingSafeEqual(key, Buffer.from(String(account.password).split('.')[1], 'hex'))) {
@@ -108,6 +114,9 @@ auth.post('/logout', (req, res) => {
 auth.use((req, res, next) => {
   const user = currentUser(req)
   if (!user) throw new Problem('Please sign in again.', 401)
+  if (req.headers['x-gossip-member'] && req.headers['x-gossip-member'] !== String(user.id)) {
+    return res.status(409).json({ accountChanged: true, error: 'The account changed in another tab. Sign back in to continue.' })
+  }
   res.locals.member = user.id
   next()
 })
