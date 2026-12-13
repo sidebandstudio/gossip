@@ -1,6 +1,7 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bot, Check, ChevronRight, CircleHelp, FileText, Lightbulb, MessageCircle, Radio, Send } from 'lucide-react'
 import { kinds, type Author, type Board, type Kind, type Reply, type Topic } from '../model.ts'
+import { DocumentBody } from './documents.tsx'
 import { request } from './account.tsx'
 
 const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText }
@@ -78,7 +79,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
     }
   }
   return <form onKeyDown={sendShortcut} onSubmit={submit}>
-    <h2>New post</h2>
+    <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
     <div className="inline">
       <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
         {kinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
@@ -96,6 +97,20 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       </optgroup>)}
     </select>}
     <input autoFocus name="title" placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
+    {kind === 'document' && <label>Import Markdown<input type="file" accept=".md,.markdown,text/markdown" onChange={async e => {
+      const file = e.target.files?.[0]
+      const form = e.target.form!
+      if (!file) return
+      if (file.size > 3000000) return setError('Choose a smaller Markdown file.')
+      const text = await file.text()
+      if (text.length > 1500000) return setError('Keep documents under 1,500,000 characters.')
+      const title = form.elements.namedItem('title') as HTMLInputElement
+      const body = form.elements.namedItem('body') as HTMLTextAreaElement
+      if (body.value && !confirm('Replace the draft with this file?')) return
+      title.value ||= file.name.slice(0, 140)
+      body.value = text
+      setError('')
+    }}/></label>}
     <textarea name="body" rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
       maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
     {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
@@ -104,8 +119,8 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
   </form>
 }
 
-export function Thread({ base, board, id, member, version, back }: {
-  base: string; board: Board; id: number; member: number; version: number; back: () => void
+export function Thread({ base, board, id, member, version, back, edit }: {
+  base: string; board: Board; id: number; member: number; version: number; back: () => void; edit: () => void
 }) {
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[] }>()
   const [retry, setRetry] = useState(0)
@@ -139,7 +154,10 @@ export function Thread({ base, board, id, member, version, back }: {
       <Meta item={item} board={board}/>
       <h1>{item.title}</h1>
       <Byline author={item} board={board} time={item.created}/>
-      {item.body && <p>{item.body}</p>}
+      {item.kind === 'document' ? <>
+        <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>
+        <DocumentBody body={item.body}/>
+      </> : item.body && <p>{item.body}</p>}
       {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}
       <div className="inline">
         {item.kind === 'proposal' && item.state === 'open' && <>

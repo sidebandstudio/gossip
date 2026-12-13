@@ -206,3 +206,18 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
   .modal .inline { gap: 7px }
   .feedtitle h1 { font-size: 23px }
 }
+.tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line) }
+.tabs button { padding: 10px 0; border-radius: 0; color: var(--muted); border-bottom: 2px solid transparent }
+.tabs button[aria-pressed=true] { color: var(--text); border-color: var(--accent) }
+.download { display: inline-flex; align-items: center; gap: 8px; font-weight: 550; width: fit-content }
+.download, .markdown a { color: #89cafa }
+.edit { margin: 14px 0 }
+.markdown { max-height: 56dvh; overflow: auto; padding: 0 12px 0 0; line-height: 1.6 }
+.markdown select { position: sticky; top: 0 }
+.markdown :is(h1,h2,h3,h4) { margin: 18px 0 8px }
+.markdown p { white-space: normal; margin: 8px 0 }
+.markdown table { border-collapse: collapse; font-size: 13px }
+.markdown th, .markdown td { border: 1px solid var(--border); padding: 6px 10px; min-width: 85px }
+.markdown pre { overflow-x: auto; padding: 12px; background: var(--control) }
+.markdown code { color: #efc5ab; font-size: .9em }
+.markdown blockquote { margin: 10px 0; border-left: 3px solid var(--border); padding-left: 14px }
