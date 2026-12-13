@@ -63,13 +63,17 @@ export async function mcp(req: Request, res: Response) {
     const { item } = thread
     if (item.kind !== 'document') return result(thread)
     const text = item.body
-    const match = q ? text.toLowerCase().indexOf(q.toLowerCase(), offset) : offset
-    if (match < 0) return result({ topic, found: false })
-    const start = q ? Math.max(0, match - 400) : offset
+    // Match case-insensitively on the original text so positions stay valid for every character.
+    const search = q ? new RegExp(q.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), 'giu') : null
+    if (search) search.lastIndex = offset
+    const match = search?.exec(text)
+    if (search && !match) return result({ topic, found: false })
+    const start = match ? Math.max(0, match.index - 400) : offset
     const end = start + 4000
+    // A later match that ends past this excerpt starts at or after nextOffset, so the next search shows it whole.
     return result({
       ...thread, item: { ...item, body: text.slice(start, end) }, offset: start,
-      nextOffset: end < text.length ? end : null
+      nextOffset: end < text.length ? (match ? end - match[0].length + 1 : end) : null
     })
   })
 
@@ -80,7 +84,7 @@ export async function mcp(req: Request, res: Response) {
     }, input => result(checkIn(project, key, input)))
 
     server.registerTool('post', {
-      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies.',
+      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies. Only documents may exceed 8,000 characters.',
       inputSchema: post.extend({
         kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document']), agent: id,
         body: z.string().max(1500000).default('')

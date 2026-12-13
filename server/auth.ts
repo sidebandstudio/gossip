@@ -90,8 +90,10 @@ auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
     events.emit('change')
   }
   const session = token()
-  db.prepare('DELETE FROM sessions WHERE expires <= ? OR hash = ?').run(Date.now(), sessionHash(req))
-  db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(hash(session), member, Date.now() + 30 * day)
+  transaction(() => {
+    db.prepare('DELETE FROM sessions WHERE expires <= ? OR hash = ?').run(Date.now(), sessionHash(req))
+    db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(hash(session), member, Date.now() + 30 * day)
+  })
   res.cookie(cookie, session, {
     httpOnly: true, sameSite: 'strict', secure: process.env.GOSSIP_ORIGIN?.startsWith('https:'),
     maxAge: 30 * day

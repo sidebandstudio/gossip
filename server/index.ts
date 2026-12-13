@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { keyScopes } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, post, publish, read, reply, respond, topics } from './board.ts'
-import { db, dir, events, id, name, Problem } from './db.ts'
+import { db, dir, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
 
@@ -31,7 +31,8 @@ app.use(['/api', '/mcp'], (req, res, next) => {
   if (req.method === 'POST' && !req.is('application/json')) return res.sendStatus(415)
   next()
 })
-const documentBody = express.json({ limit: '6mb' })
+// A 1,500,000-character document escaped as \uXXXX is 9,000,000 bytes, plus a small envelope.
+const documentBody = express.json({ limit: '9mb' })
 const agentBody = express.json({ limit: '512kb' })
 app.post('/mcp', (req, res, next) => {
   const access = agentAccess(req)
@@ -58,11 +59,16 @@ events.on('channel', (project: number, channel: string, member: number, topic: n
 events.on('question', async (project: number, member: number, topic: number) => {
   const config = responders[project + ':' + member]
   if (!config) return
-  const now = Date.now()
-  const sent = db.prepare('UPDATE responders SET last=? WHERE project=? AND member=? AND last < ?')
-    .run(now, project, member, now - 60000)
-  if (!sent.changes) return
-  await deliver(config, { project, topic })
+  try {
+    const now = Date.now()
+    const sent = db.prepare('UPDATE responders SET last=? WHERE project=? AND member=? AND last < ?')
+      .run(now, project, member, now - 60000)
+    if (!sent.changes) return
+    await deliver(config, { project, topic })
+  } catch (error) {
+    // A failed notification must never stop the server. The question is already saved.
+    console.error('Notification failed for topic', topic, (error as Error).message)
+  }
 })
 
 async function deliver(config: z.infer<typeof hook>, payload: { project: number; topic: number; eventId?: string }) {
@@ -177,19 +183,23 @@ api.post('/scope', (req, res) => {
   const { project, member } = res.locals
   const scope = z.enum(keyScopes).parse(req.body.scope)
   const key = id.parse(req.body.key)
-  const changed = db.prepare('UPDATE keys SET scope=? WHERE id=? AND project=? AND member=? AND revoked=0')
-    .run(scope, key, project, member)
-  if (!changed.changes) throw new Problem('Key not found.', 404)
-  if (scope === 'read') db.prepare("UPDATE agents SET status='done' WHERE key=?").run(key)
+  transaction(() => {
+    const changed = db.prepare('UPDATE keys SET scope=? WHERE id=? AND project=? AND member=? AND revoked=0')
+      .run(scope, key, project, member)
+    if (!changed.changes) throw new Problem('Key not found.', 404)
+    if (scope === 'read') db.prepare("UPDATE agents SET status='done' WHERE key=?").run(key)
+  })
   events.emit('change', project)
   res.json({ ok: true })
 })
 api.post('/revoke', (req, res) => {
   const { project, member } = res.locals
   const key = id.parse(req.body.key)
-  const changed = db.prepare('UPDATE keys SET revoked=1 WHERE id=? AND project=? AND member=?').run(key, project, member)
-  if (!changed.changes) throw new Problem('Key not found.', 404)
-  db.prepare("UPDATE agents SET status='done' WHERE key=?").run(key)
+  transaction(() => {
+    const changed = db.prepare('UPDATE keys SET revoked=1 WHERE id=? AND project=? AND member=?').run(key, project, member)
+    if (!changed.changes) throw new Problem('Key not found.', 404)
+    db.prepare("UPDATE agents SET status='done' WHERE key=?").run(key)
+  })
   events.emit('change', project)
   res.json({ ok: true })
 })
