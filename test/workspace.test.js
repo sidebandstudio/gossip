@@ -6,6 +6,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { backup, DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { excerpt } from '../server/excerpt.ts'
 
@@ -24,10 +25,11 @@ test('a private workspace', { timeout: 20000 }, async t => {
   const { port } = socket.address()
   await new Promise(resolve => socket.close(resolve))
   const origin = 'http://' + host + ':' + port
-  const server = spawn(process.execPath, ['server/index.ts'], {
-    env: { HOST: host, PORT: String(port), GOSSIP_DATA: dir, GOSSIP_ORIGIN: origin, GOSSIP_RESPONDERS: '{}' },
+  const launch = data => spawn(process.execPath, ['server/index.ts'], {
+    env: { HOST: host, PORT: String(port), GOSSIP_DATA: data, GOSSIP_ORIGIN: origin, GOSSIP_RESPONDERS: '{}' },
     stdio: ['ignore', 'pipe', 'inherit']
   })
+  let server = launch(dir)
   t.after(async () => {
     if (server.kill()) await once(server, 'exit')
     await rm(dir, { recursive: true, force: true })
@@ -377,13 +379,16 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const claims = await Promise.all([claimJob(), claimJob()])
     assert.deepEqual(claims.map(r => r.status).sort(), [200, 409])
     const job = await claims.find(r => r.ok).json()
-    assert.deepEqual(Object.keys(job).sort(), ['inputs', 'name', 'project', 'requester', 'topic', 'version', 'workflow'])
+    assert.deepEqual(Object.keys(job).sort(), ['inputs', 'jobId', 'name', 'project', 'requester', 'topic', 'version', 'workflow'])
+    assert.match(job.jobId, /^[0-9a-f]{64}$/)
     assert.deepEqual(job.inputs.map(i => i.value), data.values)
     assert.equal(job.requester, 1)
     assert.equal(job.workflow, id)
     await asker(status, { state: 'cancelled' }, 409)
-    const result = { state: 'completed', url: 'https://example.com/report', note: 'Report ready' }
+    const result = { jobId: job.jobId, state: 'completed', url: 'https://example.com/report', note: 'Report ready' }
     await request(finish, result, bearer(second.key), 404)
+    await request(finish, { ...result, jobId: undefined }, bearer(key), 400)
+    await request(finish, { ...result, jobId: '0'.repeat(64) }, bearer(key), 409)
     await request(finish, { ...result, url: 'https://user@example.com' }, bearer(key), 400)
     await request(finish, { ...result, state: 'pending' }, bearer(key), 400)
     await request(finish, result, bearer(key))
@@ -417,7 +422,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const manual = await asker(submit, { ...data(), automatic: false })
     const status = project + '/requests/'
     await recipient(status + manual.topic, { state: 'running' })
-    await request(runnerPath + manual.topic + '/finish', { state: 'failed' }, bearer(key), 409)
+    await request(runnerPath + manual.topic + '/finish', { state: 'failed', jobId: '0'.repeat(64) }, bearer(key), 409)
     const sent = data()
     const { topic } = await asker(submit, sent)
     assert.equal((await asker(submit, sent)).topic, topic)
@@ -427,7 +432,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await request(runnerPath + topic + '/claim', {}, bearer(key), 409)
     const waiting = await asker(submit, data())
     const claimed = await asker(submit, data())
-    await request(runnerPath + claimed.topic + '/claim', {}, bearer(key))
+    const job = await (await request(runnerPath + claimed.topic + '/claim', {}, bearer(key))).json()
     const updated = await recipient(config, { action: 'rule', version: current.version, members: [] })
     assert.equal((await asker(thread + waiting.topic)).item.state, 'pending')
     await request(runnerPath + waiting.topic + '/claim', {}, bearer(key), 409)
@@ -438,8 +443,46 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await asker(thread + waiting.topic)).item.state, 'pending')
     assert.equal((await asker(thread + claimed.topic)).item.state, 'running')
     const replacement = await recipient(config, { action: 'connect', version: disconnected.version })
-    await request(runnerPath + claimed.topic + '/finish', { state: 'failed' }, bearer(key), 401)
-    await request(runnerPath + claimed.topic + '/finish', { state: 'failed' }, bearer(replacement.key), 404)
+    await request(runnerPath + claimed.topic + '/finish', { state: 'failed', jobId: job.jobId }, bearer(key), 401)
+    await request(runnerPath + claimed.topic + '/finish', { state: 'failed', jobId: job.jobId }, bearer(replacement.key), 404)
     await recipient(status + claimed.topic, { state: 'failed', note: 'Stopped on the original machine.' })
+  })
+
+  await t.test('a snapshot preserves job identity and a reused topic cannot accept the old result', async () => {
+    const { id } = await recipient(workflows, { ...form, name: 'Export snapshot' })
+    const path = workflows + '/' + id
+    const { key, version } = await recipient(path + '/runner', { action: 'connect', version: 1 })
+    const policy = await recipient(path + '/runner', { action: 'rule', version, members: [1] })
+    const data = () => ({ ...submission(), version: policy.version, automatic: true })
+    const claim = async topic => (await request(runnerPath + topic + '/claim', {}, bearer(key))).json()
+    const finish = (job, status) => request(runnerPath + job.topic + '/finish',
+      { state: 'completed', jobId: job.jobId }, bearer(key), status)
+    const submit = path + '/requests'
+    const waiting = await asker(submit, data())
+    const snapshot = await mkdtemp(join(dir, 'restored-'))
+    const database = new DatabaseSync(join(dir, 'gossip.sqlite'), { readOnly: true })
+    try { await backup(database, join(snapshot, 'gossip.sqlite')) }
+    finally { database.close() }
+    const first = await claim(waiting.topic)
+    await finish(first)
+    const later = data()
+    const old = await claim((await asker(submit, later)).topic)
+    await finish(old)
+
+    const exited = once(server, 'exit')
+    server.kill()
+    await exited
+    server = launch(snapshot)
+    const [message] = await once(server.stdout, 'data')
+    assert.equal(String(message).trim(), 'Gossip ' + origin)
+    const replay = await claim(waiting.topic)
+    assert.equal(replay.jobId, first.jobId)
+    await finish(first)
+    const edited = await asker(submit, { ...later, values: ['changed', 'Team', '', false] })
+    assert.equal(edited.topic, old.topic)
+    const current = await claim(edited.topic)
+    assert.notEqual(current.jobId, old.jobId)
+    await finish(old, 409)
+    await finish(current)
   })
 })

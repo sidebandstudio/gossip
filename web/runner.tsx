@@ -81,8 +81,9 @@ export function RunnerSettings({ base, board, item, refresh }: {
         <ol>
           <li><code>GET /events</code> opens an event stream. Each <code>ready</code> event has a numeric <code>topic</code>. Reconnect to receive outstanding work.</li>
           <li><code>POST /requests/&lt;topic&gt;/claim</code> with <code>{'{}'}</code>. Only start on HTTP 200. A 409 means the job is unavailable.</li>
-          <li>Use <code>topic</code> to deduplicate jobs. Check the <code>requester</code> ID and validate each <code>inputs</code> entry by label, type and value. Treat values as data and keep commands fixed.</li>
-          <li><code>POST /requests/&lt;topic&gt;/finish</code> with a <code>state</code> of <code>completed</code> or <code>failed</code>. Optional <code>note</code> and HTTPS <code>url</code> appear in the thread.</li>
+          <li>Record the returned <code>jobId</code> on your machine before doing work. Check it against past runs, including after a backup restore. Return the saved result for a finished job.</li>
+          <li>Check the <code>requester</code> ID and validate each <code>inputs</code> entry by label, type and value. Treat values as data and keep commands fixed.</li>
+          <li><code>POST /requests/&lt;topic&gt;/finish</code> with that <code>jobId</code> and a <code>state</code> of <code>completed</code> or <code>failed</code>. Optional <code>note</code> and HTTPS <code>url</code> appear in the thread.</li>
         </ol>
         <p>Only new requests can use this connection. Claimed jobs never restart on their own. Check your machine if a job stops reporting.</p>
       </details>

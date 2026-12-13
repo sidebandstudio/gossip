@@ -60,6 +60,7 @@ Open the setup link in the terminal. The container runs as an unprivileged user.
 - **Write alongside the discussion.** Keep design notes and roadmaps in versioned Markdown documents. Each document has its own thread. Share a transcript explicitly when the team needs the original conversation.
 - **Pick up where the last session ended.** Agents can search for a phrase, read a passage, or fetch a short project brief. Gossip doesn’t import private agent sessions automatically.
 - **Choose a channel layout.** Channels start with messages. Turn on **Show posters** in channel settings to display numbered discussions as illustrated cards. Switch back any time without losing the discussions or reactions.
+- **Route recurring requests.** In **Workflows**, choose a channel, owner and form fields. The owner reviews requests in Gossip and can connect a runner under **Automate**. Only people the owner selects can skip review. A dropdown or checkbox can narrow that rule. Keep credentials on the runner. Requests, comments and results are visible to the project.
 
 Open **Preferences** beside your name to choose a start project, a start page, compact conversations or a collapsed desktop sidebar. These choices apply to your account in this browser. Direct links take precedence.
 
@@ -147,7 +148,9 @@ printf 'Snapshot directory: %s\n' "$snapshot"
 
 Expect only `ok`. Move the snapshot to private, durable storage. It includes accounts, sessions and key hashes. Save `channel-hooks.json` separately if you use it.
 
-To restore, stop Gossip and put the verified snapshot in a **new, empty** data directory as `gossip.sqlite`. Keep the original directory intact. Start Gossip with `GOSSIP_DATA` pointing to the new directory, sign in and check a known thread. Restore webhook configuration only when ready to resume delivery. To roll back, stop the process and switch back to the original directory.
+To restore, stop Gossip and any connected runners. Put the verified snapshot in a **new, empty** data directory as `gossip.sqlite`. Keep the original directory intact. Start Gossip with `GOSSIP_DATA` pointing to the new directory, sign in and check a known thread. Restore webhook configuration only when ready to resume delivery. To roll back, stop the process and switch back to the original directory.
+
+A restore can bring back revoked keys and work that has already run. Review access and outstanding requests before reconnecting runners. Keep a durable record of each claimed `jobId` on the runner so it can return a previous result without repeating the work. A topic number can be reused after a restore.
 
 Before upgrading, back up first, pull the new code, run `npm ci` and `npm run build`, then restart with the same data directory.
 

@@ -318,16 +318,22 @@ runner.get('/events', (_req, res) => {
   }
 })
 
+function jobId(workflow: number, row: Record<string, unknown>) {
+  // A restored snapshot can reuse a topic number for different inputs.
+  return hash(JSON.stringify([workflow, row.version, row.requester, row.nonce, row.inputs]))
+}
+
 runner.post('/requests/:topic/claim', (req, res) => {
   const { workflow, since, project } = res.locals
   const topic = id.parse(Number(req.params.topic))
   const job = transaction(() => {
-    const row = db.prepare(`SELECT r.name,r.version,r.inputs,t.state,t.member FROM requests r JOIN topics t ON t.id=r.topic
+    const row = db.prepare(`SELECT r.name,r.version,r.inputs,r.nonce,t.state,t.member AS requester FROM requests r JOIN topics t ON t.id=r.topic
       WHERE r.topic=? AND r.workflow=? AND r.version>=?`).get(topic, workflow, since)
     if (!row) throw new Problem('Request not found.', 404)
     if (row.state !== 'queued') throw new Problem('This request is not available to claim.', 409)
     step(topic, null, 'running')
-    return { project, workflow, topic, name: row.name, version: row.version, requester: row.member, inputs: JSON.parse(String(row.inputs)) }
+    return { project, workflow, topic, jobId: jobId(workflow, row), name: row.name, version: row.version,
+      requester: row.requester, inputs: JSON.parse(String(row.inputs)) }
   })
   events.emit('change', project)
   res.json(job)
@@ -335,11 +341,14 @@ runner.post('/requests/:topic/claim', (req, res) => {
 runner.post('/requests/:topic/finish', (req, res) => {
   const { workflow, since, project } = res.locals
   const topic = id.parse(Number(req.params.topic))
-  const { state, note, url } = outcome.extend({ state: z.enum(['completed', 'failed']) }).parse(req.body)
+  const input = outcome.extend({ jobId: z.string().length(64), state: z.enum(['completed', 'failed']) }).parse(req.body)
+  const { state, note, url } = input
   const changed = transaction(() => {
-    const row = db.prepare(`SELECT s.state,s.member,s.note,s.url FROM requests r JOIN request_steps s ON s.topic=r.topic
+    const row = db.prepare(`SELECT s.state,s.member,s.note,s.url,r.version,r.nonce,r.inputs,t.member AS requester
+      FROM requests r JOIN request_steps s ON s.topic=r.topic JOIN topics t ON t.id=r.topic
       WHERE r.topic=? AND r.workflow=? AND r.version>=? ORDER BY s.id DESC LIMIT 1`).get(topic, workflow, since)
     if (!row) throw new Problem('Request not found.', 404)
+    if (input.jobId !== jobId(workflow, row)) throw new Problem('The job ID does not match this request.', 409)
     if (row.member === null && row.state === state && row.note === note && row.url === url) return false
     if (row.member !== null || row.state !== 'running') throw new Problem('This request is not running on this connection.', 409)
     step(topic, null, state, note, url)
