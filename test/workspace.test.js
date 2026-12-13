@@ -467,6 +467,27 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await recipient(status + claimed.topic, { state: 'failed', note: 'Stopped on the original machine.' })
   })
 
+  await t.test('only the same runner attempt can recover a lost claim response', async () => {
+    const { id } = await recipient(workflows, { ...form, name: 'Publish a draft' })
+    const path = workflows + '/' + id
+    const { key, version } = await recipient(path + '/runner', { action: 'connect', version: 1 })
+    const policy = await recipient(path + '/runner', { action: 'rule', version, members: [1] })
+    const { topic } = await asker(path + '/requests', { ...submission(), version: policy.version, automatic: true })
+    const claim = runnerPath + topic + '/claim'
+    const attempt = { claimId: crypto.randomUUID() }
+    await request(claim, { claimId: 'invalid' }, bearer(key), 400)
+    const initial = await (await request(claim, attempt, bearer(key))).json()
+    await request(claim, {}, bearer(key), 409)
+    await request(claim, { claimId: crypto.randomUUID() }, bearer(key), 409)
+    const recovered = await (await request(claim, attempt, bearer(key))).json()
+    assert.deepEqual(recovered, initial)
+    const thread = await asker(project + '/threads/' + topic)
+    assert.equal(thread.request.steps.filter(s => s.state === 'running').length, 1)
+    assert(!JSON.stringify(thread).includes(attempt.claimId))
+    await request(runnerPath + topic + '/finish', { jobId: recovered.jobId, state: 'completed' }, bearer(key))
+    await request(claim, attempt, bearer(key), 409)
+  })
+
   await t.test('a snapshot preserves job identity and a reused topic cannot accept the old result', async () => {
     const { id } = await recipient(workflows, { ...form, name: 'Export snapshot' })
     const path = workflows + '/' + id

@@ -29,6 +29,13 @@ db.exec(`
   );
 `)
 
+if (db.prepare('PRAGMA user_version').get()?.user_version === 1) {
+  db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE requests ADD COLUMN claim TEXT;
+    PRAGMA user_version = 2;
+    COMMIT;`)
+}
+
 const label = z.string().trim().min(1, 'Fill in each name and field label.').max(60, 'Use up to 60 characters for each name or option.').regex(/^[^\r\n]+$/, 'Use one line for each name.')
 const field = z.object({
   label, type: z.enum(['text', 'paragraph', 'choice', 'checkbox']),
@@ -326,17 +333,20 @@ function jobId(workflow: number, row: Record<string, unknown>) {
 runner.post('/requests/:topic/claim', (req, res) => {
   const { workflow, since, project } = res.locals
   const topic = id.parse(Number(req.params.topic))
+  const { claimId } = z.strictObject({ claimId: z.uuid().optional() }).parse(req.body)
   const job = transaction(() => {
-    const row = db.prepare(`SELECT r.name,r.version,r.inputs,r.nonce,t.state,t.member AS requester FROM requests r JOIN topics t ON t.id=r.topic
+    const row = db.prepare(`SELECT r.name,r.version,r.inputs,r.nonce,r.claim,t.state,t.member AS requester FROM requests r JOIN topics t ON t.id=r.topic
       WHERE r.topic=? AND r.workflow=? AND r.version>=?`).get(topic, workflow, since)
     if (!row) throw new Problem('Request not found.', 404)
+    if (row.state === 'running' && claimId && row.claim === hash(claimId)) return row
     if (row.state !== 'queued') throw new Problem('This request is not available to claim.', 409)
+    if (claimId) db.prepare('UPDATE requests SET claim=? WHERE topic=?').run(hash(claimId), topic)
     step(topic, null, 'running')
-    return { project, workflow, topic, jobId: jobId(workflow, row), name: row.name, version: row.version,
-      requester: row.requester, inputs: JSON.parse(String(row.inputs)) }
+    return row
   })
-  events.emit('change', project)
-  res.json(job)
+  if (job.state === 'queued') events.emit('change', project)
+  res.json({ project, workflow, topic, jobId: jobId(workflow, job), name: job.name, version: job.version,
+    requester: job.requester, inputs: JSON.parse(String(job.inputs)) })
 })
 runner.post('/requests/:topic/:action', (req, res) => {
   const { workflow, since, project } = res.locals

@@ -103,7 +103,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
         <CopyField value={url} label="Runner API URL"/>
         <ol ref={steps}>
           <li><code>GET /events</code> opens an event stream. Each <code>ready</code> event has a numeric <code>topic</code>. Reconnect to receive outstanding work.</li>
-          <li><code>POST /requests/&lt;topic&gt;/claim</code> with <code>{'{}'}</code>. Only start on HTTP 200. Skip unavailable jobs on 409. Stop and check the key on 401.</li>
+          <li>Save a fresh random UUID for this attempt. <code>POST /requests/&lt;topic&gt;/claim</code> with <code>{'{"claimId":"<uuid>"}'}</code>. If the response is lost, retry with the same UUID. Only start on HTTP 200. Skip unavailable jobs on 409. Stop and check the key on 401.</li>
           <li>Record the returned <code>jobId</code> on your machine before doing work. Check it against past runs, including after a backup restore. Return the saved result for a finished job.</li>
           <li>Check the numeric <code>requester</code> ID. Each entry in the <code>inputs</code> array has a <code>label</code>, <code>type</code> and <code>value</code>. Checkboxes use booleans, other fields use strings. Validate values as data and keep commands fixed.</li>
           <li>Optionally <code>POST /requests/&lt;topic&gt;/progress</code> with <code>jobId</code>, a consecutive <code>sequence</code> number from 1 to 20 and a short <code>note</code> (280 characters). Share milestones, keep logs private.</li>
