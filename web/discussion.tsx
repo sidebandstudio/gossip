@@ -37,7 +37,7 @@ function Meta({ item, board, member, detail }: { item: Topic; board: Board; memb
   const Icon = icons[item.kind]
   const to = board.agents.find(a => a.id === item.target) ?? board.members.find(m => m.id === item.recipient)
   return <div className="meta">
-    <span className={'kind ' + item.kind}><Icon/>{item.kind}</span>
+    <span className={'kind ' + item.kind}><Icon/>{item.kind}{!detail && item.kind === 'request' && ' #' + item.id}</span>
     <span>#{item.channel}</span>
     {to && <span className="to"><ChevronRight/>{to.name}</span>}
     {item.loopIn.length > 0 && <span>CC {board.members.filter(m => item.loopIn.includes(m.id)).map(m => m.name).join(', ')}</span>}
@@ -78,7 +78,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       {item.requestNote && <span className="flow-update">{item.requestNote}</span>}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
-        aria-label={(review ? 'Review request: ' : 'Open thread: ') + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
+        aria-label={(review ? 'Review request: ' : 'Open thread: ') + (message || linkTitle(item)).slice(0, 100) + (author ? ' by ' + author.name : '')}>
         {review ? <><Workflow/>Review request</> : <MessageCircle/>}
         {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
         {item.replies > 0 && <Time value={item.updated}/>}

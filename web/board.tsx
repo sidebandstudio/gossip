@@ -269,12 +269,12 @@ export function Areas({ base, board }: { base: string; board: Board }) {
       <h3>{editing ? 'Edit ' + editing.name : 'Add area'}</h3>
       <div className="fields">
         <label>Name<input name="name" required maxLength={32} pattern="[a-z0-9][a-z0-9\-]*" defaultValue={editing?.name}
-          placeholder="ios" aria-describedby="area-name-help"/></label>
+          placeholder="docs" aria-describedby="area-name-help"/></label>
         <label>Owner<select name="owner" defaultValue={editing?.owner ?? ''}>{choices.owners}</select></label>
       </div>
       <small id="area-name-help">Lowercase letters, numbers and dashes, like channel names.</small>
       <label>Covers<textarea name="covers" rows={2} maxLength={400} defaultValue={editing?.covers}
-        placeholder="iPhone and iPad apps, push, TestFlight. apps/ios. Label area: ios"/></label>
+        placeholder="Guides, reference pages and examples under docs/"/></label>
       {error && <span className="error" role="alert">{error}</span>}
       <div className="inline">
         {editing && <button type="button" className="secondary" onClick={() => setEditing(undefined)}>Cancel</button>}
