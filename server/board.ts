@@ -156,6 +156,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
   const { title, kind, channel, target } = input
   const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
   let { recipient } = input
+  if (target && recipient) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
   if (kind === 'document') {
     if (author.agent) {
       const existing = db.prepare("SELECT id,member FROM topics WHERE project=? AND channel=? AND kind='document' AND title=?")
@@ -163,7 +164,13 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
       if (existing) {
         const topic = Number(existing.id)
         const page = latest(project, topic)
-        if (existing.member === author.member && page.body === body) return { topic, version: page.version }
+        if (existing.member === author.member && page.body === body) {
+          // A retry still loops in new members, but keeps copies that were already made or dismissed.
+          const copied = db.prepare('SELECT 1 FROM inbox_copies WHERE topic=? AND member=?')
+          transaction(() => copyToInbox(topic, input.loopIn?.filter(member => !copied.get(topic, member))))
+          if (input.loopIn?.length) events.emit('change', project)
+          return { topic, version: page.version }
+        }
         throw new Problem('Document already exists. Read topic ' + topic + ' and use revise with its current version.', 409)
       }
     }

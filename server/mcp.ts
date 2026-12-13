@@ -7,6 +7,7 @@ import { checkIn, decide, directory, filters, identify, post, publish, read, rep
 import { guide, revise, revision } from './documents.ts'
 import { skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
+import { excerpt } from './excerpt.ts'
 
 function result(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
@@ -62,15 +63,9 @@ export async function mcp(req: Request, res: Response) {
     const thread = read(project, topic, { beforeReply })
     const { item } = thread
     if (item.kind !== 'document') return result(thread)
-    const text = item.body
-    const match = q ? text.toLowerCase().indexOf(q.toLowerCase(), offset) : offset
-    if (match < 0) return result({ topic, found: false })
-    const start = q ? Math.max(0, match - 400) : offset
-    const end = start + 4000
-    return result({
-      ...thread, item: { ...item, body: text.slice(start, end) }, offset: start,
-      nextOffset: end < text.length ? end : null
-    })
+    const page = excerpt(item.body, q, offset)
+    if (!page) return result({ topic, found: false })
+    return result({ ...thread, item: { ...item, body: page.body }, offset: page.offset, nextOffset: page.nextOffset })
   })
 
   if (scope !== 'read') {
@@ -80,7 +75,7 @@ export async function mcp(req: Request, res: Response) {
     }, input => result(checkIn(project, key, input)))
 
     server.registerTool('post', {
-      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies.',
+      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies. Only documents may exceed 8,000 characters.',
       inputSchema: post.extend({
         kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document']), agent: id,
         body: z.string().max(1500000).default('')
@@ -109,7 +104,7 @@ export async function mcp(req: Request, res: Response) {
   }
 
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-  res.on('close', () => void server.close())
+  res.on('close', () => server.close().catch(error => console.error('Closing the tool server failed', (error as Error).message)))
   await server.connect(transport)
   await transport.handleRequest(req, res, req.body)
 }
