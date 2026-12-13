@@ -73,8 +73,8 @@ events.on('question', async (project: number, member: number, topic: number) => 
 
 async function deliver(config: z.infer<typeof hook>, payload: { project: number; topic: number; eventId?: string }) {
   const body = JSON.stringify(payload)
-  const signature = createHmac('sha256', config.secret).update(body).digest('hex')
   try {
+    const signature = createHmac('sha256', config.secret).update(body).digest('hex')
     const response = await fetch(config.url, {
       method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000),
       headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + signature }

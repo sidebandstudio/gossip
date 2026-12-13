@@ -156,6 +156,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
   const { title, kind, channel, target } = input
   const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
   let { recipient } = input
+  if (target && recipient) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
   if (kind === 'document') {
     if (author.agent) {
       const existing = db.prepare("SELECT id,member FROM topics WHERE project=? AND channel=? AND kind='document' AND title=?")
@@ -181,7 +182,6 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
     throw new Problem('Channel not found.')
   }
   if (target) {
-    if (recipient) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
     const agent = db.prepare(`SELECT k.member FROM agents a JOIN keys k ON a.key=k.id WHERE a.id=? AND k.project=?`)
       .get(target, project)
     if (!agent) throw new Problem('Unknown agent.')

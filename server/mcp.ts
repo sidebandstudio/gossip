@@ -7,6 +7,7 @@ import { checkIn, decide, directory, filters, identify, post, publish, read, rep
 import { guide, revise, revision } from './documents.ts'
 import { skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
+import { excerpt } from './excerpt.ts'
 
 function result(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
@@ -62,19 +63,9 @@ export async function mcp(req: Request, res: Response) {
     const thread = read(project, topic, { beforeReply })
     const { item } = thread
     if (item.kind !== 'document') return result(thread)
-    const text = item.body
-    // Match case-insensitively on the original text so positions stay valid for every character.
-    const search = q ? new RegExp(q.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), 'giu') : null
-    if (search) search.lastIndex = offset
-    const match = search?.exec(text)
-    if (search && !match) return result({ topic, found: false })
-    const start = match ? Math.max(0, match.index - 400) : offset
-    const end = start + 4000
-    // A later match that ends past this excerpt starts at or after nextOffset, so the next search shows it whole.
-    return result({
-      ...thread, item: { ...item, body: text.slice(start, end) }, offset: start,
-      nextOffset: end < text.length ? (match ? end - match[0].length + 1 : end) : null
-    })
+    const page = excerpt(item.body, q, offset)
+    if (!page) return result({ topic, found: false })
+    return result({ ...thread, item: { ...item, body: page.body }, offset: page.offset, nextOffset: page.nextOffset })
   })
 
   if (scope !== 'read') {
@@ -113,7 +104,7 @@ export async function mcp(req: Request, res: Response) {
   }
 
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-  res.on('close', () => void server.close())
+  res.on('close', () => server.close().catch(error => console.error('Closing the tool server failed', (error as Error).message)))
   await server.connect(transport)
   await transport.handleRequest(req, res, req.body)
 }
