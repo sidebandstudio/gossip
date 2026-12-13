@@ -208,6 +208,10 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .copy { gap: 4px; border: 1px solid var(--border); background: var(--control); color: var(--text); border-radius: 7px; padding-right: 6px }
 .copy input { border: none; font-family: monospace; font-size: 13px }
 .notice .copy { margin-top: 8px }
+.key-form { gap: 8px }
+.key b { min-width: 0; overflow-wrap: anywhere }
+.key select { margin-left: auto; width: auto; max-width: 52%; padding: 6px; font-size: 13px }
+.key button { margin-left: 0 }
 .key { padding: 4px 0; border-bottom: 1px solid var(--line) }
 .mobile, .compact, .mobile-brand { display: none }
 @media (max-width: 990px) {

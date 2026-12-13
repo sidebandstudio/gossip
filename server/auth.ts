@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import express, { Router, type Request } from 'express'
 import { z } from 'zod'
 import { addProject, db, events, name, Problem, transaction } from './db.ts'
-import type { Person } from '../model.ts'
+import type { Person, Scope } from '../model.ts'
 
 const hashPassword = promisify(scrypt)
 let deriving = 0
@@ -121,15 +121,15 @@ auth.post('/projects', express.json(), (req, res) => {
   res.json({ id: transaction(() => addProject(name.parse(req.body.name))) })
 })
 
-export function issueKey(member: number, project: number, label: string) {
+export function issueKey(member: number, project: number, label: string, scope: Scope = 'participate') {
   const key = token()
-  db.prepare('INSERT INTO keys(hash,member,project,name) VALUES (?,?,?,?)').run(hash(key), member, project, label)
+  db.prepare('INSERT INTO keys(hash,member,project,name,scope) VALUES (?,?,?,?,?)').run(hash(key), member, project, label, scope)
   return key
 }
 
 export function agentAccess(req: Request) {
   const key = req.headers.authorization?.match(/^Bearer ([\w-]+)$/i)?.[1]
   if (!key) return
-  return db.prepare('SELECT id, member, project FROM keys WHERE hash = ? AND revoked = 0')
-    .get(hash(key)) as { id: number; member: number; project: number } | undefined
+  return db.prepare('SELECT id, member, project, scope FROM keys WHERE hash = ? AND revoked = 0')
+    .get(hash(key)) as { id: number; member: number; project: number; scope: Scope } | undefined
 }

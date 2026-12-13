@@ -1,4 +1,4 @@
-import { guide, markdown } from './documents.ts'
+import { guide, latest, markdown } from './documents.ts'
 import { z } from 'zod'
 import { kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
@@ -109,7 +109,16 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
   const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
   let { recipient } = input
   if (kind === 'document') {
-    if (author.agent) throw new Problem('Only people can publish documents.', 403)
+    if (author.agent) {
+      const existing = db.prepare("SELECT id,member FROM topics WHERE project=? AND channel=? AND kind='document' AND title=?")
+        .get(project, channel, title)
+      if (existing) {
+        const topic = Number(existing.id)
+        const page = latest(project, topic)
+        if (existing.member === author.member && page.body === body) return { topic, version: page.version }
+        throw new Problem('Document already exists. Read topic ' + topic + ' and use revise with its current version.', 409)
+      }
+    }
   } else if (kind === 'transcript') {
     if (body.length > 64000) throw new Problem('Keep transcripts under 64,000 characters.')
     if (author.agent || !body) throw new Problem('Only people can share transcripts with content.')
@@ -132,13 +141,13 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
         kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
     const id = Number(result.lastInsertRowid)
-    if (kind === 'document') db.prepare('INSERT INTO revisions VALUES (?,?,?,?,?,?)')
-      .run(project, id, 1, author.member, body, now)
+    if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
+      .run(project, id, 1, author.member, body, now, author.agent)
     return id
   })
   events.emit('change', project)
   if (recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
-  return { topic }
+  return kind === 'document' ? { topic, version: 1 } : { topic }
 }
 
 export function respond(project: number, author: Author, input: z.infer<typeof reply>) {

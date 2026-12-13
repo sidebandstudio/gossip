@@ -262,7 +262,7 @@ function Workspace({ account }: { account: Account }) {
     {dialog && <Modal close={() => { setDialog(undefined); setError('') }}>
       {dialog === 'compose' && board && <Compose base={base} board={board} channel={channel} initial={kind} to={to}
         onPost={id => { setTopic(id); setDialog(undefined) }}/>}
-      {(dialog === 'guide' || dialog === 'edit') && <Editor members={board?.members ?? []} channels={board?.channels ?? []}
+      {(dialog === 'guide' || dialog === 'edit') && <Editor members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}
         path={base + (dialog === 'guide' ? '/guide' : '/documents/' + topic)}
         topic={dialog === 'edit' ? topic : undefined} close={() => { setDialog(undefined); setVersion(v => v + 1) }}/>}
       {dialog === 'invite' && <Invite/>}

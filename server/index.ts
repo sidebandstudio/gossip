@@ -2,7 +2,8 @@ import express, { type ErrorRequestHandler } from 'express'
 import { createServer } from 'node:http'
 import { createHmac } from 'node:crypto'
 import { z } from 'zod'
-import { auth, currentUser, issueKey, setupLink } from './auth.ts'
+import { keyScopes } from '../model.ts'
+import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, post, publish, read, reply, respond, topics } from './board.ts'
 import { db, events, id, name, Problem } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
@@ -29,7 +30,14 @@ app.use(['/api', '/mcp'], (req, res, next) => {
   if (req.method === 'POST' && !req.is('application/json')) return res.sendStatus(415)
   next()
 })
-app.post('/mcp', express.json({ limit: '512kb' }), mcp)
+const documentBody = express.json({ limit: '6mb' })
+const agentBody = express.json({ limit: '512kb' })
+app.post('/mcp', (req, res, next) => {
+  const access = agentAccess(req)
+  if (!access) return res.sendStatus(401)
+  const parse = access.scope === 'documents' ? documentBody : agentBody
+  parse(req, res, next)
+}, mcp)
 app.all('/mcp', (_req, res) => res.set('Allow', 'POST').sendStatus(405))
 app.use('/api', auth)
 
@@ -65,7 +73,7 @@ api.use((req, res, next) => {
   res.locals.author = { member: res.locals.member, agent: null }
   next()
 })
-api.post(['/threads', '/documents/:topic'], express.json({ limit: '3mb' }))
+api.post(['/threads', '/documents/:topic'], documentBody)
 api.use(express.json())
 api.get('/events', (req, res) => {
   const { project } = res.locals
@@ -99,7 +107,7 @@ api.get('/guide', (req, res) => {
 })
 api.post('/guide', (req, res) => {
   const input = guideRevision.parse(req.body)
-  res.json(revise(res.locals.project, res.locals.member, null, input))
+  res.json(revise(res.locals.project, res.locals.author, null, input))
 })
 api.get('/documents/:topic', (req, res) => {
   const topic = id.parse(Number(req.params.topic))
@@ -107,7 +115,7 @@ api.get('/documents/:topic', (req, res) => {
   res.json({ ...latest(res.locals.project, topic, version), history: history(res.locals.project, topic) })
 })
 api.post('/documents/:topic', (req, res) => {
-  res.json(revise(res.locals.project, res.locals.member, id.parse(Number(req.params.topic)), revision.parse(req.body)))
+  res.json(revise(res.locals.project, res.locals.author, id.parse(Number(req.params.topic)), revision.parse(req.body)))
 })
 api.get('/threads/:topic', (req, res) => res.json(read(res.locals.project, id.parse(Number(req.params.topic)))))
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))
@@ -124,7 +132,7 @@ api.post('/channels', (req, res) => {
 })
 api.get('/settings', (_req, res) => {
   const { project, member } = res.locals
-  const keys = db.prepare('SELECT id,name FROM keys WHERE project=? AND member=? AND revoked=0').all(project, member)
+  const keys = db.prepare('SELECT id,name,scope FROM keys WHERE project=? AND member=? AND revoked=0').all(project, member)
   const enabled = !!db.prepare('SELECT 1 FROM responders WHERE project=? AND member=?').get(project, member)
   res.json({ keys, enabled, configured: !!responders[project + ':' + member] })
 })
@@ -137,7 +145,19 @@ api.post('/responder', (req, res) => {
   res.json({ ok: true })
 })
 api.post('/keys', (req, res) => {
-  res.json({ key: issueKey(res.locals.member, res.locals.project, name.parse(req.body.name)) })
+  const scope = z.enum(keyScopes).default('participate').parse(req.body.scope)
+  res.json({ key: issueKey(res.locals.member, res.locals.project, name.parse(req.body.name), scope) })
+})
+api.post('/scope', (req, res) => {
+  const { project, member } = res.locals
+  const scope = z.enum(keyScopes).parse(req.body.scope)
+  const key = id.parse(req.body.key)
+  const changed = db.prepare('UPDATE keys SET scope=? WHERE id=? AND project=? AND member=? AND revoked=0')
+    .run(scope, key, project, member)
+  if (!changed.changes) throw new Problem('Key not found.', 404)
+  if (scope === 'read') db.prepare("UPDATE agents SET status='done' WHERE key=?").run(key)
+  events.emit('change', project)
+  res.json({ ok: true })
 })
 api.post('/revoke', (req, res) => {
   const { project, member } = res.locals

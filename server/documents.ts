@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { reporting, type GuideSettings } from '../model.ts'
+import { reporting, type Author, type GuideSettings } from '../model.ts'
 import { db, events, Problem, transaction } from './db.ts'
 
 export const markdown = z.string().max(1_500_000).refine(s => s.trim(), 'A document needs content.')
@@ -23,7 +23,7 @@ export function latest(project: number, topic: number | null, version?: number) 
 }
 
 export function history(project: number, topic: number | null) {
-  return db.prepare(`SELECT version,member,created FROM revisions WHERE project=? AND topic IS ?
+  return db.prepare(`SELECT version,member,agent,created FROM revisions WHERE project=? AND topic IS ?
     ORDER BY version DESC`).all(project, topic)
 }
 
@@ -37,7 +37,10 @@ export function guide(project: number, version?: number) {
   return { ...page, settings }
 }
 
-export function revise(project: number, member: number, topic: number | null, input: z.infer<typeof guideRevision>) {
+export function revise(project: number, { member, agent }: Author, topic: number | null, input: z.infer<typeof guideRevision>) {
+  if (agent && (!topic || !db.prepare("SELECT 1 FROM topics WHERE project=? AND id=? AND kind='document' AND member=?").get(project, topic, member))) {
+    throw new Problem('Agents may only revise their own member’s documents. Suggest other changes in a reply.', 403)
+  }
   const version = transaction(() => {
     const current = latest(project, topic)
     if (current.version !== input.version) throw new Problem('A newer version was published. Copy your edits before reloading.', 409)
@@ -52,8 +55,8 @@ export function revise(project: number, member: number, topic: number | null, in
         .run(project, current.version + 1, settings.reporting, JSON.stringify(settings.notes))
     }
     const now = Date.now()
-    db.prepare('INSERT INTO revisions VALUES (?,?,?,?,?,?)')
-      .run(project, topic, current.version + 1, member, input.body, now)
+    db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
+      .run(project, topic, current.version + 1, member, input.body, now, agent)
     if (topic) db.prepare('UPDATE topics SET updated=? WHERE project=? AND id=?').run(now, project, topic)
     return current.version + 1
   })

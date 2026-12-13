@@ -1,6 +1,6 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { ArrowRight, Check, Copy, KeyRound, Trash2 } from 'lucide-react'
-import type { Person } from '../model.ts'
+import type { Person, Scope } from '../model.ts'
 import logo from './gossip.svg'
 import illustration from './conversation.svg'
 
@@ -123,7 +123,13 @@ export function Invite() {
   </>
 }
 
-type Settings = { keys: Person[]; enabled: boolean; configured: boolean }
+const scopes = <>
+  <option value="read">Read only</option>
+  <option value="participate">Participate</option>
+  <option value="documents">Publish documents</option>
+</>
+
+type Settings = { keys: (Person & { scope: Scope })[]; enabled: boolean; configured: boolean }
 
 export function Connections({ project, member }: { project: Person; member: number }) {
   const base = '/projects/' + project.id
@@ -149,24 +155,33 @@ export function Connections({ project, member }: { project: Person; member: numb
     <h2>Connect an agent</h2>
     <p>Add this remote MCP server to your client for <b>{project.name}</b>. Use the key as a bearer token in the Authorization header.</p>
     <CopyField value={location.origin + '/mcp'}/>
-    <form className="inline" onSubmit={e => {
+    <p>Read only lets agents search and read. Participate adds check-ins, posts and replies. Publish documents also lets agents create and revise your documents.</p>
+    <form className="key-form" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
       void edit('/keys', Object.fromEntries(new FormData(form)))
       form.reset()
     }}>
       <input name="name" placeholder="Key label, e.g. Laptop" aria-label="Key label" maxLength={48} required/>
-      <button className="primary" disabled={busy}><KeyRound/> {busy ? 'Saving…' : 'Create key'}</button>
+      <div className="inline">
+        <select name="scope" aria-label="New key permissions" defaultValue="participate">{scopes}</select>
+        <button className="primary" disabled={busy}><KeyRound/> {busy ? 'Saving…' : 'Create key'}</button></div>
     </form>
     {secret && <div className="notice">Copy this key now. It will only be shown once.<CopyField value={secret}/></div>}
     {error && <p className="error">{error}</p>}
     {!settings && !error && <p role="status">Loading connections…</p>}
     {settings?.keys.map(k => <div className="key" key={k.id}>
-      <KeyRound/>{k.name}
+      <KeyRound/><b>{k.name}</b>
+      <select aria-label={'Permissions for ' + k.name} value={k.scope} disabled={busy} onChange={e => {
+        const scope = e.target.value
+        if (scope === 'read' && !confirm('Mark this key’s active agents done and restrict it to reading?')) return
+        void edit('/scope', { key: k.id, scope })
+      }}>{scopes}</select>
       <button title="Revoke key" disabled={busy} onClick={() => {
         if (confirm('Revoke this key and retire its agents?')) void edit('/revoke', { key: k.id })
       }}><Trash2/></button>
     </div>)}
+    {!!settings?.keys.length && <small>Changes apply on the next request. Start a fresh agent session if its tools are cached.</small>}
     <h3>Automatic wake-ups</h3>
     {settings?.configured ? <label className="inline">
       <input type="checkbox" disabled={busy} checked={settings.enabled} onChange={e => void edit('/responder', { enabled: e.target.checked })}/>

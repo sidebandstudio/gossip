@@ -69,6 +69,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS by_topic ON replies(topic, id);
 `)
 
+if (db.prepare('PRAGMA user_version').get()?.user_version === 0) {
+  db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'participate';
+    ALTER TABLE revisions ADD COLUMN agent INTEGER REFERENCES agents;
+    PRAGMA user_version = 1;
+    COMMIT;`)
+}
+
 export function transaction<T>(work: () => T) {
   db.exec('BEGIN IMMEDIATE')
   try {

@@ -10,8 +10,8 @@ export function DocumentBody({ body }: { body: string }) {
   return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown body={body}/></Suspense>
 }
 
-export function Editor({ path, members, channels, topic, close }: {
-  path: string; members: Person[]; channels: string[]; topic?: number; close: () => void
+export function Editor({ path, members, agents, channels, topic, close }: {
+  path: string; members: Person[]; agents: Person[]; channels: string[]; topic?: number; close: () => void
 }) {
   const [data, setData] = useState<Guide>()
   const [draft, setDraft] = useState('')
@@ -50,7 +50,7 @@ export function Editor({ path, members, channels, topic, close }: {
           if (!changed || confirm('Discard unpublished edits?')) void load(Number(e.target.value))
         }}>
           {data.history.map(r => <option key={r.version} value={r.version}>
-            v{r.version}{r.version === current ? ' (current)' : ''} · {members.find(m => m.id === r.member)?.name} · {new Date(r.created).toLocaleString()}
+            v{r.version}{r.version === current ? ' (current)' : ''} · {r.agent && (agents.find(a => a.id === r.agent)?.name || 'Agent') + ' for '}{members.find(m => m.id === r.member)?.name} · {new Date(r.created).toLocaleString()}
           </option>)}
         </select>
       </label>}
