@@ -1,4 +1,4 @@
-import { useMemo, useState, type SubmitEvent } from 'react'
+import { useEffect, useMemo, useState, type SubmitEvent } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
 import { canRunAutomatically, type Board, type FormField, type RequestDetail, type RequestState, type Topic, type Workflow } from '../model.ts'
 import { request } from './account.tsx'
@@ -197,26 +197,49 @@ function Answers({ inputs }: { inputs: RequestDetail['inputs'] }) {
   </dl>
 }
 
-export function RequestForm({ base, board, member, item, submitted }: FormProps & {
+export function RequestForm({ base, board, member, item: opened, submitted }: FormProps & {
   item: Workflow; submitted: (topic: number) => void
 }) {
+  const latest = board.workflows?.find(w => w.id === opened.id)
+  const item = latest ?? opened
+  const path = base + '/workflows/' + item.id
   const blank = useMemo(() => ({
-    nonce: crypto.randomUUID(), version: item.version, reviewOnly: false,
-    values: item.fields.map<string | boolean>(f => f.type === 'checkbox' ? false : '')
-  }), [item])
-  const [draft, change, clear, busy, setBusy] = useDraft(member + base + '/submit/' + item.id + '/' + item.version, blank)
+    nonce: '', version: item.version, reviewOnly: false, previous: [] as RequestDetail['inputs'],
+    inputs: item.fields.map(({ label, type }) => ({ label, type, value: type === 'checkbox' ? false : '' })) as RequestDetail['inputs']
+  }), [item.id, item.version])
+  const [draft, change, clear, busy, setBusy, temporary] = useDraft(member + base + '/submit/' + item.id, blank)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [review, setReview] = useState(false)
-  const eligible = canRunAutomatically(item, member, draft.values)
+  const [sent, setSent] = useState<number>()
+  const values = draft.inputs.map(f => f.value)
+  const eligible = canRunAutomatically(item, member, values)
   const automatic = eligible && !draft.reviewOnly
-  const latest = board.workflows?.find(w => w.id === item.id)
-  const stale = !latest || latest.version !== item.version
+  const stale = item.version !== draft.version
+  const paused = !latest || item.paused
+  useEffect(() => {
+    if (!draft.nonce || busy || review) return
+    let active = true
+    request<{ topic?: number }>(path + '/receipts/' + draft.nonce).then(result => {
+      if (active) setSent(result.topic)
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [path, draft.nonce, busy, review])
+  function recover() {
+    const inputs = blank.inputs.map((input, i) => {
+      const match = draft.inputs.find(f => f.label === input.label && f.type === input.type)
+      if (!match || input.type === 'choice' && !item.fields[i].choices.includes(String(match.value))) return input
+      return match
+    })
+    change({ ...blank, nonce: draft.nonce, inputs, reviewOnly: true, previous: draft.inputs })
+    setReview(false)
+    setError('')
+  }
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (busy || stale) return
+    if (busy || stale || paused || sent) return
     if (!review) {
-      change(draft === blank ? { ...draft } : draft)
+      if (!draft.nonce) change({ ...draft, nonce: crypto.randomUUID() })
       setReview(true)
       return
     }
@@ -224,10 +247,10 @@ export function RequestForm({ base, board, member, item, submitted }: FormProps 
     setBusy(true)
     setError('')
     try {
-      const result = await request<{ topic: number }>(base + '/workflows/' + item.id + '/requests', { ...draft, automatic })
+      const result = await request<{ topic: number }>(path + '/requests', { version: draft.version, nonce: draft.nonce, values, automatic })
       clear()
       if (form.isConnected) submitted(result.topic)
-    } catch (e) { setError((e as Error).message) }
+    } catch (e) { setError((e as Error).message); setReview(false) }
     setBusy(false)
   }
   return <form onSubmit={submit}>
@@ -242,25 +265,39 @@ export function RequestForm({ base, board, member, item, submitted }: FormProps 
       }}>{copied ? <Check/> : <Link2/>}</button>
     </div>
     {item.description && <p>{item.description}</p>}
-    <fieldset disabled={busy}>
-      {review ? <Answers inputs={item.fields.map((f, i) => ({ ...f, value: draft.values[i] }))}/>
-        : <Fields fields={item.fields} values={draft.values} change={(i, value) => change({ ...draft, values: draft.values.with(i, value) })}/>}
-      {stale ? <span className="notice" role="alert">The workflow changed. Copy any details you want to keep, then reopen the form.</span>
-        : eligible ? <label className="flow-check flow-automatic">
+    {!!draft.previous.length && <details className="previous-answers"><summary>Previous answers</summary><Answers inputs={draft.previous}/></details>}
+    {sent ? <>
+      <p role="status">Your request was already received. No need to send it again.</p>
+      <button className="primary" type="button" onClick={() => { clear(); submitted(sent) }}>Open request #{sent}<ArrowRight/></button>
+    </> : paused || stale ? <>
+      <span className="notice" role="alert">{paused ? 'This workflow is unavailable. Your draft is still here.' :
+        'This form changed. You can keep matching answers and check the new fields before sending.'}</span>
+      <Answers inputs={draft.inputs}/>
+      {!paused && <button className="primary" type="button" disabled={busy} onClick={recover}>Review updated form <ArrowRight/></button>}
+    </> : <fieldset disabled={busy}>
+      {review ? <Answers inputs={draft.inputs}/>
+        : <Fields fields={item.fields} values={values} change={(i, value) => change({ ...draft, inputs: draft.inputs.with(i, { ...draft.inputs[i], value }) })}/>}
+      {eligible ? <label className="flow-check flow-automatic">
           <input type="checkbox" checked={automatic} onChange={e => change({ ...draft, reviewOnly: !e.target.checked })}/>
           <span>Send directly to the runner
-            <small>{automatic ? (latest.runner?.online ? 'This can start immediately' : 'This will run when the runner reconnects') +
+            <small>{automatic ? (item.runner?.online ? 'This can start immediately' : 'This will run when the runner reconnects') +
               ' without a review and may incur costs.' : person(board, item.owner) + ' will review this first.'}</small>
           </span>
         </label> : <div className="inline flow-owner"><UserRound/>{person(board, item.owner)} will review this request.</div>}
       <p className="flow-hint">The whole project can read this request. Keep passwords, tokens and signing keys out of the form.</p>
-      {error && <p className="error" role="alert">{error}</p>}
       <div className="inline">
         {review && <button type="button" className="secondary" onClick={() => setReview(false)}><ArrowLeft/>Edit</button>}
-        <button type="submit" disabled={stale} className="primary push">{review ? <>
+        <button type="submit" className="primary push">{review ? <>
           {automatic ? <Zap/> : <Send/>}{busy ? 'Sending…' : automatic ? 'Queue request' : 'Submit request'}</> : <>Review request<ArrowRight/></>}</button>
       </div>
-    </fieldset>
+    </fieldset>}
+    {error && !sent && <p className="error" role="alert">{error}</p>}
+    {!sent && draft !== blank && !busy && <div className="inline">
+      <small>{temporary ? 'Keep this tab open to retain your answers.' : 'Draft saved in this tab'}</small>
+      <button type="button" className="push" onClick={() => {
+        if (confirm('Discard these answers and start over?')) { clear(); setReview(false); setError('') }
+      }}>Discard</button>
+    </div>}
   </form>
 }
 

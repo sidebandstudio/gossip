@@ -231,11 +231,16 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await asker(project + '/threads', { kind: 'request', title: 'Forged' }, 400)
     await asker('/projects/2/workflows/' + id + '/requests', submission(), 404)
     const original = submission()
+    const receipt = path + '/receipts/' + original.nonce
+    assert.deepEqual(await asker(receipt), {})
     for (const values of [[], ['', 'Team', '', true], ['a', 'Outside', '', false], ['ok', 'Team', '', 'yes']]) {
       await asker(endpoint, { ...original, values }, 400)
     }
     const [{ topic }, again] = await Promise.all([asker(endpoint, original), asker(endpoint, original)])
     assert.equal(again.topic, topic)
+    assert.deepEqual(await asker(receipt), { topic })
+    assert.deepEqual(await recipient(receipt), {})
+    assert.deepEqual(await asker(receipt.replace('/projects/1/', '/projects/2/')), {})
     await recipient(endpoint, original, 409)
     await asker(endpoint, { ...original, values: ['other', 'Team', '', false] }, 409)
     assert.equal((await recipient(inbox)).topics[0].id, topic)
@@ -252,6 +257,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await asker(endpoint, submission(), 409)
     await asker(endpoint, { ...submission(), version: 2, values: [] }, 409)
     assert.equal((await asker(endpoint, original)).topic, topic)
+    assert.deepEqual(await asker(receipt), { topic })
     const status = project + '/requests/' + topic
     await asker(status, { state: 'running' }, 403)
     await recipient(status, { state: 'completed' }, 409)

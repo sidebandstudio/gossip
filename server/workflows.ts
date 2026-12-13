@@ -268,6 +268,13 @@ routes.post('/workflows/:workflow', (req, res) => {
 routes.post('/workflows/:workflow/requests', (req, res) => {
   res.json(submit(res.locals.project, res.locals.member, id.parse(Number(req.params.workflow)), submission.parse(req.body)))
 })
+routes.get('/workflows/:workflow/receipts/:nonce', (req, res) => {
+  const { project, member } = res.locals
+  const receipt = db.prepare(`SELECT r.topic FROM requests r JOIN topics t ON t.id=r.topic
+    WHERE r.nonce=? AND r.workflow=? AND t.project=? AND t.member=?`)
+    .get(z.uuid().parse(req.params.nonce), id.parse(Number(req.params.workflow)), project, member)
+  res.json(receipt ?? {})
+})
 routes.post('/workflows/:workflow/runner', (req, res) => {
   res.json(configure(res.locals.project, res.locals.member, id.parse(Number(req.params.workflow)), settings.parse(req.body)))
 })
