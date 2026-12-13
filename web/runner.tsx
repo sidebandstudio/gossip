@@ -20,6 +20,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
   const { members, when } = rule
   const condition = when && item.fields[when.field]
   const dirty = !!saved && JSON.stringify(saved) !== JSON.stringify(rule)
+  const missingKey = !!error && !saved && live?.runner
 
   async function configure(action: 'connect' | 'disconnect' | 'rule') {
     if (busy || stale) return
@@ -50,10 +51,22 @@ export function RunnerSettings({ base, board, item, refresh }: {
     <h2>Automation settings</h2>
     <div className="inline"><span className="flow-icon"><Zap/></span>
       <div><b>{item.name}</b>
-        <small role="status">{!saved ? 'Manual review' : online ? 'Runner online' : 'Waiting for runner'}</small>
+        <small role="status">{!(stale ? live.runner : saved) ? 'Manual review' : online ? 'Runner online' : 'Waiting for runner'}</small>
       </div>
     </div>
-    {stale ? <p role="alert" className="notice">Settings changed elsewhere. Reopen this panel to see the latest version.</p> : <>
+    {stale ? <>
+      <p role="alert" className="notice">{missingKey
+        ? 'A runner key exists, but this tab didn’t receive it. Check the connection and revoke the key if you don’t have a copy.'
+        : 'Settings changed while this panel was open. Reload them before making changes.'}</p>
+      <button type="button" className="secondary" onClick={() => {
+        setKey('')
+        setError('')
+        setMessage('')
+        setVersion(live.version)
+        setSaved(live.runner?.rule)
+        setRule(live.runner?.rule ?? { members: [] })
+      }}>{missingKey ? 'Review connection' : 'Reload settings'}</button>
+    </> : <>
       {key && <section className="runner-key">
         <strong>Save your runner key now</strong>
         <p>This key appears only once. Store it on the runner, away from chats, forms and source control.</p>
@@ -113,10 +126,11 @@ export function RunnerSettings({ base, board, item, refresh }: {
         </>}
         {dirty && <small>Saving returns queued requests to review. Work already in progress continues.</small>}
         <button className="primary" disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save approval settings'}</button>
+        {!key && !online && <small>Lost the key? Disconnect to revoke it, then create a new one.</small>}
         <button type="button" className="runner-disconnect" onClick={() => configure('disconnect')}><Unplug/>Disconnect and revoke key</button>
       </fieldset>}
     </>}
     {message && !dirty && !stale && <span className="inline runner-saved" role="status"><Check/>{message}</span>}
-    {error && <p role="alert" className="error">{error}</p>}
+    {error && !stale && <p role="alert" className="error">{error}</p>}
   </form>
 }

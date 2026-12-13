@@ -46,7 +46,7 @@ export function Workflows({ board, member, open, edit, configure, start, filter,
           <button title="Automation settings" aria-label={'Automation settings for ' + item.name}
             onClick={() => configure(item)}><Plug/><span>{item.runner ? 'Runner' : 'Automate'}</span></button>
           <button title={'Edit ' + item.name} aria-label={'Edit ' + item.name}
-            onClick={() => edit(item)}><Pencil/></button>
+            onClick={() => edit(item)}><Pencil/><span className="flow-edit-label">Edit</span></button>
         </>}
       </div>)}
     </details>}

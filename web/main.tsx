@@ -462,7 +462,7 @@ function Workspace({ account }: { account: Account }) {
             })}
           </div>}
         </div>
-        {forms ? <button disabled={!board} className="primary" onClick={() => editWorkflow()}><Plus/>New workflow</button>
+        {forms ? <button disabled={!board} className="primary" aria-label="New workflow" onClick={() => editWorkflow()}><Plus/><span>New<span className="flow-wide"> workflow</span></span></button>
           : work ? <button disabled={!board} className="primary" onClick={() => setDialog('work')}><Plus/>New work item</button>
           : <button disabled={!board} className="primary" onClick={() => compose(newKind)}><Plus/>{view === 'documents' ? 'New document' : 'New post'}</button>}
       </header>

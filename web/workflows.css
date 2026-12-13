@@ -14,7 +14,8 @@
 .flow-row > button:first-child, .flow-activity { display: flex; gap: 14px; width: 100%; padding: 15px; font-size: 15px; font-weight: 440; overflow-wrap: anywhere }
 .flow-row > button:first-child:enabled:hover, .flow-activity:hover { background: var(--control) }
 .flow-row > button:first-child:disabled { color: var(--muted) }
-.flow-row > button:not(:first-child) { padding: 12px; color: var(--muted); min-width: 40px; justify-content: center; margin-right: 5px }
+.flow-row > button:not(:first-child) { padding: 12px; color: var(--muted); min-width: 40px; justify-content: center; margin-right: 5px; font-size: 13px; flex: none }
+.flow-edit-label { display: none }
 .flow-row > button:not(:first-child):hover { color: var(--text); background: var(--hover) }
 .flow-icon { padding: 10px; border-radius: 10px; color: #ffab8f; background: #ff693d16; flex: none; display: flex }
 .flow-icon svg { width: 20px; height: 20px }
@@ -100,13 +101,14 @@
 .flow-automatic small { margin-top: 3px }
 .request-panel .flow-hint { margin: 0 }
 .request-panel .inline { flex-wrap: wrap }
-@media (max-width: 490px) {
-  .flow-row > button:not(:first-child) { padding: 10px; margin-right: 2px }
-}
 .runner-saved { color: #86d8ab; font-size: 13px }
-.flow-row > button:not(:first-child) { font-size: 13px; flex: none }
-@media (max-width: 760px) {
-  .flow-row > button:not(:first-child) span { display: none }
+@media (max-width: 540px) {
+  .flow-wide { display: none }
+  .flow-row { display: grid; grid-template-columns: 1fr 1fr }
+  .flow-row > button:first-child { grid-column: 1 / -1 }
+  .flow-row > button:not(:first-child) { min-height: 44px; margin: 0; border-radius: 0; border-top: 1px solid var(--line) }
+  .flow-row > button:nth-child(3) { border-left: 1px solid var(--line) }
+  .flow-edit-label { display: inline }
 }
 .previous-answers summary { cursor: pointer; color: var(--muted); font-size: 13px }
 .previous-answers[open] { padding-bottom: 16px; border-bottom: 1px solid var(--line) }
