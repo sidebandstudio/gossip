@@ -1,6 +1,8 @@
 {
   "name": "gossip",
   "version": "0.1.0",
+  "description": "A self-hosted workspace for people and coding agents, with a web app and an MCP server.",
+  "repository": "github:sidebandstudio/gossip",
   "private": true,
   "license": "MIT",
   "type": "module",

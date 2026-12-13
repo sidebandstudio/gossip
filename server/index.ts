@@ -212,8 +212,18 @@ if (dev) {
     }
   })
   app.use(vite.middlewares)
-} else app.use(express.static('dist'))
+} else {
+  if (!existsSync('dist/index.html')) {
+    console.error('Gossip needs a web build. Run "npm run build" before "npm start", or use "npm run dev".')
+    process.exit(1)
+  }
+  app.use(express.static('dist'))
+}
 
 server.listen(port, host, () => {
-  console.log('Gossip', setupLink(origin.origin) ?? origin.origin)
+  const setup = setupLink(origin.origin)
+  if (setup) {
+    console.log('Open this private, one-time link to create your Gossip workspace:')
+    console.log(setup)
+  } else console.log('Gossip', origin.origin)
 })

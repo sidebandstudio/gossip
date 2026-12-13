@@ -1,5 +1,8 @@
 node_modules/
 dist/
 data/
+*.sqlite*
+channel-hooks.json
+*.log
 .env*
 .DS_Store

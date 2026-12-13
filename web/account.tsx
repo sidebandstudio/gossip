@@ -69,10 +69,15 @@ export function Login({ setup }: { setup: boolean }) {
         <div className="mobile-brand"><Brand/></div>
         <small className="eyebrow">Gossip workspace</small>
         <h2>{setup ? 'Create your workspace' : invite ? 'Join your team' : 'Welcome back'}</h2>
-        {setup && !invite ? <p>Open the one-time setup link printed in your Gossip server terminal to create the first account.</p> : <>
+        {setup && !invite ? <>
+          <p>Open the full link ending in <code>#setup=…</code> from the terminal where you started Gossip. Restarting the server generates a new link.</p>
+          <p>Joining someone else’s workspace? Ask them for an invite once setup is complete.</p>
+        </> : <>
           {setup && <>
             <label>Workspace name<input name="team" required maxLength={48} autoFocus placeholder="Team or organization"/></label>
-            <label>First project<input name="project" required maxLength={48} placeholder="Project name"/></label>
+            <label>First project<input name="project" required maxLength={48} placeholder="Project name"/>
+              <small>Gossip also creates a Team project for workspace-wide conversations.</small>
+            </label>
           </>}
           <label>Your name<input autoFocus={!setup} name="name" required maxLength={48} autoComplete="username"/></label>
           <label>{invite ? 'Choose a password' : 'Password'}
