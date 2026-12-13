@@ -1,3 +1,4 @@
+import { indexLinks } from './links.ts'
 import { z } from 'zod'
 import { reporting, type Author, type GuideSettings } from '../model.ts'
 import { db, events, Problem, transaction } from './db.ts'
@@ -57,7 +58,10 @@ export function revise(project: number, { member, agent }: Author, topic: number
     const now = Date.now()
     db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
       .run(project, topic, current.version + 1, member, input.body, now, agent)
-    if (topic) db.prepare('UPDATE topics SET updated=? WHERE project=? AND id=?').run(now, project, topic)
+    if (topic) {
+      indexLinks(project, topic, input.body)
+      db.prepare('UPDATE topics SET updated=? WHERE project=? AND id=?').run(now, project, topic)
+    }
     return current.version + 1
   })
   events.emit('change', project)

@@ -8,13 +8,13 @@ import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
+import { origin } from './links.ts'
 import { mcp } from './mcp.ts'
 import { routes as work } from './work.ts'
 
 const port = Number(process.env.PORT || 4310)
 const dev = process.argv.includes('--dev')
 const host = dev ? '127.0.0.1' : process.env.HOST || '127.0.0.1'
-const origin = new URL(process.env.GOSSIP_ORIGIN || `http://${host}:${port}`)
 const app = express()
 const server = createServer(app)
 app.disable('x-powered-by')
@@ -116,6 +116,11 @@ api.get('/documents/:topic', (req, res) => {
 })
 api.post('/documents/:topic', (req, res) => {
   res.json(revise(res.locals.project, res.locals.author, id.parse(Number(req.params.topic)), revision.parse(req.body)))
+})
+api.get('/links', (req, res) => {
+  const query = z.string().trim().max(140).parse(req.query.q)
+  res.json(db.prepare(`SELECT id,title,kind,channel FROM topics WHERE project=? AND instr(lower(title),lower(?))
+    ORDER BY updated DESC,id DESC LIMIT 10`).all(res.locals.project, query))
 })
 api.get('/threads/:topic', (req, res) => {
   const topic = id.parse(Number(req.params.topic))

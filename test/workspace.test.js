@@ -141,4 +141,22 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual((await asker(project + path)).history.map(r => r.status), ['blocked', 'working'])
     await asker('/projects/2' + path, undefined, 404)
   })
+
+  await t.test('links follow revisions, respect project boundaries and open the right reply', async () => {
+    const { topic } = await asker(project + '/threads', { kind: 'proposal', title: 'Spacing' })
+    const link = '/?project=1&topic=' + topic
+    const doc = await asker(project + '/threads', { kind: 'document', title: 'Standards', body: '[Spacing](' + link + ')' })
+    const read = () => asker(project + '/threads/' + topic)
+    assert.equal((await read()).backlinks[0].id, doc.topic)
+    await asker(project + '/documents/' + doc.topic, { version: 1, body: 'Replaced' })
+    await asker(project + '/threads', { kind: 'discussion', title: 'Ignore', body: 'https://example.invalid' + link + ' ' + link + '0' })
+    await asker('/projects/2/threads', { kind: 'discussion', title: 'Other workspace', body: link })
+    assert.deepEqual((await read()).backlinks, [])
+    await recipient(project + '/replies', { topic: doc.topic, body: origin + '/?project=1&view=decisions&topic=' + topic + '#reply-5' })
+    const { replies } = await asker(project + '/threads/' + doc.topic)
+    const [reference] = (await read()).backlinks
+    assert.equal(reference.reply, replies[0].id)
+    assert.equal((await recipient(project + '/links?q=Standards'))[0].id, doc.topic)
+    assert.deepEqual(await recipient('/projects/2/links?q=Standards'), [])
+  })
 })

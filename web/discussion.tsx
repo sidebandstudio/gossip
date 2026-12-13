@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type SubmitEvent } from 'react'
-import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
@@ -56,7 +56,7 @@ export function Row({ item, board, member, open, selected, previous, channel }: 
     {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
     {!simple && <Meta board={board} item={item} member={member}/>}
     {!message && <h3>{item.title}</h3>}
-    {item.body && <div className="preview"><PostPreview body={item.body}/></div>}
+    {item.body && (channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
     <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
       aria-label={'Open thread: ' + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
       <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
@@ -115,13 +115,50 @@ function useDraft(path: string) {
   return [draft, change, sent, busy, setBusy] as const
 }
 
-function MessageInput({ board, member, draft, change, busy, channel }: {
-  board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string
+type Reference = Pick<Topic, 'id' | 'title' | 'kind' | 'channel'>
+
+function MessageInput({ base, board, member, draft, change, busy, channel }: {
+  base: string; board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
   const [highlight, setHighlight] = useState(0)
   const { text, mentions } = draft
+  const [previewText, setPreviewText] = useState<string>()
+  const preview = !!text && previewText === text
+  const [query, setQuery] = useState<string>()
+  const [results, setResults] = useState<Reference[]>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!text) setPreviewText(undefined)
+  }, [text])
+  useEffect(() => {
+    if (query === undefined) return
+    let active = true
+    const timer = setTimeout(() => {
+      request<Reference[]>(base + '/links?q=' + encodeURIComponent(query)).then(rows => {
+        if (active) setResults(rows)
+      }).catch(e => { if (active) setError(e.message) })
+    }, 120)
+    return () => { active = false; clearTimeout(timer) }
+  }, [query, base])
+  function insert(before: string, after = '', fallback = '') {
+    const el = field.current!
+    const { selectionStart: start, selectionEnd: end } = el
+    const value = text.slice(start, end) || fallback
+    const next = text.slice(0, start) + before + value + after + text.slice(end)
+    if (next.length > el.maxLength) return setError('Keep the message under 8,000 characters.')
+    setError('')
+    setQuery(undefined)
+    change({ text: next, mentions })
+    el.focus()
+    requestAnimationFrame(() => el.setSelectionRange(start + before.length, start + before.length + value.length))
+  }
+  const formatting = [
+    { name: 'Bold', Icon: Bold, marker: '**', placeholder: 'bold text' },
+    { name: 'Italic', Icon: Italic, marker: '_', placeholder: 'italic text' },
+    { name: 'Inline code', Icon: Code, marker: '`', placeholder: 'code' }
+  ]
   const match = text.slice(0, cursor).match(/(?:^|\s)@([^@\s]{0,48})$/)
   const choices = match ? board.members.filter(m => m.id !== member && m.name.toLowerCase().startsWith(match[1].toLowerCase())).slice(0, 5) : []
   const label = channel ? 'Message #' + channel : 'Write a reply…'
@@ -138,6 +175,41 @@ function MessageInput({ board, member, draft, change, busy, channel }: {
   }
   return <>
     <div className="entry">
+      <div className="format" role="group" aria-label="Format message">
+        {formatting.map(({ name, Icon, marker, placeholder }) => <button type="button" key={name} disabled={busy || preview}
+          aria-label={name} title={name} onClick={() => insert(marker, marker, placeholder)}><Icon/></button>)}
+        <button type="button" disabled={busy || preview} aria-label="Bullet list" title="Bullet list" onClick={() => {
+          const el = field.current!
+          const prefix = el.selectionStart && text[el.selectionStart - 1] !== '\n' ? '\n- ' : '- '
+          insert(prefix, '', 'List item')
+        }}><List/></button>
+        <button type="button" disabled={busy || preview} aria-label="Link a thread or document" title="Link a thread or document"
+          aria-expanded={query !== undefined} onClick={() => { setError(''); setResults(undefined); setQuery(query === undefined ? '' : undefined) }}><Link2/></button>
+        <button type="button" className="push" aria-pressed={preview} disabled={!text || busy} onClick={() => {
+          setQuery(undefined)
+          setPreviewText(preview ? undefined : text)
+          if (preview) requestAnimationFrame(() => field.current?.focus())
+        }}><Eye/>{preview ? 'Write' : 'Preview'}</button>
+      </div>
+      {query !== undefined && <div className="link-menu" onKeyDown={e => {
+        e.stopPropagation()
+        if (e.key === 'Escape') { setQuery(undefined); field.current?.focus() }
+        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+          e.preventDefault()
+          e.currentTarget.querySelector('button')?.click()
+        }
+      }}>
+        <input autoFocus aria-label="Find a thread or document" placeholder="Search titles…" value={query} maxLength={140}
+          onChange={e => { setQuery(e.target.value); setResults(undefined); setError('') }}/>
+        {!results && !error && <small>Searching…</small>}
+        {results?.length === 0 && <small>No matching titles</small>}
+        {results?.map(row => <button key={row.id} type="button" disabled={busy} onClick={() => {
+          const href = '/?project=' + base.split('/').at(-1) + '&topic=' + row.id
+          insert('[', '](' + href + ')', row.title.replace(/[\[\]\\]/g, '\\$&'))
+        }}><span>{row.title}</span><small>{row.kind} · #{row.channel}</small></button>)}
+      </div>}
+      {error && <small className="error" role="alert">{error}</small>}
+      {preview && <div className="draft-preview" tabIndex={0}><PostBody body={text}/></div>}
       {!!choices.length && <div className="suggestions" id={list} role="listbox" aria-label="Mention a teammate">
         <small>Send a silent inbox copy</small>
         {choices.map((m, i) => <button key={m.id} type="button" id={list + m.id} role="option" tabIndex={-1}
@@ -145,7 +217,7 @@ function MessageInput({ board, member, draft, change, busy, channel }: {
           <Avatar label={m.name}/>{m.name}
         </button>)}
       </div>}
-      <textarea ref={field} name="body" required rows={channel ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
+      <textarea hidden={preview} ref={field} name="body" required rows={channel ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
         aria-label={label} placeholder={label} aria-autocomplete="list" aria-controls={choices.length ? list : undefined}
         aria-activedescendant={choices[highlight] ? list + choices[highlight].id : undefined}
         onChange={e => {
@@ -156,6 +228,12 @@ function MessageInput({ board, member, draft, change, busy, channel }: {
         }}
         onBlur={() => setCursor(0)} onSelect={e => { if (e.currentTarget.selectionStart !== cursor) setCursor(0) }}
         onKeyDown={e => {
+          if ((e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !busy && ['b', 'i'].includes(e.key.toLowerCase())) {
+            e.preventDefault()
+            const { marker, placeholder } = formatting[e.key.toLowerCase() === 'b' ? 0 : 1]
+            insert(marker, marker, placeholder)
+            return
+          }
           if (!choices.length || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return
           if (e.key === 'Escape') setCursor(0)
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -202,7 +280,7 @@ export function MessageBox({ base, channel, member, board, sent }: {
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }}>
-    <MessageInput board={board} member={member} draft={draft} change={setDraft} busy={busy} channel={channel}/>
+    <MessageInput base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy} channel={channel}/>
     {error && <p className="error">{error}</p>}
     <div className="inline"><small>⌘ Enter or Ctrl Enter to send</small>
       <button type="submit" className="primary push" disabled={busy || !draft.text.trim()}><Send/>{busy ? 'Sending…' : 'Send'}</button>
@@ -299,12 +377,12 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
 
 const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper }
 
-export function Thread({ base, board, id, member, version, live, back, backLabel, edit, inbox }: {
-  base: string; board: Board; id: number; member: number; version: number; live: number; inbox: boolean
+export function Thread({ base, board, id, member, live, back, backLabel, edit, inbox }: {
+  base: string; board: Board; id: number; member: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void
 }) {
   const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id)
-  const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[] }>()
+  const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
@@ -355,7 +433,7 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
       if (active) setThread(t)
     }).catch(e => { if (active) setLoadError(e.message) })
     return () => { active = false }
-  }, [base, id, version, retry])
+  }, [base, id, retry, live])
   async function send(data: { state: string } | { body: string; loopIn: number[] }, form?: HTMLFormElement) {
     setBusy(true)
     setError('')
@@ -450,7 +528,14 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
         </div>
         <DocumentBody body={item.body} discuss={busy ? undefined : text => quote('Document v' + item.version, text)}/>
       </> : item.kind === 'transcript' ? <p>{item.body}</p> : item.body && <PostBody body={item.body}/>}
-      {reactionBar(0, item)}
+      {reactionBar(0, item.body ? item : { ...item, body: item.title })}
+      {!!thread?.backlinks.length && <details className="backlinks" open>
+        <summary>Linked from · {thread.backlinks.length}</summary>
+        {thread.backlinks.map(link => <a key={link.id}
+          href={'?project=' + base.split('/').at(-1) + '&topic=' + link.id + (link.reply ? '#reply-' + link.reply : '')}>
+          <Link2/><span>{link.excerpt ? <PostPreview body={link.excerpt}/> : link.title}</span><small>#{link.channel}</small>
+        </a>)}
+      </details>}
       {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}
       <div className="inline">
         {item.kind === 'proposal' && item.state === 'open' && <>
@@ -474,7 +559,7 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
         const loopIn = [...new Set([...draft.mentions, ...data.getAll('loopIn').map(Number)])]
         void send({ body: draft.text, loopIn }, e.currentTarget)
       }}>
-        <MessageInput board={board} member={member} draft={draft} change={setDraft} busy={busy}/>
+        <MessageInput base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy}/>
         <LoopIn board={board}/>
         <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || !draft.text.trim()}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>

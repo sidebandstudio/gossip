@@ -1,3 +1,4 @@
+import { indexLinks } from './links.ts'
 import { guide, latest, markdown } from './documents.ts'
 import { z } from 'zod'
 import { kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
@@ -154,7 +155,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     where.push(`(${order}, t.id) < (?, ?)`)
     values.push(...query.before.split(':').map(Number))
   }
-  return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
+  const full = query.channel && query.view === 'all' && !query.q && !query.before && limit === 40
+  return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,${full ? 8000 : 240}) END AS body
     FROM topics t ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
     .all({ member }, ...values, limit, query.offset).map(row => ({
       ...row, unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
@@ -173,7 +175,11 @@ export function read(project: number, topic: number, member: number, page?: { be
   const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
   if (nextBeforeReply) replies.pop()
   replies.reverse()
-  return { item: { ...item, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+  const backlinks = db.prepare(`SELECT t.id,t.title,t.channel,t.kind,min(l.reply) AS reply,
+    CASE WHEN t.title='Message' THEN substr(t.body,1,140) END AS excerpt FROM topic_links l
+    JOIN topics t ON t.id=l.source WHERE l.target=? AND t.project=? GROUP BY t.id ORDER BY t.updated DESC,t.id DESC LIMIT ?`)
+    .all(topic, project, page ? 5 : 30)
+  return { backlinks, item: { ...item, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
 function insertTopic(project: number, author: Author, input: z.infer<typeof post>) {
@@ -183,6 +189,7 @@ function insertTopic(project: number, author: Author, input: z.infer<typeof post
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
       kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
   const id = Number(result.lastInsertRowid)
+  indexLinks(project, id, body)
   copyToInbox(id, input.loopIn)
   if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
     .run(project, id, 1, author.member, body, now, author.agent)
@@ -242,6 +249,7 @@ export function respond(project: number, author: Author, input: z.infer<typeof r
     if (!edited) throw new Problem('Thread not found.', 404)
     const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
+    indexLinks(project, input.topic, input.body, Number(result.lastInsertRowid))
     copyToInbox(input.topic, input.loopIn, Number(result.lastInsertRowid))
     return { edited, reply: Number(result.lastInsertRowid) }
   })

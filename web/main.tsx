@@ -283,7 +283,7 @@ function Workspace({ account }: { account: Account }) {
     }}>Reconnect</button>
   </div>
   const detail = topic > 0 && board && <Thread inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
-    version={board.topics.find(t => t.id === topic)?.updated ?? version} live={version} member={user.id} edit={() => setDialog('edit')}
+    live={version} member={user.id} edit={() => setDialog('edit')}
     back={() => setTopic(0)} backLabel={view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
   const split = !!detail && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search

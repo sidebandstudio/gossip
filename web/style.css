@@ -463,3 +463,28 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .deliveries small { display: block; margin-top: 4px }
 .deliveries a { color: var(--text) }
 .deliveries button { flex: none }
+
+.format { display: flex; gap: 2px; align-items: center; margin-bottom: 5px }
+.format button { height: 32px; padding: 0 8px; font-size: 12px; color: var(--muted); gap: 5px }
+.format svg { width: 16px; height: 16px }
+.format button:enabled:hover, .format [aria-expanded=true], .format [aria-pressed=true] { background: var(--hover); color: var(--text) }
+.format button:disabled { opacity: .55 }
+.entry textarea[hidden] { display: none }
+.draft-preview { max-height: 25dvh; overflow: auto; overflow-wrap: anywhere; padding: 0 8px }
+.link-menu { position: absolute; z-index: 3; bottom: 100%; width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 6px; box-shadow: 0 10px 24px #0005; max-height: 35dvh; overflow: auto }
+.link-menu input { position: sticky; top: 0; margin-bottom: 4px }
+.link-menu button, .backlinks a { display: flex; width: 100%; gap: 8px; padding: 9px; font-size: 13px; align-items: center; overflow-wrap: anywhere }
+.link-menu button:hover, .backlinks a:hover { background: var(--hover) }
+.link-menu small, .backlinks small { margin-left: auto; flex: none; max-width: 45% }
+.backlinks { margin-block: 14px; padding: 10px; background: #ffffff04; border: 1px solid var(--line); border-radius: 9px }
+.backlinks summary { cursor: pointer; color: var(--muted); font-size: 13px }
+.backlinks a { text-decoration: none; color: #89cafa; border-radius: 5px }
+.backlinks span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.row .post { line-height: 1.48; overflow-wrap: anywhere; user-select: text; position: relative; z-index: 1 }
+.row .post > :first-child { margin-top: 0 }
+.row .post > :last-child { margin-bottom: 0 }
+.row .post p { color: inherit; margin-block: 6px }
+.row .post :is(ul,ol) { margin-block: 6px }
+.row .post li + li { margin-top: 3px }
+.row .post pre { max-width: 100%; white-space: pre }
+.row .post a:hover { color: #c1e4ff }

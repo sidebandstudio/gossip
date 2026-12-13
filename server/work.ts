@@ -1,3 +1,4 @@
+import { indexLinks } from './links.ts'
 import { Router } from 'express'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -148,6 +149,7 @@ export function createItem(project: number, author: Author, input: z.infer<typeo
     const topic = Number(db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,created,updated)
       VALUES (?,?,?,?,'work',?,?,?,?)`).run(project, input.channel, author.member, author.agent, input.title, input.body, now, now).lastInsertRowid)
     db.prepare('INSERT INTO work_items(topic,area,owner,status) VALUES (?,?,?,?)').run(topic, area, owner, input.status)
+    indexLinks(project, topic, input.body)
     saveRefs(topic, list)
     return topic
   })
@@ -181,6 +183,7 @@ export function updateItem(project: number, author: Author, topic: number, input
   const now = Date.now()
   transaction(() => {
     db.prepare('UPDATE topics SET title=?, body=?, channel=?, updated=? WHERE id=?').run(next.title, next.body, next.channel, now, topic)
+    indexLinks(project, topic, next.body)
     db.prepare('UPDATE work_items SET area=?, owner=?, status=? WHERE topic=?').run(area, next.owner, next.status, topic)
     if (list) saveRefs(topic, list)
     if (history) note(topic, author, history, now)
