@@ -39,6 +39,26 @@ export function Brand() {
   return <div className="brand"><img src={logo} alt=""/>gossip</div>
 }
 
+const starters = {
+  Product: 'design, engineering, releases',
+  Research: 'sources, experiments, findings',
+  Support: 'triage, escalations, feedback'
+}
+
+export function StarterChannels() {
+  const [channels, setChannels] = useState('')
+  return <div className="starters">
+    <label>Extra channels
+      <input name="channels" value={channels} onChange={e => setChannels(e.target.value)} placeholder="design, planning, updates"/>
+      <small>Every project includes #general. Pick a starting set or enter up to 12 names separated by commas.</small>
+    </label>
+    <div className="inline">
+      {Object.entries(starters).map(([label, names]) => <button key={label} type="button" aria-pressed={channels === names}
+        onClick={() => setChannels(channels === names ? '' : names)}>{label}</button>)}
+    </div>
+  </div>
+}
+
 export function Login({ setup }: { setup: boolean }) {
   const [hash, setHash] = useState(location.hash)
   const invite = new URLSearchParams(hash.slice(1)).get(setup ? 'setup' : 'invite')
@@ -100,9 +120,14 @@ export function Login({ setup }: { setup: boolean }) {
           {!setup && invite && <p>Choose your own name and password. Joining gives you access to every project in this workspace.</p>}
           {setup && <>
             <label>Workspace name<input name="team" required maxLength={48} autoFocus placeholder="Team or organization"/></label>
-            <label>First project<input name="project" required maxLength={48} placeholder="Project name"/>
-              <small>Gossip also creates a Team project for workspace-wide conversations.</small>
-            </label>
+            <label>First project<input name="project" required maxLength={48} placeholder="Project name"/></label>
+            <details className="customize">
+              <summary>Customize channels and shared project</summary>
+              <StarterChannels/>
+              <label>Shared project<input name="shared" defaultValue="Team" maxLength={48}/>
+                <small>Leave blank to skip the extra project. All members can access every project.</small>
+              </label>
+            </details>
           </>}
           <label>Your name<input autoFocus={!setup} name="name" required maxLength={48} autoComplete="username"/></label>
           <label>{invite ? 'Choose a password' : 'Password'}

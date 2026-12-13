@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import express, { Router, type Request } from 'express'
 import { z } from 'zod'
+import { channel } from './board.ts'
 import { addProject, db, events, name, Problem, transaction } from './db.ts'
 import type { Person, Scope } from '../model.ts'
 
@@ -24,6 +25,9 @@ const hash = (key: string) => createHash('sha256').update(key).digest('hex')
 const day = 86400000
 const cookie = 'gossip'
 const credentials = z.object({ name, password: z.string().min(10).max(256) })
+const starterChannels = z.string().default('').transform(value =>
+  value.toLowerCase().split(/[\s,]+/).filter(Boolean).map(c => c.replace(/^#/, ''))
+).pipe(z.array(channel).max(12, 'Start with up to 12 extra channels.'))
 const setup = token()
 export const auth = Router()
 
@@ -57,8 +61,9 @@ auth.post('/check-invite', express.json({ limit: '8kb' }), (req, res) => {
 })
 
 auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
-  const { name: username, password, invite, team, project } = credentials.extend({
-    invite: z.string().optional(), team: name.optional(), project: name.optional()
+  const { name: username, password, invite, team, project, channels, shared } = credentials.extend({
+    invite: z.string().optional(), team: name.optional(), project: name.optional(),
+    channels: starterChannels, shared: z.string().trim().max(48).default('Team')
   }).parse(req.body)
   const lookup = db.prepare('SELECT id,password FROM members WHERE name = ?')
   let account = lookup.get(username)
@@ -82,9 +87,9 @@ auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
       if (!workspace()) {
         if (invite !== setup || !team || !project) throw new Problem('Use the setup link from the server terminal.')
         db.prepare('INSERT INTO workspace VALUES (?)').run(team)
-        if (project.toLowerCase() === 'team') throw new Problem('Choose a project name other than Team.')
-        addProject(project)
-        addProject('Team')
+        if (project.toLowerCase() === shared.toLowerCase()) throw new Problem('Choose different names for the first and shared projects.')
+        addProject(project, channels)
+        if (shared) addProject(shared)
       } else {
         const result = db.prepare('DELETE FROM invites WHERE hash = ? AND expires > ?').run(hash(invite), Date.now())
         if (!result.changes) throw new Problem(invalidInvite, 401)
@@ -129,7 +134,9 @@ auth.post('/invite', (_req, res) => {
 })
 
 auth.post('/projects', express.json(), (req, res) => {
-  res.json({ id: transaction(() => addProject(name.parse(req.body.name))) })
+  const title = name.parse(req.body.name)
+  const channels = starterChannels.parse(req.body.channels)
+  res.json({ id: transaction(() => addProject(title, channels)) })
 })
 
 export function issueKey(member: number, project: number, label: string, scope: Scope = 'participate') {

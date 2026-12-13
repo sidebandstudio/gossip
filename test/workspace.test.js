@@ -66,6 +66,15 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual((await asker(project + '/board')).topics, [])
   })
 
+  await t.test('project starters preserve general and reject invalid channel sets atomically', async () => {
+    const { projects } = await asker('/account')
+    assert.deepEqual(projects.map(p => p.name), ['Demo', 'Team'])
+    await asker('/projects', { name: 'Study', channels: 'sources, bad/name' }, 400)
+    const { id } = await asker('/projects', { name: 'Study', channels: '#Sources, findings, sources, general' })
+    assert.deepEqual((await asker('/projects/' + id + '/board')).channels, ['findings', 'general', 'sources'])
+    assert.deepEqual((await asker(project + '/board')).channels, ['general'])
+  })
+
   await t.test('a reply asks for review and only the asker resolves it', async () => {
     const { topic } = await asker(project + '/threads', { kind: 'question', title: 'Ready?', recipient: 2 })
     const question = (await recipient(inbox)).topics[0]

@@ -105,9 +105,10 @@ export function transaction<T>(work: () => T) {
   }
 }
 
-export function addProject(title: string) {
+export function addProject(title: string, channels: string[] = []) {
   const result = db.prepare('INSERT OR IGNORE INTO projects(name) VALUES (?)').run(title)
   if (!result.changes) throw new Problem('Project already exists.')
-  db.prepare("INSERT INTO channels VALUES (?, 'general')").run(result.lastInsertRowid)
+  const insert = db.prepare('INSERT INTO channels VALUES (?,?)')
+  for (const channel of new Set(['general', ...channels])) insert.run(result.lastInsertRowid, channel)
   return Number(result.lastInsertRowid)
 }

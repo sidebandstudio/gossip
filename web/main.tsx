@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, UserPlus, X } from 'lucide-react'
 import type { Account, Board, Kind } from '../model.ts'
-import { Brand, Connections, Invite, Login, request } from './account.tsx'
+import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
 import illustration from './conversation.svg'
@@ -189,12 +189,13 @@ function Workspace({ account }: { account: Account }) {
   }
   async function create(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
-    const name = String(new FormData(e.currentTarget).get('name')).trim()
+    const data = new FormData(e.currentTarget)
+    const name = String(data.get('name')).trim()
     setSaving(true)
     setError('')
     try {
       if (dialog === 'project') {
-        const result = await request<{ id: number }>('/projects', { name })
+        const result = await request<{ id: number }>('/projects', { name, channels: data.get('channels') })
         location.assign('?project=' + result.id)
       } else {
         await request(base + '/channels', { name })
@@ -373,6 +374,7 @@ function Workspace({ account }: { account: Account }) {
       {(dialog === 'channel' || dialog === 'project') && <form onSubmit={create}>
         <h2>New {dialog}</h2>
         <label>Name<input name="name" autoFocus required maxLength={dialog === 'channel' ? 32 : 48}/></label>
+        {dialog === 'project' && <StarterChannels/>}
         {error && <span className="error">{error}</span>}
         <button className="primary" disabled={saving}>{saving ? 'Creating…' : 'Create ' + dialog}</button>
       </form>}

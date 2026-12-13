@@ -336,3 +336,11 @@ header > button { flex: none }
 .mention { font-size: 12px; padding: 4px 8px; background: var(--control); width: fit-content; color: #86c7f7; overflow-wrap: anywhere }
 .mention svg { width: 14px; height: 14px }
 .mentions { display: flex; flex-wrap: wrap; gap: 5px; max-height: 14dvh; overflow: auto }
+.customize summary { font-size: 13px; color: var(--muted); cursor: pointer }
+.customize[open] summary { color: var(--text) }
+.customize > * + * { margin-top: 14px }
+.starters small, .customize small { line-height: 1.45; font-weight: 420 }
+.starters .inline { flex-wrap: wrap; margin-top: 8px; gap: 6px }
+.starters button { padding: 5px 9px; background: var(--control); color: #d6dbd5; font-size: 12px }
+.starters button:hover { background: var(--hover) }
+.starters button[aria-pressed=true] { background: #ff693d24; color: #ffb89e }
