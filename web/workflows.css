@@ -1,0 +1,77 @@
+.flow-empty { margin: clamp(38px, 12vh, 110px) auto; text-align: center; max-width: 395px }
+.flow-empty > div { display: flex; justify-content: center; align-items: center; gap: 13px; color: var(--border); margin-bottom: 24px }
+.flow-empty svg:nth-child(odd) { width: 52px; height: 52px; padding: 13px; border-radius: 14px; background: var(--control); color: #ffab8f }
+.flow-empty > div svg:last-child { color: #88dcae }
+.flow-empty p { margin: 12px auto 22px; font-size: 15px }
+.flow-empty .primary svg { padding: 0; color: inherit; background: none; width: 17px; height: 17px }
+.catalog { display: grid; gap: 9px; padding: 7px 0 24px }
+.catalog h3 { margin-bottom: 4px }
+.flow-row { display: flex; align-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--panel) }
+.flow-row > button:first-child, .flow-activity { display: flex; gap: 14px; width: 100%; padding: 15px; font-size: 15px; font-weight: 440; overflow-wrap: anywhere }
+.flow-row > button:first-child:enabled:hover, .flow-activity:hover { background: var(--control) }
+.flow-row > button:first-child:disabled { color: var(--muted) }
+.flow-row > button:not(:first-child) { padding: 12px; color: var(--muted); min-width: 40px; justify-content: center; margin-right: 5px }
+.flow-row > button:not(:first-child):hover { color: var(--text); background: var(--hover) }
+.flow-icon { padding: 10px; border-radius: 10px; color: #ffab8f; background: #ff693d16; flex: none; display: flex }
+.flow-icon svg { width: 20px; height: 20px }
+.flow-row > button:first-child > svg, .flow-activity > svg { margin-left: auto; color: var(--muted) }
+.flow-row small, .flow-activity small { display: block; margin-top: 4px; line-height: 1.4 }
+.flow-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; margin-top: 2px; line-height: 1.45; color: #d2d6d3 }
+.flow-activity { position: relative; border-bottom: 1px solid var(--line); border-radius: 0; padding-inline: 13px 6px; font-size: 14px }
+.flow-activity i { width: 6px; height: 6px; background: var(--accent); position: absolute; left: 0; border-radius: 50%; top: 22px }
+.flow-activity > svg { margin-left: 0 }
+.flow-activity > span:first-child { margin-right: auto }
+.flow-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 520; font-size: 12px; color: var(--muted); white-space: nowrap }
+.flow-state::before { content: ''; border-radius: 50%; width: 7px; height: 7px; background: currentColor }
+.flow-state.completed { color: #86d8ab }
+.flow-state.running { color: #86c7f7 }
+.flow-state.pending { color: #ffbd8f }
+.flow-state.failed, .flow-state.declined { color: #ff9783 }
+.flow-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px }
+.flow-filter select { width: auto; font-size: 13px; padding: 7px 9px }
+.flow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.flow-grid > * { min-width: 0 }
+.flow-grid select { text-overflow: ellipsis }
+.flow-editor small, .flow-hint, .flow-check small { font-size: 13px; line-height: 1.5; color: var(--muted); font-weight: 420 }
+.flow-editor .inline button:not(.primary,.secondary) { color: var(--muted); padding: 6px }
+.flow-editor .inline button:disabled { opacity: .3 }
+.flow-editor .inline button:enabled:hover { color: var(--text); background: var(--hover) }
+.flow-editor .flow-footer .primary:hover { color: var(--canvas); background: #ff805b }
+.field-card { display: grid; gap: 10px; padding: 12px 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #0001 }
+.field-card .inline { gap: 4px }
+.field-card b { font-size: 13px }
+.flow-footer { position: sticky; bottom: 0; padding-block: 12px; background: var(--panel); border-top: 1px solid var(--line) }
+.flow-owner { color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
+.flow-owner button { padding: 6px }
+.flow-check { flex-direction: row; gap: 8px; align-items: flex-start }
+.flow-check > span > small { display: block }
+.request-panel { display: grid; gap: 16px; margin-block: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff03 }
+.request-panel > .inline > svg { color: #ffb298 }
+.flow-answers { display: grid; gap: 12px; margin: 0 }
+.flow-answers:empty { display: none }
+.flow-answers dt { font-size: 12px; color: var(--muted); margin-bottom: 3px }
+.flow-answers dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5 }
+.request-history { list-style: none; padding: 15px 0 0 4px; border-top: 1px solid var(--line); margin: 0 }
+.request-history li { position: relative; border-left: 1px solid var(--border); padding: 0 0 16px 15px; font-size: 13px }
+.request-history li:last-child { padding-bottom: 0; border-color: transparent }
+.request-history li::before { content: ''; position: absolute; top: 5px; left: -4px; border-radius: 50%; width: 7px; height: 7px; background: var(--border) }
+.request-history li:last-child::before { background: var(--accent) }
+.request-history small { display: block; margin-top: 2px }
+.request-history p { margin: 5px 0; font-size: 14px; white-space: pre-wrap }
+.request-history a { display: inline-flex; align-items: center; gap: 4px; color: #89cafa; margin-top: 4px }
+.flow-actions { flex-wrap: wrap }
+@media (max-width: 480px) {
+  .flow-row > button:first-child { gap: 9px; padding: 12px 9px }
+  .flow-row > button:first-child > svg { display: none }
+  .flow-icon { padding: 7px }
+  .flow-activity { gap: 7px }
+  .flow-activity small { font-size: 11px }
+  .flow-grid { grid-template-columns: minmax(0, 1fr) }
+  .flow-state { font-size: 11px }
+  .request-panel { padding: 14px }
+}
+.tabs { overflow-x: auto }
+.tabs button { flex: none }
+.flow-activity .flow-description { -webkit-line-clamp: 1 }
+.request-panel, .flow-row, .request-history, .flow-editor { overflow-wrap: anywhere }
+.request-panel > *, .field-card > *, .flow-editor > *, .flow-row > button > span { min-width: 0 }

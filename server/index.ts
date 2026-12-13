@@ -95,7 +95,9 @@ api.get('/board', (req, res) => {
     ? Object.groupBy(db.prepare(`SELECT topic,reply,member,kind FROM reactions
         WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
     : undefined
-  res.json({ ...directory(project), ...counts, reactions, workflows: query.view === 'workflows' ? workflows(project) : undefined, unreadInbox: unreadInbox(project, member),
+  const hasWorkflows = query.channel ? !!db.prepare('SELECT 1 FROM workflows WHERE project=? AND channel=?').get(project, query.channel) : undefined
+  res.json({ ...directory(project), ...counts, reactions, hasWorkflows, unreadInbox: unreadInbox(project, member),
+    workflows: query.view === 'workflows' ? workflows(project, query.channel) : undefined,
     home: home(project, member, query), topics: rows })
 })
 api.get('/agents/:agent/history', (req, res) => {

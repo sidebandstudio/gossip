@@ -23,7 +23,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS steps_by_request ON request_steps(topic,id);
 `)
 
-const label = z.string().trim().min(1).max(60).regex(/^[^\r\n]+$/, 'Use one line for each name.')
+const label = z.string().trim().min(1, 'Fill in each name and field label.').max(60, 'Use up to 60 characters for each name or option.').regex(/^[^\r\n]+$/, 'Use one line for each name.')
 const field = z.object({
   label, type: z.enum(['text', 'paragraph', 'choice', 'checkbox']),
   required: z.boolean(), hint: z.string().trim().max(160).default(''),
@@ -46,8 +46,9 @@ function decode(row: Record<string, unknown>) {
   return { ...row, fields: JSON.parse(String(row.fields)), paused: !!row.paused } as Workflow
 }
 
-export function workflows(project: number) {
-  return db.prepare(`SELECT ${columns} FROM workflows WHERE project=? ORDER BY paused,name`).all(project).map(decode)
+export function workflows(project: number, room?: string) {
+  return db.prepare(`SELECT ${columns} FROM workflows WHERE project=? AND (?='' OR channel=?) ORDER BY paused,name`)
+    .all(project, room || '', room || '').map(decode)
 }
 
 function workflow(project: number, key: number) {

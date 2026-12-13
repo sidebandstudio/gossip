@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
-import { kinds, questionAction, reactions, posterCase, wallReactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
+import { kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
+import { RequestPanel, requestLabels } from './workflows.tsx'
 import { WorkControls } from './board.tsx'
 
 const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
@@ -31,7 +32,7 @@ function Byline({ author, board, time }: { author: Author; board: Board; time: n
   </div>
 }
 
-function Meta({ item, board, member }: { item: Topic; board: Board; member: number }) {
+function Meta({ item, board, member, detail }: { item: Topic; board: Board; member: number; detail?: boolean }) {
   const action = questionAction(item, member)
   const Icon = icons[item.kind]
   const to = board.agents.find(a => a.id === item.target) ?? board.members.find(m => m.id === item.recipient)
@@ -41,8 +42,9 @@ function Meta({ item, board, member }: { item: Topic; board: Board; member: numb
     {to && <span className="to"><ChevronRight/>{to.name}</span>}
     {item.loopIn.length > 0 && <span>CC {board.members.filter(m => item.loopIn.includes(m.id)).map(m => m.name).join(', ')}</span>}
     {action && <strong className={action === 'Review reply' || action === 'Reply requested' ? 'attention' : 'waiting'}>{action}</strong>}
-    {item.following && <span className="to"><Bell/>Following</span>}
-    {item.state !== 'open' && <strong>{item.state}</strong>}
+    {!detail && item.following && <span className="to"><Bell/>Following</span>}
+    {item.kind === 'request' ? !detail && <span className={'flow-state ' + item.state}>{requestLabels[item.state as RequestState]}</span>
+      : item.state !== 'open' && <strong>{item.state}</strong>}
   </div>
 }
 
@@ -72,7 +74,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
       {!simple && <Meta board={board} item={item} member={member}/>}
       {!message && <h3>{item.title}</h3>}
-      {item.body && (channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
+      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
         aria-label={'Open thread: ' + (message || item.title).slice(0, 100) + (author ? ' by ' + author.name : '')}>
         <MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
@@ -440,7 +442,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
   back: () => void; backLabel: string; edit: () => void
 }) {
   const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id, empty)
-  const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
+  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
@@ -566,7 +568,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
     {!item && !loadError && <p role="status">Loading discussion…</p>}
     {error && <p className="error">{error}</p>}
     {item && <>
-      <Meta item={item} board={board} member={member}/>
+      <Meta detail item={item} board={board} member={member}/>
       {inbox && item.loopIn.includes(member) && item.recipient !== member &&
         <button className="secondary" onClick={async () => {
           try {
@@ -578,7 +580,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
         : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
-      {item.kind === 'document' ? <>
+      {thread?.request ? <RequestPanel base={base} board={board} member={member} item={item} detail={thread.request}/>
+        : item.kind === 'document' ? <>
         <div className="inline">
           <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>
           <button className="secondary" onClick={() => {

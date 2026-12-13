@@ -53,6 +53,7 @@ export type RequestDetail = {
   steps: { state: RequestState; note: string; url: string; member: number | null; created: number }[]
 }
 export type Board = {
+  hasWorkflows?: boolean
   workflows?: Workflow[]
   home?: FocusItem[]
   reactions?: Record<number, Reaction[]>

@@ -1,0 +1,292 @@
+import { useMemo, useState, type SubmitEvent } from 'react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, FileInput, Link2, Pause, Pencil, Plus, Send, Trash2, UserRound, Workflow as Flow } from 'lucide-react'
+import type { Board, FormField, RequestDetail, RequestState, Topic, Workflow } from '../model.ts'
+import { request } from './account.tsx'
+import { useDraft } from './draft.ts'
+import './workflows.css'
+
+export const requestLabels = {
+  pending: 'Needs review', running: 'In progress', completed: 'Completed', failed: 'Failed',
+  cancelled: 'Cancelled', declined: 'Declined'
+}
+const filters = { all: 'All requests', review: 'Assigned to me', mine: 'Sent by me' }
+export type RequestFilter = keyof typeof filters
+
+function person(board: Board, id: number) {
+  return board.members.find(m => m.id === id)?.name || 'Member'
+}
+
+export function Workflows({ board, member, open, edit, start, filter, select, create, before, search }: {
+  board: Board; member: number; open: (topic: number) => void; edit: (item: Workflow) => void
+  start: (item: Workflow) => void; filter: RequestFilter; select: (filter: RequestFilter) => void; create: () => void; before: boolean; search: string
+}) {
+  const words = search.toLowerCase().split(/\s+/)
+  const items = board.workflows?.filter(item => words.every(word =>
+    [item.name, item.description, item.channel, person(board, item.owner)].some(v => v.toLowerCase().includes(word)))) ?? []
+  if (!items.length && !board.topics.length && !before && !search) return <section className="flow-empty">
+    <div aria-hidden="true"><FileInput/><ArrowRight/><UserRound/><ArrowRight/><CircleCheck/></div>
+    <h2>Give recurring requests a home</h2>
+    <p>Choose what people need to provide and who handles it. Each request gets a thread where the team can follow progress and find the result.</p>
+    <button className="primary" onClick={create}><Plus/>Create your first workflow</button>
+  </section>
+  return <>
+    {!before && !!items.length && <section className="catalog">
+      <h3>Start a request</h3>
+      {items.map(item => <div className="flow-row" key={item.id}>
+        <button disabled={item.paused} onClick={() => start(item)}>
+          <span className="flow-icon">{item.paused ? <Pause/> : <Flow/>}</span>
+          <span><b>{item.name}</b>{item.description && <span className="flow-description">{item.description}</span>}
+            <small>#{item.channel} · {person(board, item.owner)}{item.paused && ' · Paused'}</small>
+          </span>
+          {!item.paused && <ChevronRight/>}
+        </button>
+        {item.owner === member && <button title={'Edit ' + item.name} aria-label={'Edit ' + item.name}
+          onClick={() => edit(item)}><Pencil/></button>}
+      </div>)}
+    </section>}
+    <div className="flow-filter">
+      <h3>Activity</h3>
+      <select aria-label="Show requests" value={filter} onChange={e => select(e.target.value as RequestFilter)}>
+        {Object.entries(filters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </div>
+    {!board.topics.length && <p className="flow-hint">{search ? 'No matching requests.' : filter === 'review' ? 'You’re all caught up.' : 'No requests here yet.'}</p>}
+    {board.topics.map(row => <button className="flow-activity" key={row.id} onClick={() => open(row.id)}>
+      <span>{row.unread && <i role="img" aria-label="Unread"/>}<b>{row.title}</b>
+        {row.body && <span className="flow-description">{row.body.split('\n', 1)[0]}</span>}
+        <small>#{row.id} · {person(board, row.member)} to {person(board, row.recipient!)} · {new Date(row.updated).toLocaleDateString()}</small>
+      </span>
+      <span className={'flow-state ' + row.state}>{requestLabels[row.state as RequestState]}</span>
+      <ChevronRight/>
+    </button>)}
+  </>
+}
+
+const types = { text: 'Short text', paragraph: 'Long text', choice: 'Dropdown', checkbox: 'Checkbox' }
+const blankField: FormField = { type: 'text', label: '', required: true, choices: [], hint: '' }
+
+function Fields({ fields, values, change }: {
+  fields: FormField[]; values: (string | boolean)[]; change: (index: number, value: string | boolean) => void
+}) {
+  return fields.map((field, i) => {
+    const label = <span>{field.label || 'Untitled field'}{!field.required && <small> · Optional</small>}</span>
+    const hint = field.hint && <small>{field.hint}</small>
+    if (field.type === 'checkbox') return <label key={i} className="flow-check">
+      <input type="checkbox" required={field.required} checked={!!values[i]} onChange={e => change(i, e.target.checked)}/>
+      <span>{label}{hint}</span>
+    </label>
+    const props = { required: field.required, value: String(values[i]) }
+    return <label key={i}>{label}{hint}
+      {field.type === 'choice' ? <select {...props} onChange={e => change(i, e.target.value)}>
+        <option value="">Choose an option</option>
+        {field.choices.map((choice, j) => <option key={j}>{choice}</option>)}
+      </select> : field.type === 'paragraph'
+        ? <textarea {...props} rows={3} maxLength={2000} onChange={e => change(i, e.target.value)}/>
+        : <input {...props} maxLength={240} onChange={e => change(i, e.target.value)}/>}
+    </label>
+  })
+}
+
+type FormProps = { base: string; board: Board; member: number }
+
+export function WorkflowEditor({ base, board, member, item, channel, close }: FormProps & {
+  item?: Workflow; channel: string; close: () => void
+}) {
+  const blank = useMemo(() => item ?? {
+    name: '', description: '', channel: channel || 'general', owner: member, paused: false, fields: [blankField]
+  }, [item, channel, member])
+  const [draft, save, clear, busy, setBusy, temporary] = useDraft(member + base + '/workflow/' + (item ? item.id + '/' + item.version : 'new'), blank)
+  const [error, setError] = useState('')
+  const [preview, setPreview] = useState<(string | boolean)[]>()
+  const fields = draft.fields.map(f => ({ ...f, choices: f.choices.map(c => c.trim()).filter(Boolean) }))
+  function update(index: number, values: Partial<FormField>) {
+    save({ ...draft, fields: draft.fields.with(index, { ...draft.fields[index], ...values }) })
+  }
+  function move(index: number, delta: number) {
+    const fields = [...draft.fields]
+    const [field] = fields.splice(index, 1)
+    fields.splice(index + delta, 0, field)
+    save({ ...draft, fields })
+  }
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (busy || preview) return
+    const form = e.currentTarget
+    setBusy(true)
+    setError('')
+    try {
+      await request(base + '/workflows' + (item ? '/' + item.id : ''), { ...draft, fields })
+      clear()
+      if (form.isConnected) close()
+    } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+  }
+  return <form className="flow-editor" onSubmit={submit}>
+    <h2>{preview ? draft.name || 'Form preview' : item ? 'Edit workflow' : 'New workflow'}</h2>
+    {preview ? <>
+      <small>Preview · #{draft.channel} · {person(board, draft.owner)}</small>
+      {draft.description && <p>{draft.description}</p>}
+      <Fields fields={fields} values={preview} change={(i, value) => setPreview(preview.with(i, value))}/>
+      <button type="button" className="secondary" onClick={() => setPreview(undefined)}><ArrowLeft/>Back to editing</button>
+    </> : <fieldset disabled={busy}>
+      <label>Workflow name<input name="name" required maxLength={60} value={draft.name} placeholder="What can the team request?"
+        onChange={e => save({ ...draft, name: e.target.value })}/></label>
+      <label>Description<textarea rows={2} maxLength={500} value={draft.description} placeholder="When should someone use this form?"
+        onChange={e => save({ ...draft, description: e.target.value })}/></label>
+      <div className="flow-grid">
+        <label>Post requests in<select value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
+          {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}</select>
+        </label>
+        <label>Owner<select disabled={!!item} value={draft.owner} onChange={e => save({ ...draft, owner: Number(e.target.value) })}>
+          {board.members.map(m => <option key={m.id} value={m.id}>{m.name}{m.id === member && ' (you)'}</option>)}</select>
+        </label>
+      </div>
+      <small>{draft.owner === member ? 'You' : person(board, draft.owner) + ' will'} manage this form and review incoming requests. Everyone in this project can use it.</small>
+      <div className="inline"><h3>Request fields</h3><small className="push">{draft.fields.length} / 12</small></div>
+      {draft.fields.map((field, i) => <div className="field-card" key={i}>
+        <div className="inline">
+          <b>Field {i + 1}</b>
+          <button className="push" type="button" disabled={!i} aria-label={'Move field ' + (i + 1) + ' up'} onClick={() => move(i, -1)}><ArrowUp/></button>
+          <button type="button" disabled={i === draft.fields.length - 1} aria-label={'Move field ' + (i + 1) + ' down'} onClick={() => move(i, 1)}><ArrowDown/></button>
+          <button type="button" aria-label={'Remove field ' + (i + 1)} onClick={() => save({ ...draft, fields: draft.fields.toSpliced(i, 1) })}><Trash2/></button>
+        </div>
+        <div className="flow-grid">
+          <label>Label<input required maxLength={60} value={field.label} onChange={e => update(i, { label: e.target.value })}/></label>
+          <label>Type<select value={field.type} onChange={e => update(i, { type: e.target.value as FormField['type'], choices: [] })}>
+            {Object.entries(types).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select></label>
+        </div>
+        {field.type === 'choice' && <label>Options · one per line<small>Use 2 to 30 different options, up to 60 characters each.</small><textarea required rows={3} value={field.choices.join('\n')}
+          onChange={e => update(i, { choices: e.target.value.split('\n') })}/></label>}
+        <input aria-label={'Hint for field ' + (i + 1)} maxLength={160} placeholder="Hint (optional)" value={field.hint}
+          onChange={e => update(i, { hint: e.target.value })}/>
+        <label className="inline"><input type="checkbox" checked={field.required}
+          onChange={e => update(i, { required: e.target.checked })}/>Required</label>
+      </div>)}
+      {draft.fields.length < 12 && <button className="secondary" type="button"
+        onClick={() => save({ ...draft, fields: [...draft.fields, blankField] })}><Plus/>Add field</button>}
+      {item && <label className="inline"><input type="checkbox" checked={draft.paused}
+        onChange={e => save({ ...draft, paused: e.target.checked })}/>Pause new requests</label>}
+      {draft !== blank && <div className="inline"><small>{temporary ? 'Keep this tab open to retain your edits.' : 'Draft saved in this tab'}</small>
+        <button type="button" className="push" onClick={() => { if (confirm('Discard this draft?')) clear() }}>Discard</button>
+      </div>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="inline flow-footer">
+        <button className="secondary" type="button" onClick={() => setPreview(draft.fields.map(f => f.type === 'checkbox' ? false : ''))}>Preview</button>
+        <button type="submit" className="primary push">{busy ? 'Saving…' : item ? 'Save changes' : 'Create workflow'}</button>
+      </div>
+    </fieldset>}
+  </form>
+}
+
+function Answers({ inputs }: { inputs: RequestDetail['inputs'] }) {
+  return <dl className="flow-answers">
+    {inputs.map(input => <div key={input.label}>
+      <dt>{input.label}</dt>
+      <dd>{typeof input.value === 'boolean' ? input.value ? 'Yes' : 'No' : input.value || '—'}</dd>
+    </div>)}
+  </dl>
+}
+
+export function RequestForm({ base, board, member, item, submitted }: FormProps & {
+  item: Workflow; submitted: (topic: number) => void
+}) {
+  const blank = useMemo(() => ({
+    nonce: crypto.randomUUID(), version: item.version, values: item.fields.map<string | boolean>(f => f.type === 'checkbox' ? false : '')
+  }), [item])
+  const [draft, change, clear, busy, setBusy] = useDraft(member + base + '/submit/' + item.id + '/' + item.version, blank)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [review, setReview] = useState(false)
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (busy) return
+    if (!review) {
+      change(draft === blank ? { ...draft } : draft)
+      setReview(true)
+      return
+    }
+    const form = e.currentTarget
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request<{ topic: number }>(base + '/workflows/' + item.id + '/requests', draft)
+      clear()
+      if (form.isConnected) submitted(result.topic)
+    } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+  }
+  return <form onSubmit={submit}>
+    <h2>{item.name}</h2>
+    <div className="inline flow-owner"><UserRound/>{person(board, item.owner)} · #{item.channel}
+      <button type="button" className="push" aria-label="Copy form link" title="Copy form link" onClick={async () => {
+        try {
+          const url = location.origin + '/?project=' + base.split('/').at(-1) + '&view=workflows&form=' + item.id
+          await navigator.clipboard.writeText(url)
+          setCopied(true)
+        } catch { setError('Couldn’t copy the form link. Check clipboard permissions.') }
+      }}>{copied ? <Check/> : <Link2/>}</button>
+    </div>
+    {item.description && <p>{item.description}</p>}
+    <fieldset disabled={busy}>
+      {review ? <Answers inputs={item.fields.map((f, i) => ({ ...f, value: draft.values[i] }))}/>
+        : <Fields fields={item.fields} values={draft.values} change={(i, value) => change({ ...draft, values: draft.values.with(i, value) })}/>}
+      <p className="flow-hint">The whole project can read this request. Keep passwords, tokens and signing keys out of the form.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="inline">
+        {review && <button type="button" className="secondary" onClick={() => setReview(false)}><ArrowLeft/>Edit</button>}
+        <button type="submit" className="primary push">{review ? <><Send/>{busy ? 'Sending…' : 'Submit request'}</> : <>Review request<ArrowRight/></>}</button>
+      </div>
+    </fieldset>
+  </form>
+}
+
+export function RequestPanel({ base, board, member, item, detail }: FormProps & { item: Topic; detail: RequestDetail }) {
+  const [action, setAction] = useState<RequestState>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const owner = item.recipient === member
+  const actions: [RequestState, string][] = []
+  if (item.state === 'pending') {
+    if (owner) actions.push(['running', 'Start work'], ['declined', 'Decline'])
+    if (item.member === member) actions.push(['cancelled', 'Cancel request'])
+  } else if (owner && item.state === 'running') actions.push(['completed', 'Complete'], ['failed', 'Report failure'])
+  const selected = actions.find(([key]) => key === action)
+  return <section className="request-panel">
+    <div className="inline">
+      <ClipboardList/><b>Request #{item.id}</b><span role="status" className={'flow-state push ' + item.state}>{requestLabels[item.state as RequestState]}</span>
+    </div>
+    <Answers inputs={detail.inputs}/>
+    <ol className="request-history">{detail.steps.map((entry, i) => <li key={i}>
+      <b>{i === 0 ? 'Requested' : requestLabels[entry.state]}</b>
+      <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
+      {entry.note && <p>{entry.note}</p>}
+      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result <ArrowRight/></a>}
+    </li>)}</ol>
+    {selected ? <form onSubmit={async e => {
+      e.preventDefault()
+      if (busy) return
+      const data = new FormData(e.currentTarget)
+      setBusy(true)
+      setError('')
+      try {
+        await request(base + '/requests/' + item.id, { state: selected[0], ...Object.fromEntries(data) })
+        setAction(undefined)
+        window.dispatchEvent(new Event('thread:' + item.id))
+      } catch (e) { setError((e as Error).message) }
+      setBusy(false)
+    }}>
+      <label>Note<textarea rows={2} name="note" maxLength={2000} disabled={busy} placeholder="Optional update for the team"/></label>
+      {(action === 'completed' || action === 'failed') && <label>Result link (optional)
+        <input name="url" type="url" maxLength={1500} disabled={busy} placeholder="https://…"/>
+      </label>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="inline"><button type="button" disabled={busy} className="secondary" onClick={() => setAction(undefined)}>Back</button>
+        <button disabled={busy} className="primary push">{selected[1]}</button>
+      </div>
+    </form> : !!actions.length && <div className="inline flow-actions">
+      {actions.map(([key, label], i) => <button key={key} className={i === 0 && owner ? 'primary' : 'secondary'}
+        onClick={() => { setError(''); setAction(key) }}>{label}</button>)}
+    </div>}
+  </section>
+}
