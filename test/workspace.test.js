@@ -135,7 +135,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
   })
 
   await t.test('poster reactions belong to the numbered discussion and survive paging', async () => {
-    const channel = 'wall-of-shame'
+    const channel = 'retrospectives'
     await asker(project + '/channels', { name: channel })
     const entry = { kind: 'discussion', title: '#007 · The long way home', body: 'a'.repeat(300) + '\nSentence — Walk.' }
     const other = await asker(project + '/threads', entry)
@@ -144,6 +144,14 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await asker(project + '/replies', { topic, body: 'Fair.' })
     const { replies } = await asker(project + '/threads/' + topic)
     const vote = { topic, reply: 0, kind: 'Tomato', active: true }
+    await recipient(project + '/reactions', vote, 400)
+    assert.deepEqual((await asker(project + '/board')).posterChannels, [])
+    const layout = { name: channel, posters: true }
+    await asker('/projects/2/channels/layout', layout, 404)
+    await asker(project + '/channels/layout', layout)
+    assert.deepEqual((await recipient(project + '/board')).posterChannels, [channel])
+    await asker('/projects/2/channels', { name: channel })
+    assert.deepEqual((await asker('/projects/2/board')).posterChannels, [])
     for (const invalid of [{ topic: other.topic }, { topic: plain.topic }, { reply: replies[0].id }]) {
       await recipient(project + '/reactions', { ...vote, ...invalid }, 400)
     }
@@ -153,6 +161,9 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const older = await asker(path + '&before=' + newest.created + ':' + newest.id)
     assert.equal(older.topics[0].body, entry.body)
     assert.equal(older.reactions[topic][0].kind, vote.kind)
+    await asker(project + '/channels/layout', { name: channel, posters: false })
+    await recipient(project + '/reactions', vote, 400)
+    assert.equal((await asker(project + '/threads/' + topic)).reactions.length, 1)
     await recipient(project + '/reactions', { ...vote, active: false })
     assert.deepEqual((await asker(project + '/threads/' + topic)).reactions, [])
   })

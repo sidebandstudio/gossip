@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
-import { kinds, questionAction, reactions, wallCase, wallReactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
+import { kinds, questionAction, reactions, posterCase, wallReactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
 import { WorkControls } from './board.tsx'
-import { Poster } from './wall.tsx'
+
+const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
 
 const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban }
 
@@ -49,10 +50,12 @@ export function Row({ base, item, board, member, open, selected, previous, chann
   base: string; regroup: boolean; posters: boolean
   item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel: boolean
 }) {
-  const entry = wallCase(item)
-  if (posters && entry) return <Poster item={item} entry={entry} board={board}>
-    <PosterActions base={base} board={board} member={member} item={item} open={open}/>
-  </Poster>
+  const entry = posterCase(item, board.posterChannels.includes(item.channel))
+  if (posters && entry) return <Suspense fallback={<p>{item.title}</p>}>
+    <Poster item={item} entry={entry} board={board}>
+      <PosterActions base={base} board={board} member={member} item={item} open={open}/>
+    </Poster>
+  </Suspense>
   const simple = channel && item.kind === 'discussion' && !item.loopIn.length && !item.following
   const day = new Date(item.created)
   const divider = channel && (!previous || day.toDateString() !== new Date(previous.created).toDateString())
@@ -518,7 +521,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
     </div>
   }
   const item = thread?.item
-  const entry = item && wallCase(item)
+  const entry = item && posterCase(item, board.posterChannels.includes(item.channel))
   const poster = posters && entry
   const passages = useMemo(() => {
     if (!thread || thread.item.kind !== 'document') return []
@@ -571,7 +574,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, i
             back()
           } catch (e) { setError((e as Error).message) }
         }}>Dismiss inbox copy</button>}
-      {poster ? <Poster item={item} entry={poster} board={board}/>
+      {poster ? <Suspense fallback={<h1>{item.title}</h1>}><Poster item={item} entry={poster} board={board}/></Suspense>
         : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}

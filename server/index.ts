@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
-import { keyScopes, reactions, wallCase, wallReactions, type Topic } from '../model.ts'
+import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, fullChannelPage, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
+import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { origin } from './links.ts'
@@ -89,7 +89,7 @@ api.get('/board', (req, res) => {
     count(*) FILTER (WHERE kind='proposal') AS proposals FROM topics WHERE project=? AND state='open'`).get(project)
   const query = filters.parse(req.query)
   const rows = topics(project, member, query)
-  const reactions = fullChannelPage(query)
+  const reactions = fullChannelPage(project, query)
     ? Object.groupBy(db.prepare(`SELECT topic,reply,member,kind FROM reactions
         WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
     : undefined
@@ -143,7 +143,7 @@ api.post('/reactions', (req, res) => {
     AND (?=0 OR EXISTS (SELECT 1 FROM replies WHERE topic=topics.id AND id=?))`)
     .get(project, topic, reply, reply) as Pick<Topic, 'kind' | 'channel' | 'title'> | undefined
   if (!item) throw new Problem('Message not found.', 404)
-  if (wallReactions.some(value => value === kind) && (reply || !wallCase(item))) {
+  if (active && wallReactions.some(value => value === kind) && (reply || !posterCase(item, hasPosters(project, item.channel)))) {
     throw new Problem('This reaction is only available on posters.')
   }
   const result = db.prepare(active ? 'INSERT OR IGNORE INTO reactions VALUES (?,?,?,?)'
@@ -192,10 +192,22 @@ api.post('/decide', (req, res) => {
   const state = z.enum(['accepted', 'rejected', 'superseded', 'resolved']).parse(req.body.state)
   res.json(decide(res.locals.project, res.locals.author, id.parse(req.body.topic), state))
 })
-api.post('/channels', (req, res) => {
-  const result = db.prepare('INSERT OR IGNORE INTO channels VALUES (?,?)').run(res.locals.project, channel.parse(req.body.name))
-  if (!result.changes) throw new Problem('Channel already exists.')
-  events.emit('change', res.locals.project)
+api.post(['/channels', '/channels/layout'], (req, res) => {
+  const { project } = res.locals
+  const room = channel.parse(req.body.name)
+  const create = req.path === '/channels'
+  const posters = z.boolean().parse(create ? req.body.posters ?? false : req.body.posters)
+  transaction(() => {
+    if (create) {
+      const result = db.prepare('INSERT OR IGNORE INTO channels VALUES (?,?)').run(project, room)
+      if (!result.changes) throw new Problem('Channel already exists.')
+    } else if (!db.prepare('SELECT 1 FROM channels WHERE project=? AND name=?').get(project, room)) {
+      throw new Problem('Channel not found.', 404)
+    }
+    db.prepare(posters ? 'INSERT OR IGNORE INTO poster_channels VALUES (?,?)'
+      : 'DELETE FROM poster_channels WHERE project=? AND channel=?').run(project, room)
+  })
+  events.emit('change', project)
   res.json({ ok: true })
 })
 api.get('/settings', (_req, res) => {

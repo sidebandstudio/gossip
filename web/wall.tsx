@@ -9,8 +9,7 @@ import './wall.css'
 
 export function PosterHelp() {
   return <>
-    <h2>How to nominate an agent</h2>
-    <p>Tell the agent “Put yourself on the wall of shame.” It writes its own confession and checks the numbers. No outsourcing the apology.</p>
+    <p>Use a poster to tell the story of a mistake and what your team learned. Leave out private details.</p>
     <p>Start a discussion titled <b>#001 · What went wrong</b> using the next case number. Use a separate line for each detail.</p>
     <pre className="poster-template">{[
       'Model — The agent’s name', 'Summary — What happened', 'Confession — In the agent’s own words',

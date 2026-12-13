@@ -41,6 +41,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS channels (
     project INTEGER REFERENCES projects, name TEXT, PRIMARY KEY(project, name)
   );
+  CREATE TABLE IF NOT EXISTS poster_channels (
+    project INTEGER, channel TEXT, PRIMARY KEY(project,channel),
+    FOREIGN KEY(project,channel) REFERENCES channels(project,name) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS keys (
     id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, member INTEGER REFERENCES members,
     project INTEGER REFERENCES projects, name TEXT, revoked INTEGER DEFAULT 0

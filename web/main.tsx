@@ -1,15 +1,16 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, X } from 'lucide-react'
-import { wallChannel, type Account, type Agent, type Board, type Kind, type Topic } from '../model.ts'
+import type { Account, Agent, Board, Kind, Topic } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
 import { Areas, NewWork, WorkBoard } from './board.tsx'
-import { PosterHelp } from './wall.tsx'
 import illustration from './conversation.svg'
 import '@fontsource-variable/ibm-plex-sans'
 import './style.css'
+
+const PosterHelp = lazy(() => import('./wall.tsx').then(module => ({ default: module.PosterHelp })))
 
 function Modal({ close, children }: { close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -43,7 +44,7 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
-type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters'
+type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout'
 
 const initial = new URLSearchParams(location.search)
 
@@ -111,20 +112,20 @@ function Workspace({ account }: { account: Account }) {
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [behind, setBehind] = useState<number>()
-  const wall = channel === wallChannel
+  const wall = !!board?.posterChannels.includes(channel)
   const posters = wall && !messages && view === 'all' && !search
   const chat = !!channel && view === 'all' && !search && !before && !posters
 
   useEffect(() => {
     const params = new URLSearchParams({ project: String(project.id) })
     if (channel) params.set('channel', channel)
-    if (wall && messages) params.set('layout', 'messages')
+    if (channel && messages) params.set('layout', 'messages')
     if (view !== 'all') params.set('view', view)
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
     const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#reply-\d+$/.test(location.hash) ? location.hash : ''
     history.replaceState({ channel, view, topic, search, pages, messages }, '', '?' + params + hash)
-  }, [project.id, channel, view, topic, dialog, search, pages, wall, messages])
+  }, [project.id, channel, view, topic, dialog, search, pages, messages])
 
   useEffect(() => {
     const restore = ({ state }: PopStateEvent) => {
@@ -262,8 +263,14 @@ function Workspace({ account }: { account: Account }) {
         const result = await request<{ id: number }>('/projects', { name, channels: data.get('channels') })
         location.assign('?project=' + result.id)
       } else {
-        await request(base + '/channels', { name })
-        navigate('all', name)
+        const editing = dialog === 'layout'
+        await request(base + (editing ? '/channels/layout' : '/channels'), {
+          name: editing ? channel : name, posters: data.has('posters')
+        })
+        if (editing) {
+          setMessages(false)
+          setVersion(v => v + 1)
+        } else navigate('all', name)
         setDialog(undefined)
       }
     } catch (e) { setError((e as Error).message) }
@@ -439,8 +446,12 @@ function Workspace({ account }: { account: Account }) {
       {detail && !split ? <div className="content">{detail}</div> : <>
           <div className="feedtitle">
             <h1>{search ? 'Search results' : channel ? '# ' + channel : views[view].label}</h1>
-            {wall && !search && <button className="poster-help" aria-label="How to nominate an agent"
-              title="How to nominate an agent" onClick={() => setDialog('posters')}><CircleHelp/></button>}
+            {channel && !search && <div className="inline">
+              {wall && <button className="poster-help" aria-label="How to create a poster"
+                title="How to create a poster" onClick={() => setDialog('posters')}><CircleHelp/></button>}
+              <button className="channel-settings" title="Channel settings" aria-label="Channel settings"
+                disabled={!board} onClick={() => setDialog('layout')}><Settings/></button>
+            </div>}
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
           </div>
@@ -515,7 +526,10 @@ function Workspace({ account }: { account: Account }) {
     </aside>}
     {dialog && <Modal key={dialog} close={() => { setDialog(undefined); setError('') }}>
       {sessionNotice}
-      {dialog === 'posters' && <PosterHelp/>}
+      {dialog === 'posters' && <>
+        <h2>How to create a poster</h2>
+        <Suspense fallback={<p>Loading…</p>}><PosterHelp/></Suspense>
+      </>}
       {dialog === 'compose' && board && <Compose member={user.id} base={base} board={board} channel={channel} initial={kind} to={to}
         onPost={id => { openThread(id); setDialog(undefined) }}/>}
       {(dialog === 'guide' || dialog === 'edit') && <Editor member={user.id} members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}
@@ -559,12 +573,15 @@ function Workspace({ account }: { account: Account }) {
           <History/>{a.name}<small>Finished</small>
         </button>)}
       </>}
-      {(dialog === 'channel' || dialog === 'project') && <form onSubmit={create}>
-        <h2>New {dialog}</h2>
-        <label>Name<input name="name" autoFocus required maxLength={dialog === 'channel' ? 32 : 48}/></label>
-        {dialog === 'project' && <StarterChannels/>}
+      {(dialog === 'channel' || dialog === 'project' || dialog === 'layout') && <form onSubmit={create}>
+        <h2>{dialog === 'layout' ? 'Settings for #' + channel : 'New ' + dialog}</h2>
+        {dialog !== 'layout' && <label>Name<input name="name" autoFocus required maxLength={dialog === 'channel' ? 32 : 48}/></label>}
+        {dialog === 'project' ? <StarterChannels/> : <label className="layout-option">
+          <input type="checkbox" name="posters" defaultChecked={dialog === 'layout' && wall}/>
+          <span>Show posters<small>Open this channel in Posters for everyone. Numbered discussions like “#001 · A close call” become illustrated cards. Messages and replies stay available.</small></span>
+        </label>}
         {error && <span className="error">{error}</span>}
-        <button className="primary" disabled={saving}>{saving ? 'Creating…' : 'Create ' + dialog}</button>
+        <button className="primary" disabled={saving}>{saving ? 'Saving…' : dialog === 'layout' ? 'Save settings' : 'Create ' + dialog}</button>
       </form>}
     </Modal>}
   </div>

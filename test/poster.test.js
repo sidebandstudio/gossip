@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { wallCase } from '../model.ts'
+import { posterCase } from '../model.ts'
 import { posterDetails } from '../web/poster.ts'
 
 test('only numbered wall discussions become posters', () => {
-  const item = { channel: 'wall-of-shame', kind: 'discussion', title: '#012 · Took the scenic route' }
-  assert.deepEqual(wallCase(item), { number: '012', title: 'Took the scenic route' })
-  for (const change of [{ kind: 'question' }, { channel: 'general' }, { title: 'Message' }]) {
-    assert.equal(wallCase({ ...item, ...change }), undefined)
+  const item = { kind: 'discussion', title: '#012 · Took the scenic route' }
+  assert.deepEqual(posterCase(item, true), { number: '012', title: 'Took the scenic route' })
+  assert.equal(posterCase(item, false), undefined)
+  for (const change of [{ kind: 'question' }, { title: 'Message' }]) {
+    assert.equal(posterCase({ ...item, ...change }, true), undefined)
   }
 })
 

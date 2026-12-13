@@ -553,3 +553,8 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
   .search .switcher { position: fixed; top: 64px; left: 12px; right: 12px; width: auto; max-height: 55dvh }
   .switcher button { min-height: 42px }
 }
+
+.channel-settings { padding: 7px; color: var(--muted) }
+.channel-settings:hover { color: var(--text); background: var(--hover) }
+.layout-option { flex-direction: row; align-items: flex-start; gap: 10px; padding: 15px; background: var(--control); border-radius: 8px; cursor: pointer }
+.layout-option small { display: block; margin-top: 5px; line-height: 1.55; font-weight: 430 }
