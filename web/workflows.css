@@ -137,6 +137,15 @@
 .published-flow .inline > svg { color: #86d8ab }
 .published-flow .copy { margin-block: 7px }
 .published-flow small, .runner-help small { display: block; line-height: 1.5 }
+.template-link { font-size: 13px }
+.template-link summary { color: #ffb395; cursor: pointer }
+.template-link p { margin-block: 8px }
+.template-preview { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) }
+.template-preview > p { font-size: 14px }
+.template-preview .flow-sample { padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas) }
+.template-preview .flow-footer { display: grid; gap: 8px }
+.template-preview h2:focus-visible, .flow-editor h2:focus-visible, .modal form h3[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px }
+.template-preview .flow-sample label { scroll-margin-block: 125px }
 .runner-help > button { margin: 14px 0 8px }
 .runner-help textarea { margin-top: 8px }
 .flow-update { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; border-left: 2px solid var(--border); padding-left: 9px; margin-top: 6px; font-size: 13px; color: var(--muted); line-height: 1.4 }

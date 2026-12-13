@@ -269,6 +269,11 @@ function configure(project: number, member: number, key: number, input: z.infer<
 }
 
 export const routes = Router()
+routes.post('/workflows/template', (req, res) => {
+  const preview = form.omit({ channel: true }).safeParse(req.body)
+  if (!preview.success) throw new Problem('This template has invalid or missing fields. Ask for a new link.')
+  res.json(preview.data)
+})
 routes.post('/workflows', (req, res) => {
   res.json(save(res.locals.project, res.locals.member, undefined, req.body))
 })

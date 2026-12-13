@@ -102,6 +102,8 @@ function Workspace({ account }: { account: Account }) {
   const [requestFilter, setRequestFilter] = useState<RequestFilter>(filter === 'mine' || filter === 'review' || filter === 'pending' ? filter : 'all')
   const [workflow, setWorkflow] = useState<Workflow>()
   const sharedForm = useRef(Number(initial.get('form')))
+  const [template, setTemplate] = useState<string>()
+  const incoming = useRef(initial.get('view') === 'workflows' && !initial.has('form') ? location.hash.match(/^#template=(.+)$/)?.[1] : undefined)
   const [messages, setMessages] = useState(initial.get('layout') === 'messages')
   const [search, setSearch] = useState('')
   const [pages, setPages] = useState<string[]>([])
@@ -208,7 +210,14 @@ function Workspace({ account }: { account: Account }) {
     return () => { active = false; clearTimeout(timer) }
   }, [base, view, search, channel, version, before, expired, requestFilter])
   useEffect(() => {
-    if (!sharedForm.current || !board?.workflows) return
+    if (!board?.workflows) return
+    if (incoming.current) {
+      setTemplate(incoming.current)
+      incoming.current = undefined
+      setDialog('workflow')
+      return
+    }
+    if (!sharedForm.current) return
     const item = board.workflows.find(w => w.id === sharedForm.current)
     sharedForm.current = 0
     if (!item) return setError('This workflow is unavailable.')
@@ -267,6 +276,7 @@ function Workspace({ account }: { account: Account }) {
     if (cursor !== before) setPages([...pages, cursor])
   }
   function editWorkflow(item?: Workflow) {
+    setTemplate(undefined)
     setWorkflow(item)
     setDialog('workflow')
   }
@@ -609,7 +619,7 @@ function Workspace({ account }: { account: Account }) {
         {error && <span role="alert" className="error">{error}</span>}
         <button className="primary">Save preferences</button>
       </form>}
-      {dialog === 'workflow' && board && <WorkflowEditor base={base} member={user.id} board={board} item={workflow}
+      {dialog === 'workflow' && board && <WorkflowEditor base={base} member={user.id} board={board} item={workflow} template={template}
         channel={channel} close={open => { setDialog(undefined); setVersion(v => v + 1); if (open) startRequest(open) }}/>}
       {dialog === 'runner' && board && workflow && <RunnerSettings base={base} board={board} item={workflow}
         refresh={() => setVersion(v => v + 1)}/>}

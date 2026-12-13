@@ -222,6 +222,18 @@ test('a private workspace', { timeout: 20000 }, async t => {
   }
   const submission = () => ({ version: 1, nonce: crypto.randomUUID(), values: ['main', 'Team', '', false] })
 
+  await t.test('a template previews fields without setting an owner, publishing or connecting a runner', async () => {
+    const preview = workflows + '/template'
+    const template = await asker(preview, {
+      ...form, version: 7, paused: true, runner: { rule: { members: [1] } }, inputs: ['private answer']
+    })
+    assert.deepEqual(template, { name: form.name, description: form.description,
+      fields: form.fields.map(field => ({ choices: [], hint: '', ...field })) })
+    await asker(preview, { ...form, fields: [...form.fields, form.fields[0]] }, 400)
+    await asker(preview, { ...form, fields: [{ ...form.fields[0], type: 'script' }] }, 400)
+    assert.deepEqual((await recipient(project + '/board?view=workflows')).workflows, [])
+  })
+
   await t.test('workflow inputs, ownership, snapshots and one request per submission', async () => {
     await asker(workflows, { ...form, fields: [form.fields[0], form.fields[0]] }, 400)
     await asker(workflows, { ...form, owner: 99999 }, 400)

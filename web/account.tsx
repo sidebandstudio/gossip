@@ -88,7 +88,8 @@ export function Login({ setup }: { setup: boolean }) {
     setBusy(true)
     try {
       await request('/login', { ...Object.fromEntries(new FormData(event.currentTarget)), invite: invite || undefined })
-      location.replace('/' + location.search)
+      if (!invite && (hash.startsWith('#template=') || /^#reply-\d+$/.test(hash))) location.reload()
+      else location.replace('/' + location.search)
     } catch (e) {
       setError((e as Error).message)
       setBusy(false)

@@ -111,8 +111,20 @@ function Fields({ fields, values, change }: {
   })
 }
 
-export function WorkflowEditor({ base, board, member, item, channel, close }: FormProps & {
-  item?: Workflow; channel: string; close: (open?: number) => void
+type Template = Pick<Workflow, 'name' | 'description' | 'fields'>
+
+function TemplateLink({ base, item: { name, description, fields } }: { base: string; item: Workflow }) {
+  const data = encodeURIComponent(JSON.stringify({ name, description, fields }))
+  const link = location.origin + '/?project=' + base.split('/').at(-1) + '&view=workflows&new=1#template=' + data
+  return <details className="template-link">
+    <summary>Share as a template</summary>
+    <p>This link contains the saved name, description, fields, hints and choices. Anyone with the link can read them. It leaves out answers, owners and runner settings.</p>
+    <CopyField label="Template link" value={link}/>
+  </details>
+}
+
+export function WorkflowEditor({ base, board, member, item, channel, template, close }: FormProps & {
+  item?: Workflow; channel: string; template?: string; close: (open?: number) => void
 }) {
   const latest = item && board.workflows?.find(w => w.id === item.id)
   const current = latest ?? item
@@ -124,11 +136,23 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
   const [draft, save, clear, busy, setBusy, temporary] = useDraft(member + base + '/workflow/' + (item?.id ?? 'new'), blank)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(false)
+  const [incoming, setIncoming] = useState<Template | null | undefined>(template ? undefined : null)
+  useEffect(() => {
+    if (!template) return
+    let data
+    try { data = JSON.parse(decodeURIComponent(template)) }
+    catch { setError('This template link is incomplete. Ask for a fresh copy.'); return }
+    let active = true
+    request<Template>(base + '/workflows/template', data).then(result => {
+      if (active) setIncoming(result)
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [template, base])
   const editor = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!editor.current?.closest('dialog[open]')) return
-    editor.current.querySelector<HTMLElement>(preview ? 'h2' : 'form :is(input, textarea):enabled')?.focus()
-  }, [preview])
+    editor.current.querySelector<HTMLElement>(preview || incoming ? 'h2' : 'form :is(input, textarea):enabled')?.focus()
+  }, [preview, incoming])
   const [removed, setRemoved] = useState<{ field: FormField; index: number }>()
   const [published, setPublished] = useState<Pick<Workflow, 'id' | 'name' | 'channel' | 'owner'>>()
   const fields = draft.fields.map(f => ({ ...f, choices: f.choices.map(c => c.trim()).filter(Boolean) }))
@@ -163,6 +187,30 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
+  if (incoming !== null) return <div ref={editor} className="template-preview">
+    <h2>Workflow template</h2>
+    {error ? <p className="error" role="alert">{error}</p> : !incoming ? <p role="status">Checking fields…</p> : <>
+      <p>Review the form before using it. You’ll choose the owner and channel. No runner or approval rules will be copied.</p>
+      <section className="flow-sample" aria-label="Template preview">
+        <h3>{incoming.name}</h3>
+        {incoming.description && <p>{incoming.description}</p>}
+        <SampleFields fields={incoming.fields}/>
+        <small>Preview only. Answers here won’t be saved.</small>
+      </section>
+      {draft !== blank && <p className="notice">You already have an unpublished workflow in this tab.</p>}
+    </>}
+    <div className="flow-footer">
+      {incoming && <button className={draft === blank ? 'primary' : 'secondary'} disabled={busy} onClick={() => {
+        if (draft !== blank && !confirm('Replace your unpublished draft with this template?')) return
+        const duplicate = board.workflows?.some(w => w.name.toLowerCase() === incoming.name.toLowerCase())
+        save({ ...blank, ...incoming, name: duplicate ? incoming.name.slice(0, 53) + ' (copy)' : incoming.name, owner: 0, channel: '' })
+        setIncoming(null)
+      }}>{draft === blank ? 'Use template' : 'Replace draft with template'}<ArrowRight/></button>}
+      {(error || draft !== blank) && <button className="primary" onClick={() => { setIncoming(null); setError('') }}>
+        {draft === blank ? 'Start from scratch' : 'Continue my draft'}
+      </button>}
+    </div>
+  </div>
   if (published) return <div className="published-flow">
     <h2>Workflow ready</h2>
     <div className="inline"><CircleCheck/><b>{published.name}</b></div>
@@ -209,14 +257,17 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
         <label>Description<textarea rows={2} maxLength={500} value={draft.description} placeholder="When should someone use this form?"
           onChange={e => save({ ...draft, description: e.target.value })}/></label>
         <div className="flow-grid">
-          <label>Post requests in<select disabled={locked} value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
+          <label>Post requests in<select required disabled={locked} value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
+            {!draft.channel && <option value="">Choose a channel</option>}
             {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}</select>
           </label>
-          <label>Owner<select disabled={!!item} value={draft.owner} onChange={e => save({ ...draft, owner: Number(e.target.value) })}>
+          <label>Owner<select required disabled={!!item} value={draft.owner || ''} onChange={e => save({ ...draft, owner: Number(e.target.value) })}>
+            {!draft.owner && <option value="">Choose an owner</option>}
             {board.members.map(m => <option key={m.id} value={m.id}>{m.name}{m.id === member && ' (you)'}</option>)}</select>
           </label>
         </div>
-        <small>{draft.owner === member ? 'You' : person(board, draft.owner) + ' will'} manage this form and review incoming requests. Everyone in this project can use it.</small>
+        <small>{!draft.owner ? 'The owner will' : draft.owner === member ? 'You' : person(board, draft.owner) + ' will'} manage this form and review incoming requests. Everyone in this project can use it.</small>
+        {current && <TemplateLink base={base} item={current}/>}
         <fieldset disabled={locked}>
           <div className="inline"><h3>Request fields</h3><small className="push">{draft.fields.length} / 12</small></div>
           {draft.fields.map((field, i) => <div className="field-card" key={i}>
@@ -272,7 +323,7 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
         <span className="inline sample-heading"><Eye/>Live preview</span>
         <h3>{draft.name || 'Untitled workflow'}</h3>
       </>}
-      <div className="inline flow-owner"><UserRound/>{person(board, draft.owner)} · #{draft.channel}</div>
+      <div className="inline flow-owner"><UserRound/>{draft.owner ? person(board, draft.owner) : 'Choose an owner'} · {draft.channel ? '#' + draft.channel : 'Choose a channel'}</div>
       {draft.description && <p>{draft.description}</p>}
       <SampleFields key={JSON.stringify(fields.map(f => [f.label, f.type, f.choices]))} fields={fields}/>
       <small>You can try the fields here. Preview answers stay in this window.</small>
