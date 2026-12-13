@@ -41,10 +41,24 @@ auth.post('/login', async (req, res) => {
   const { name: username, password, invite, team, project } = credentials.extend({
     invite: z.string().optional(), team: name.optional(), project: name.optional()
   }).parse(req.body)
+  const lookup = db.prepare('SELECT id,password FROM members WHERE name = ?')
+  let account = lookup.get(username)
+  const salt = account ? String(account.password).split('.')[0] : token()
+  let key = await derive(password, salt, 64) as Buffer
+  // An earlier submission can finish creating the account while scrypt runs.
+  if (!account && invite) {
+    account = lookup.get(username)
+    if (account) key = await derive(password, String(account.password).split('.')[0], 64) as Buffer
+  }
+
+  const invalidInvite = 'Check your name and password. If this link was used or expired, sign in or ask for a new invite.'
   let member: number
-  if (invite) {
-    const salt = token()
-    const key = await derive(password, salt, 64) as Buffer
+  if (account || !invite) {
+    if (!account || !timingSafeEqual(key, Buffer.from(String(account.password).split('.')[1], 'hex'))) {
+      throw new Problem(invite ? invalidInvite : 'Incorrect name or password.', 401)
+    }
+    member = Number(account.id)
+  } else {
     member = transaction(() => {
       if (!workspace()) {
         if (invite !== setup || !team || !project) throw new Problem('Use the setup link from the server terminal.')
@@ -54,21 +68,14 @@ auth.post('/login', async (req, res) => {
         addProject('Team')
       } else {
         const result = db.prepare('DELETE FROM invites WHERE hash = ? AND expires > ?').run(hash(invite), Date.now())
-        if (!result.changes) throw new Problem('Invite is invalid or expired.')
+        if (!result.changes) throw new Problem(invalidInvite, 401)
       }
-      const result = db.prepare('INSERT OR IGNORE INTO members(name,password) VALUES (?,?)')
+      const result = db.prepare('INSERT INTO members(name,password) VALUES (?,?)')
         .run(username, salt + '.' + key.toString('hex'))
-      if (!result.changes) throw new Problem('Name already taken.')
       return Number(result.lastInsertRowid)
     })
-  } else {
-    const row = db.prepare('SELECT id,password FROM members WHERE name = ?').get(username)
-    const [salt, saved] = String(row?.password ?? 'missing.').split('.')
-    const key = await derive(password, salt, 64) as Buffer
-    if (!row || !timingSafeEqual(key, Buffer.from(saved, 'hex'))) throw new Problem('Incorrect name or password.', 401)
-    member = Number(row.id)
+    events.emit('change')
   }
-  if (invite) events.emit('change')
   const session = token()
   db.prepare('DELETE FROM sessions WHERE expires <= ? OR hash = ?').run(Date.now(), sessionHash(req))
   db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(hash(session), member, Date.now() + 30 * day)

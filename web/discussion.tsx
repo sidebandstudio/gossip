@@ -94,7 +94,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       maxLength={kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript'}/>
     {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
     {error && <span className="error">{error}</span>}
-    <div className="inline"><small>Visible to the whole team</small><button className="primary push" disabled={busy}>Post <Send/></button></div>
+    <div className="inline"><small>Visible to the whole team</small><button className="primary push" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
   </form>
 }
 
@@ -102,15 +102,18 @@ export function Thread({ base, board, id, member, version, back }: {
   base: string; board: Board; id: number; member: number; version: number; back: () => void
 }) {
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[] }>()
+  const [retry, setRetry] = useState(0)
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let active = true
+    setLoadError('')
     request<NonNullable<typeof thread>>(base + '/threads/' + id).then(t => {
       if (active) setThread(t)
-    }).catch(e => setError(e.message))
+    }).catch(e => { if (active) setLoadError(e.message) })
     return () => { active = false }
-  }, [base, id, version])
+  }, [base, id, version, retry])
   async function send(data: { state: string } | { body: string }, form?: HTMLFormElement) {
     setBusy(true)
     setError('')
@@ -123,6 +126,8 @@ export function Thread({ base, board, id, member, version, back }: {
   const item = thread?.item
   return <article>
     <button className="back" onClick={back}><ArrowLeft/>Back to feed</button>
+    {loadError && <p className="error" role="alert">{loadError} <button onClick={() => setRetry(r => r + 1)}>Retry</button></p>}
+    {!item && !loadError && <p role="status">Loading discussion…</p>}
     {error && <p className="error">{error}</p>}
     {item && <>
       <Meta item={item} board={board}/>
@@ -147,7 +152,7 @@ export function Thread({ base, board, id, member, version, back }: {
         void send({ body: String(new FormData(e.currentTarget).get('body')) }, e.currentTarget)
       }}>
         <textarea name="body" required maxLength={8000} rows={3} placeholder="Write a reply…"/>
-        <button className="primary push" disabled={busy}><Send/>Reply</button>
+        <button className="primary push" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>
     </>}
   </article>

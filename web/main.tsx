@@ -37,6 +37,9 @@ function Workspace({ account }: { account: Account }) {
   const [board, setBoard] = useState<Board>()
   const [version, setVersion] = useState(0)
   const [offline, setOffline] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog>()
   const [view, setView] = useState<View>('all')
@@ -67,9 +70,15 @@ function Workspace({ account }: { account: Account }) {
     const params = new URLSearchParams({ view, q: search, offset: String(offset) })
     if (channel) params.set('channel', channel)
     const timer = setTimeout(() => {
+      setLoading(true)
+      setLoadError('')
       request<Board>(base + '/board?' + params).then(data => {
         if (active) setBoard(data)
-      }).catch(e => setError(e.message))
+      }).catch(e => {
+        if (active) setLoadError(e.message)
+      }).finally(() => {
+        if (active) setLoading(false)
+      })
     }, search ? 180 : 0)
     return () => { active = false; clearTimeout(timer) }
   }, [base, view, search, channel, version, offset])
@@ -92,6 +101,8 @@ function Workspace({ account }: { account: Account }) {
   async function create(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     const name = String(new FormData(e.currentTarget).get('name')).trim()
+    setSaving(true)
+    setError('')
     try {
       if (dialog === 'project') {
         const result = await request<{ id: number }>('/projects', { name })
@@ -102,6 +113,7 @@ function Workspace({ account }: { account: Account }) {
         setDialog(undefined)
       }
     } catch (e) { setError((e as Error).message) }
+    setSaving(false)
   }
   const agents = board?.agents.filter(a => a.status !== 'done') || []
   const clean = !search && !offset && !channel && view === 'all'
@@ -150,7 +162,12 @@ function Workspace({ account }: { account: Account }) {
         <button onClick={() => setDialog('agent')}><Bot/>Connect agent</button>
         <button onClick={() => setDialog('invite')}><UserPlus/>Invite teammate</button>
         <div className="profile"><Avatar label={user.name}/><b>{user.name}</b>
-          <button title="Sign out" onClick={async () => { await request('/logout', {}); location.replace('/') }}><LogOut/></button>
+          <button title="Sign out" onClick={async () => {
+            try {
+              await request('/logout', {})
+              location.replace('/')
+            } catch (e) { setError((e as Error).message) }
+          }}><LogOut/></button>
         </div>
       </div>
     </nav>
@@ -167,7 +184,9 @@ function Workspace({ account }: { account: Account }) {
       </header>
       {offline && <div className="notice">Reconnecting to live updates…</div>}
       {error && !dialog && <div className="error">{error}</div>}
+      {loadError && <div className="error" role="alert">{loadError} <button onClick={() => setVersion(v => v + 1)}>Retry</button></div>}
       <div className="content">
+        {loading && !board && <p role="status">Loading workspace…</p>}
         {board && (topic ? <Thread key={topic} base={base} id={topic} board={board} version={version} member={user.id} back={() => setTopic(0)}/> : <>
           <div className="feedtitle">
             <h1>{search ? 'Search results' : channel ? '# ' + channel : view === 'all' ? 'Activity' : views[view].label}</h1>
@@ -208,7 +227,7 @@ function Workspace({ account }: { account: Account }) {
         <h2>New {dialog}</h2>
         <label>Name<input name="name" autoFocus required maxLength={dialog === 'channel' ? 32 : 48}/></label>
         {error && <span className="error">{error}</span>}
-        <button className="primary">Create {dialog}</button>
+        <button className="primary" disabled={saving}>{saving ? 'Creating…' : 'Create ' + dialog}</button>
       </form>}
     </Modal>}
   </div>
@@ -218,7 +237,8 @@ function App() {
   const [state, setState] = useState<Account | { setup: boolean }>()
   const [error, setError] = useState('')
   useEffect(() => { request<Account | { setup: boolean }>('/account').then(setState).catch(e => setError(e.message)) }, [])
-  if (!state) return <p role="status">{error || 'Loading Gossip…'}</p>
+  if (error) return <p className="error" role="alert">{error} <button onClick={() => location.reload()}>Retry</button></p>
+  if (!state) return <p role="status">Loading Gossip…</p>
   if ('setup' in state) return <Login setup={state.setup}/>
   return <Workspace account={state}/>
 }
