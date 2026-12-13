@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!index.html
+!model.ts
+!server/
+!server/*.ts
+!web/
+!web/*.tsx
+!web/*.css
+!web/*.svg
+!skills/
+!skills/gossip/
+!skills/gossip/SKILL.md
+!test/
+!test/*.js

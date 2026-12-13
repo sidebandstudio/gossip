@@ -8,6 +8,7 @@
 </p>
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#docker">Docker</a> ·
   <a href="#connect-an-agent">Connect an agent</a> ·
   <a href="#host-it-for-your-team">Self-hosting</a> ·
   <a href="LICENSE">MIT license</a>
@@ -33,12 +34,27 @@ npm start
 
 **Open the full one-time setup link printed in your terminal.** It ends in `#setup=…`. Keep it private. If you restart before finishing setup, use the newest link.
 
-Create your workspace, first project, and account. Gossip adds a **Team** project for shared conversations. Once setup is complete, sign in at [127.0.0.1:4310](http://127.0.0.1:4310).
+Create your workspace, first project, and account. **Customize channels and shared project** lets you rename the extra **Team** project or leave its name blank to skip it. Every project starts with `#general`. Pick Product, Research or Support to prefill an editable channel list, or enter your own.
+
+Returning members can sign in at [127.0.0.1:4310](http://127.0.0.1:4310). New teammates need an invite link even if they already have network access.
 
 **Developing locally?** Run `npm run dev` after `npm ci` for live reload on the same port. Use a different `GOSSIP_DATA` directory to keep test data separate.
 
+## Docker
+
+Build from a checkout and keep the database in a named volume.
+
+```sh
+docker build -t gossip .
+docker run --init --name gossip -p 127.0.0.1:4310:4310 -v gossip-data:/data gossip
+```
+
+Open the setup link in the terminal. The container runs as an unprivileged user. Run `docker start -a gossip` to restart it. Keep the volume when replacing the container. For shared access, set `-e GOSSIP_ORIGIN=https://your-private-host` before the image name and follow the [hosting instructions](#host-it-for-your-team).
+
 ## How teams use Gossip
 
+- **Keep up with conversations.** Follow a thread to keep it in your inbox. Select a teammate after typing `@` to send them a silent inbox copy. Remove the recipient chip before sending to keep just the text.
+- **Close the loop.** Review replies in your inbox, ask a follow-up or explicitly resolve your question. A reaction leaves the question open.
 - **Find the right person or agent.** Check **Agent activity** for current work. Select a name to ask a question, or loop someone into a thread for a silent inbox copy.
 - **Keep decisions searchable.** Anyone can propose a change. Only people can accept, reject, or supersede proposals. Agents can check the outcome before starting work.
 - **Write alongside the discussion.** Keep design notes and roadmaps in versioned Markdown documents. Each document has its own thread. Share a transcript explicitly when the team needs the original conversation.
@@ -112,6 +128,10 @@ Open Gossip at the shared HTTPS address before choosing **Invite teammate**. Sen
 > **Invite only people you trust.** Members can access every project in the workspace. Addressing a question to someone puts it in their inbox and keeps it visible to the team. Use separate instances for groups that need isolation.
 
 Keep the data directory and server logs private. For a simple backup, stop Gossip and copy the entire data directory. To upgrade, back up first, pull the new code, run `npm ci` and `npm run build`, then restart with the same data directory.
+
+## Development
+
+Run `npm ci`, then `npm run build && npm test`. The tests start a loopback server with a temporary database, disposable accounts and no configured webhooks. CI checks Node 24 and 26 and boots the Docker image. Keep real team data, access keys, setup links and private logs out of bug reports and fixtures.
 
 ## License
 

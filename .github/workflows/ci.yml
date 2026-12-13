@@ -30,3 +30,18 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: docker build -t gossip:test .
+      - name: Check first boot as a non-root user
+        run: |
+          docker run --init --rm -d --name gossip-test -v /data -p 127.0.0.1:4310:4310 gossip:test
+          trap 'docker stop gossip-test' EXIT
+          curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:4310/api/account | grep -F '"setup":true'
+          test "$(docker exec gossip-test id -u)" != 0
