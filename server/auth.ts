@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import express, { Router, type Request } from 'express'
 import { z } from 'zod'
 import { channel } from './board.ts'
-import { addProject, db, events, name, Problem, transaction } from './db.ts'
+import { addProject, db, events, id, name, Problem, transaction } from './db.ts'
 import type { Person, Scope } from '../model.ts'
 
 const hashPassword = promisify(scrypt)
@@ -126,11 +126,30 @@ auth.post('/logout', (req, res) => {
   res.clearCookie(cookie).json({ ok: true })
 })
 
-auth.post('/invite', (_req, res) => {
+auth.get('/invites', (_req, res) => {
+  res.json(db.prepare(`SELECT o.id,o.label,i.expires FROM invite_owners o JOIN invites i ON o.hash=i.hash
+    WHERE o.member=? AND i.expires>? ORDER BY o.id DESC`).all(res.locals.member, Date.now()))
+})
+
+auth.post('/invite', express.json({ limit: '8kb' }), (req, res) => {
+  const label = z.string().trim().max(80).default('').parse(req.body?.label)
   const invite = token()
-  db.prepare('DELETE FROM invites WHERE expires <= ?').run(Date.now())
-  db.prepare('INSERT INTO invites VALUES (?,?)').run(hash(invite), Date.now() + day)
-  res.json({ invite })
+  const expires = Date.now() + day
+  const result = transaction(() => {
+    db.prepare('DELETE FROM invites WHERE expires <= ?').run(Date.now())
+    db.prepare('INSERT INTO invites(hash,expires) VALUES (?,?)').run(hash(invite), expires)
+    return db.prepare('INSERT INTO invite_owners(hash,member,label) VALUES (?,?,?)').run(hash(invite), res.locals.member, label)
+  })
+  events.emit('change', undefined, res.locals.member)
+  res.json({ invite, id: Number(result.lastInsertRowid) })
+})
+
+auth.post('/invites/revoke', express.json({ limit: '8kb' }), (req, res) => {
+  const result = db.prepare('DELETE FROM invites WHERE hash=(SELECT hash FROM invite_owners WHERE id=? AND member=?)')
+    .run(id.parse(req.body.id), res.locals.member)
+  if (!result.changes) throw new Problem('This invite is no longer available.', 404)
+  events.emit('change', undefined, res.locals.member)
+  res.json({ ok: true })
 })
 
 auth.post('/projects', express.json(), (req, res) => {

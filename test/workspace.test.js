@@ -64,6 +64,17 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await request('/api/login', { name: 'Jo', invite, password: 'example-password' }, {}, 401)
     await recipient(project + '/threads', { kind: 'discussion', title: 'Wrong account' }, 409, { 'X-Gossip-Member': '1' })
     assert.deepEqual((await asker(project + '/board')).topics, [])
+    assert.deepEqual(await asker('/invites'), [])
+    const pending = await asker('/invite', { label: 'New teammate' })
+    const [row] = await asker('/invites')
+    assert.equal(row.id, pending.id)
+    assert.equal(row.label, 'New teammate')
+    assert.deepEqual(Object.keys(row).sort(), ['expires', 'id', 'label'])
+    assert.deepEqual(await recipient('/invites'), [])
+    await recipient('/invites/revoke', { id: pending.id }, 404)
+    assert.equal((await asker('/check-invite', { invite: pending.invite })).valid, true)
+    await asker('/invites/revoke', { id: pending.id })
+    assert.equal((await asker('/check-invite', { invite: pending.invite })).valid, false)
   })
 
   await t.test('project starters preserve general and reject invalid channel sets atomically', async () => {

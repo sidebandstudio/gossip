@@ -152,33 +152,82 @@ export function Login({ setup }: { setup: boolean }) {
 
 function CopyField({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
-  return <div className="copy">
+  const [manual, setManual] = useState(false)
+  return <><div className="copy">
     <input aria-label="Copy value" readOnly value={value} onFocus={e => e.target.select()}/>
-    <button type="button" aria-label="Copy" onClick={async () => {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
+    <button type="button" aria-label={copied ? 'Copied' : 'Copy'} onClick={async e => {
+      const field = e.currentTarget.parentElement?.querySelector('input')
+      try {
+        await navigator.clipboard.writeText(value)
+        setManual(false)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      } catch {
+        field?.select()
+        setManual(true)
+      }
     }}>{copied ? <Check/> : <Copy/>}</button>
-  </div>
+  </div>{manual && <small role="status">Clipboard unavailable. Copy the selected text manually.</small>}</>
 }
 
-export function Invite() {
-  const [link, setLink] = useState('')
+type Invitation = { id: number; label: string; expires: number }
+
+export function Invite({ version }: { version: number }) {
+  const [created, setCreated] = useState<{ id: number; invite: string }>()
+  const [pending, setPending] = useState<Invitation[]>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    request<Invitation[]>('/invites').then(rows => {
+      if (!active) return
+      setPending(rows)
+      if (created && !rows.some(row => row.id === created.id)) setCreated(undefined)
+      if (rows.length) timer = setTimeout(() => setRefresh(v => v + 1), Math.max(1000, rows.at(-1)!.expires - Date.now()))
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false; clearTimeout(timer) }
+  }, [version, created, refresh])
   return <>
     <h2>Invite a teammate</h2>
     <p>Send the full link to one teammate so they can create their account. It grants access to every project, works once and expires in 24 hours.</p>
-    {link ? <CopyField value={link}/> : <button className="primary" disabled={busy} onClick={async () => {
+    {created ? <>
+      <CopyField value={location.origin + '/#invite=' + created.invite}/>
+      <small>Copy this link now. You can revoke it later, but you can’t display it again.</small>
+      <button className="secondary" onClick={() => setCreated(undefined)}>Invite another teammate</button>
+    </> : <form onSubmit={async e => {
+      e.preventDefault()
+      const label = new FormData(e.currentTarget).get('label')
       setBusy(true)
       setError('')
       try {
-        const { invite } = await request<{ invite: string }>('/invite', {})
-        setLink(location.origin + '/#invite=' + invite)
+        setCreated(await request<{ id: number; invite: string }>('/invite', { label }))
       } catch (e) { setError((e as Error).message) }
       setBusy(false)
-    }}>{busy ? 'Creating invite…' : 'Create invite link'}</button>}
-    {error && <p className="error">{error}</p>}
+    }}>
+      <label>Private label (optional)<input name="label" maxLength={80} placeholder="Who is this for?" disabled={busy}/></label>
+      <button className="primary" disabled={busy}>{busy ? 'Creating invite…' : 'Create invite link'}</button>
+    </form>}
+    {error && <p className="error" role="alert">{error}</p>}
+    {!!pending?.length && <section className="deliveries">
+      <h3>Your pending invites</h3>
+      {pending.map(row => <div key={row.id}>
+        <div><b>{row.label || 'Invite #' + row.id}</b>
+          <small>Expires {new Date(row.expires).toLocaleString()}</small></div>
+        <button className="secondary" disabled={busy} onClick={async () => {
+          if (!confirm('Revoke this invite? Anyone with the link will need a new one.')) return
+          setBusy(true)
+          setError('')
+          try {
+            await request('/invites/revoke', { id: row.id })
+            if (row.id === created?.id) setCreated(undefined)
+          } catch (e) { setError((e as Error).message) }
+          setRefresh(v => v + 1)
+          setBusy(false)
+        }}>Revoke</button>
+      </div>)}
+    </section>}
   </>
 }
 

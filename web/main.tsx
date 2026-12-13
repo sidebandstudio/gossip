@@ -532,7 +532,7 @@ function Workspace({ account }: { account: Account }) {
         {error && <span role="alert" className="error">{error}</span>}
         <button className="primary">Save preferences</button>
       </form>}
-      {dialog === 'invite' && <Invite/>}
+      {dialog === 'invite' && <Invite version={version}/>}
       {dialog === 'work' && board && <NewWork base={base} board={board} member={user.id} created={id => { openThread(id); setDialog(undefined) }}/>}
       {dialog === 'areas' && board && <Areas base={base} board={board}/>}
       {dialog === 'agent' && <Connections project={project} member={user.id} version={version}/>}
