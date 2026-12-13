@@ -49,6 +49,12 @@ export function Row({ item, board, open }: { item: Topic; board: Board; open: ()
   </button>
 }
 
+function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
+  if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+  event.preventDefault()
+  if (!event.repeat && !event.currentTarget.querySelector('button:disabled')) event.currentTarget.requestSubmit()
+}
+
 export function Compose({ base, board, channel, initial, to, onPost }: {
   base: string; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
 }) {
@@ -71,7 +77,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       setBusy(false)
     }
   }
-  return <form onSubmit={submit}>
+  return <form onKeyDown={sendShortcut} onSubmit={submit}>
     <h2>New post</h2>
     <div className="inline">
       <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
@@ -94,7 +100,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       maxLength={kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript'}/>
     {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
     {error && <span className="error">{error}</span>}
-    <div className="inline"><small>Visible to the whole team</small><button className="primary push" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
+    <div className="inline"><small>Visible to the whole team</small><button className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
   </form>
 }
 
@@ -147,12 +153,12 @@ export function Thread({ base, board, id, member, version, back }: {
       {thread?.replies.map(r => <div className="reply" key={r.id}>
         <Byline author={r} board={board} time={r.created}/><p>{r.body}</p>
       </div>)}
-      <form className="reply" onSubmit={e => {
+      <form className="reply" onKeyDown={sendShortcut} onSubmit={e => {
         e.preventDefault()
         void send({ body: String(new FormData(e.currentTarget).get('body')) }, e.currentTarget)
       }}>
         <textarea name="body" required maxLength={8000} rows={3} placeholder="Write a reply…"/>
-        <button className="primary push" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
+        <button className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>
     </>}
   </article>
