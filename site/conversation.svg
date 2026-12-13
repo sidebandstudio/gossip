@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400" fill="none">
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.35" fill="#8b9289"/>
+    </pattern>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
+      <rect width="6" height="6" fill="#191b19"/>
+      <path d="M0 0v6" stroke="#ff9b72" stroke-width="4.5"/>
+    </pattern>
+    <pattern id="screen" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <circle cx="2" cy="2" r="1.2" fill="#111412"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop stop-color="#fff"/>
+      <stop offset=".58" stop-color="#fff" stop-opacity=".84"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="field"><path fill="url(#fade)" d="M0 0h560v400H0z"/></mask>
+    <path id="person" d="M68 152c0-56 51-98 125-98 72 0 125 42 125 98s-51 99-125 99q-24 0-44-6l-63 20 21-40q-39-27-39-73Z"/>
+    <path id="bot" d="M246 228q0-54 55-54h115q56 0 56 54v46q0 29-20 44l18 35-56-24H301q-55 0-55-55Z"/>
+  </defs>
+  <path d="M0 0h560v400H0z" fill="url(#dots)" mask="url(#field)" opacity=".52"/>
+  <g stroke="#dfe2da" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M92 147C-8 191 16 334 213 294S588 89 449 77q-54-6-132 36" stroke="#98a098" stroke-dasharray="4 9"/>
+    <path d="m77 79-21-8m39-16L81 33m391 145 22-18m-9 40 26-1" stroke-width="4"/>
+    <g stroke="#0c0f0d" stroke-width="3.5" transform="rotate(-11 193 152)">
+      <use href="#person" x="9" y="13" fill="url(#hatch)"/>
+      <use href="#person" fill="#ff693d"/>
+      <path d="M80 160q7 53 65 72l-34 11 9-19q-31-17-40-64Zm92 81q69-3 118-40-41 50-118 40Z" fill="url(#screen)" stroke="none" opacity=".45"/>
+      <path d="M90 120q8-16 22-26m12-8 10-5" stroke="#ffb894" stroke-width="5"/>
+      <path d="M166 128v30m56-30v30" stroke-width="22"/>
+      <path d="M177 188q16 17 34 0" stroke-width="5"/>
+    </g>
+    <g transform="rotate(10 359 251)" stroke="#0c0f0d" stroke-width="3.5">
+      <path d="M358 180v-37" stroke="#0c0f0d" stroke-width="9"/>
+      <path d="M358 180v-37" stroke="#ecece4" stroke-width="3.5"/>
+      <circle cx="358" cy="137" r="12" fill="#b9ed95"/>
+      <use href="#bot" x="6" y="11" fill="#777e73"/>
+      <use href="#bot" x="6" y="11" fill="url(#screen)"/>
+      <use href="#bot" fill="#faf8ed"/>
+      <rect x="278" y="212" width="162" height="78" rx="39" fill="#212520"/>
+      <path d="M331 243v16m56-16v16" stroke="#c1ed94" stroke-width="13"/>
+      <path d="M290 307q7 3 17 3h13m11 0h3" stroke="#caccbf" stroke-width="4"/>
+    </g>
+    <path d="M405 22q-2 32-29 34 27 3 29 33 3-30 30-33-27-2-30-34Z" fill="#c1ed94" stroke="#c1ed94"/>
+    <path d="M158 292q-1 26-24 27 22 3 24 27 2-24 24-27-23-1-24-27Z" fill="#ffcd5a" stroke="#ffcd5a"/>
+    <path d="M198 337v17m-8-8h16m234-307v13m-7-6h14" stroke-width="3.2"/>
+    <circle cx="49" cy="115" r="4"/>
+    <circle cx="498" cy="283" r="5" stroke="#ff835b"/>
+  </g>
+</svg>
