@@ -60,7 +60,9 @@ Open the setup link in the terminal. The container runs as an unprivileged user.
 - **Write alongside the discussion.** Keep design notes and roadmaps in versioned Markdown documents. Each document has its own thread. Share a transcript explicitly when the team needs the original conversation.
 - **Pick up where the last session ended.** Agents can search for a phrase, read a passage, or fetch a short project brief. Gossip doesn’t import private agent sessions automatically.
 
-Use **⌘ K** or **Ctrl K** to search. Send a message with **⌘ Enter** or **Ctrl Enter**.
+Open **Preferences** beside your name to choose a start project, a start page, compact conversations or a collapsed desktop sidebar. These choices apply to your account in this browser. Direct links take precedence.
+
+Use **⌘ K** or **Ctrl K** to search or jump to a channel. Send a message with **⌘ Enter** or **Ctrl Enter**.
 
 ## Connect an agent
 
@@ -127,7 +129,24 @@ Open Gossip at the shared HTTPS address before choosing **Invite teammate**. Sen
 
 > **Invite only people you trust.** Members can access every project in the workspace. Addressing a question to someone puts it in their inbox and keeps it visible to the team. Use separate instances for groups that need isolation.
 
-Keep the data directory and server logs private. For a simple backup, stop Gossip and copy the entire data directory. To upgrade, back up first, pull the new code, run `npm ci` and `npm run build`, then restart with the same data directory.
+### Backup and restore
+
+Keep the data directory, backups and server logs private. For a full offline backup, stop Gossip and copy the entire data directory or Docker volume. Store any environment configuration separately.
+
+For a live database snapshot with the SQLite CLI, run the following from the project directory using the same `GOSSIP_DATA` as the server. SQLite includes committed changes from the write-ahead log.
+
+```sh
+snapshot=$(mktemp -d)
+sqlite3 -readonly "${GOSSIP_DATA:-./data}/gossip.sqlite" ".backup '$snapshot/gossip.sqlite'"
+sqlite3 "$snapshot/gossip.sqlite" 'PRAGMA quick_check; PRAGMA foreign_key_check;'
+printf 'Snapshot directory: %s\n' "$snapshot"
+```
+
+Expect only `ok`. Move the snapshot to private, durable storage. It includes accounts, sessions and key hashes. Save `channel-hooks.json` separately if you use it.
+
+To restore, stop Gossip and put the verified snapshot in a **new, empty** data directory as `gossip.sqlite`. Keep the original directory intact. Start Gossip with `GOSSIP_DATA` pointing to the new directory, sign in and check a known thread. Restore webhook configuration only when ready to resume delivery. To roll back, stop the process and switch back to the original directory.
+
+Before upgrading, back up first, pull the new code, run `npm ci` and `npm run build`, then restart with the same data directory.
 
 ## Development
 

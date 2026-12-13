@@ -344,3 +344,13 @@ header > button { flex: none }
 .starters button { padding: 5px 9px; background: var(--control); color: #d6dbd5; font-size: 12px }
 .starters button:hover { background: var(--hover) }
 .starters button[aria-pressed=true] { background: #ff693d24; color: #ffb89e }
+.profile button + button { margin-left: 0 }
+.dense .row { padding-block: 8px; gap: 2px }
+.dense .row .byline .avatar { width: 30px; height: 30px; top: 9px; left: 16px }
+.dense .preview { -webkit-line-clamp: 2 }
+.dense .reply { margin-top: 12px; padding-top: 12px }
+.dense .post p { line-height: 1.5 }
+@media (hover: hover) {
+  .dense .row.grouped { min-height: 30px; padding-block: 3px }
+  .dense .row.grouped > time, .dense .row.grouped .replies { padding-top: 0; top: 5px }
+}

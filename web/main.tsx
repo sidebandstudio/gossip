@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, UserPlus, X } from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, UserPlus, X } from 'lucide-react'
 import type { Account, Board, Kind } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
@@ -30,13 +30,19 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
-type Dialog = 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team'
+type Dialog = 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team'
 
 const initial = new URLSearchParams(location.search)
 
 function Workspace({ account }: { account: Account }) {
   const { user, projects } = account
-  const project = projects.find(p => p.id === Number(initial.get('project'))) || projects[0]
+  const preferenceKey = 'gossip:preferences:' + user.id
+  const [preferences, setPreferences] = useState(() => {
+    try { return new URLSearchParams(localStorage.getItem(preferenceKey) || '') }
+    catch { return new URLSearchParams() }
+  })
+  const start = initial.size ? initial : preferences
+  const project = projects.find(p => p.id === Number(start.get('project'))) || projects[0]
   const base = '/projects/' + project.id
   const [board, setBoard] = useState<Board>()
   const [version, setVersion] = useState(0)
@@ -47,13 +53,13 @@ function Workspace({ account }: { account: Account }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(initial.has('guide') ? 'guide' : undefined)
-  const initialView = initial.get('view') as View
+  const initialView = start.get('view') as View
   const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : 'all')
   const [channel, setChannel] = useState(initial.get('channel') || '')
   const [search, setSearch] = useState('')
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1)
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(preferences.has('collapsed'))
   const [suggesting, setSuggesting] = useState(false)
   const [highlight, setHighlight] = useState(0)
   const [menu, setMenu] = useState(false)
@@ -231,7 +237,7 @@ function Workspace({ account }: { account: Account }) {
   const detail = topic > 0 && board && <Thread inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
     version={board.topics.find(t => t.id === topic)?.updated ?? version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/>
   const split = !!detail && view !== 'documents' && !search
-  return <div className={'shell' + (split ? ' split' : '') + (collapsed ? ' collapsed' : '')}>
+  return <div className={'shell' + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
       <Brand/>
@@ -265,6 +271,7 @@ function Workspace({ account }: { account: Account }) {
         <button onClick={() => setDialog('agent')}><Bot/>Connect agent</button>
         <button onClick={() => setDialog('invite')}><UserPlus/>Invite teammate</button>
         <div className="profile"><Avatar label={user.name}/><b>{user.name}</b>
+          <button title="Preferences" aria-label="Preferences" onClick={() => setDialog('preferences')}><Settings/></button>
           <button title="Sign out" onClick={async () => {
             try {
               await request('/logout', {})
@@ -368,6 +375,32 @@ function Workspace({ account }: { account: Account }) {
       {(dialog === 'guide' || dialog === 'edit') && <Editor members={board?.members ?? []} agents={board?.agents ?? []} channels={board?.channels ?? []}
         path={base + (dialog === 'guide' ? '/guide' : '/documents/' + topic)}
         topic={dialog === 'edit' ? topic : undefined} close={() => { setDialog(undefined); setVersion(v => v + 1) }}/>}
+      {dialog === 'preferences' && <form onSubmit={e => {
+        e.preventDefault()
+        const next = new URLSearchParams()
+        new FormData(e.currentTarget).forEach((value, key) => next.set(key, String(value)))
+        try {
+          localStorage.setItem(preferenceKey, next.toString())
+          setPreferences(next)
+          setCollapsed(next.has('collapsed'))
+          setDialog(undefined)
+          setMenu(false)
+          setError('')
+        } catch { setError('Allow site storage in this browser to save preferences.') }
+      }}>
+        <h2>Preferences</h2>
+        <p>Saved for {user.name} in this browser. Links to specific conversations always open directly.</p>
+        <label>Start project<select name="project" defaultValue={preferences.get('project') || projects[0].id}>
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select></label>
+        <label>Start page<select name="view" defaultValue={preferences.get('view') || 'all'}>
+          {Object.entries(views).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label className="inline"><input name="dense" type="checkbox" defaultChecked={preferences.has('dense')}/>Compact conversations</label>
+        <label className="inline"><input name="collapsed" type="checkbox" defaultChecked={preferences.has('collapsed')}/>Start with the desktop sidebar collapsed</label>
+        {error && <span role="alert" className="error">{error}</span>}
+        <button className="primary">Save preferences</button>
+      </form>}
       {dialog === 'invite' && <Invite/>}
       {dialog === 'agent' && <Connections project={project} member={user.id}/>}
       {dialog === 'team' && <><h2>Team & agents</h2>{people}{tasks}</>}
