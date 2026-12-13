@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import { unified } from 'unified'
 import parse from 'remark-parse'
@@ -80,17 +80,43 @@ function section(body: string) {
   return body
 }
 
-export default memo(function Document({ body }: { body: string }) {
+function outline(text: string) {
+  function label(node: Node): string {
+    return node.value ?? node.children?.map(label).join('') ?? ''
+  }
+  const headings: string[] = []
+  function visit(node: Node) {
+    if (node.type === 'heading') headings.push(label(node).slice(0, 100) || 'Untitled heading')
+    else node.children?.forEach(visit)
+  }
+  visit(parser.parse(text))
+  return { text, headings }
+}
+
+export default memo(function Document({ body, discuss }: { body: string; discuss?: (text: string) => void }) {
+  const reader = useRef<HTMLDivElement>(null)
+  const [selection, setSelection] = useState('')
+  const [heading, setHeading] = useState<number>()
+  useEffect(() => {
+    function select() {
+      const range = window.getSelection()
+      setSelection(range && reader.current?.contains(range.anchorNode) && reader.current.contains(range.focusNode)
+        ? range.toString().trim() : '')
+    }
+    document.addEventListener('selectionchange', select)
+    return () => document.removeEventListener('selectionchange', select)
+  }, [body])
   const [page, setPage] = useState(0)
-  const first = useMemo(() => section(body), [body])
-  const [rest, setRest] = useState<string[]>([])
+  const first = useMemo(() => outline(section(body)), [body])
+  const [rest, setRest] = useState<ReturnType<typeof outline>[]>([])
   useEffect(() => {
     setPage(0)
     setRest([])
-    let start = first.length
+    let start = first.text.length
     function next() {
       const part = section(body.slice(start))
-      setRest(parts => [...parts, part])
+      const page = outline(part)
+      setRest(parts => [...parts, page])
       start += part.length
       if (start < body.length) timer = setTimeout(next, 0)
     }
@@ -100,12 +126,29 @@ export default memo(function Document({ body }: { body: string }) {
   }, [body, first])
   const pages = [first, ...rest]
   const index = Math.min(page, pages.length - 1)
-  const text = pages[index]
+  const { text } = pages[index]
+  useEffect(() => {
+    const el = reader.current!
+    const target = heading === undefined ? null : el.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')[heading]
+    el.scrollTop = target ? target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0
+  }, [index, heading, text])
   const content = useMemo(() => <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{text}</Markdown>, [text])
-  return <div className="markdown">
-    {pages.length > 1 && <select aria-label="Document section" value={index} onChange={e => setPage(Number(e.target.value))}>
-      {pages.map((text, i) => <option key={i} value={i}>{i + 1} / {pages.length} · {text.match(/^#+ (.+)/m)?.[1] || text.slice(0, 60)}</option>)}
-    </select>}
-    {content}
-  </div>
+  return <>
+    <div className="reader-tools">
+      {(pages.length > 1 || first.headings.length > 0) && <select aria-label="Document section"
+        value={index + ':' + (heading ?? '')} onChange={e => {
+          const [page, offset] = e.target.value.split(':')
+          setPage(Number(page))
+          setHeading(offset ? Number(offset) : undefined)
+        }}>
+        {pages.map(({ headings }, i) => <optgroup key={i} label={'Section ' + (i + 1)}>
+          <option value={i + ':'}>{pages.length === 1 ? 'Contents' : 'Section ' + (i + 1) + ' of ' + pages.length}</option>
+          {headings.map((name, j) => <option key={j} value={i + ':' + j}>{name}</option>)}
+        </optgroup>)}
+      </select>}
+      {discuss && <button className="secondary" disabled={!selection} onMouseDown={e => e.preventDefault()}
+        onClick={() => discuss(selection)}>{selection ? 'Discuss selection' : 'Select text to discuss'}</button>}
+    </div>
+    <div ref={reader} className="markdown" tabIndex={0}>{content}</div>
+  </>
 })

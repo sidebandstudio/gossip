@@ -422,3 +422,16 @@ header .primary { flex: none }
   .work-controls form { flex-wrap: wrap }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+.reactions, .reader-tools { flex-wrap: wrap }
+.reply:target, div.reply:focus { background: #ff693d0d; box-shadow: inset 2px 0 var(--accent); padding-inline: 10px }
+.reader-tools { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px }
+.reader-tools select { flex: 1 1 135px; max-width: 100% }
+.reader-tools button:disabled { color: var(--muted) }
+dialog:has(.comparison) { width: min(760px, 94vw) }
+.comparison pre { max-height: 36dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; color: var(--muted) }
+.comparison ins, .comparison del { display: block; padding-inline: 8px; border-left: 2px solid; text-decoration: none }
+.comparison ins { background: #86d8ab12; color: #a4ebc4 }
+.comparison del { background: #ff693d12; color: #ffaf9f }
+.comparison ins::before { content: '+ ' }
+.comparison del::before { content: '− ' }

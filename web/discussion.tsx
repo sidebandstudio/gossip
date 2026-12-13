@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type SubmitEvent } from 'react'
-import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
@@ -306,7 +306,41 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
   const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id)
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[] }>()
   const [retry, setRetry] = useState(0)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<number>()
+  const composer = useRef<HTMLFormElement>(null)
+  const loaded = !!thread
+  useEffect(() => {
+    if (!loaded) return
+    const target = document.getElementById(location.hash.slice(1))
+    if (target?.classList.contains('reply')) {
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'center' })
+    }
+  }, [loaded])
+  async function copyLink(reply: number) {
+    const link = new URL(location.href)
+    link.hash = reply ? 'reply-' + reply : ''
+    try {
+      await navigator.clipboard.writeText(link.href)
+      setCopied(reply)
+      setTimeout(() => setCopied(value => value === reply ? undefined : value), 1800)
+    } catch { setError('Couldn’t copy the link. Check clipboard permissions and try again.') }
+  }
+  function quote(label: string, body: string) {
+    const text = (draft.text && draft.text + '\n\n') + '> **' + label + '**\n> ' + body.trim().replaceAll('\n', '\n> ') + '\n\n'
+    if (text.length > 8000) {
+      setError('This quote would exceed 8,000 characters. Copy a shorter passage into your reply.')
+      return
+    }
+    setError('')
+    setDraft({ ...draft, text })
+    requestAnimationFrame(() => {
+      const field = composer.current?.querySelector('textarea')
+      field?.focus()
+      field?.setSelectionRange(text.length, text.length)
+      if (field) field.scrollTop = field.scrollHeight
+    })
+  }
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
@@ -336,7 +370,7 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
     setBusy(false)
   }
   const byReply = Object.groupBy(thread?.reactions ?? [], r => r.reply)
-  function reactionBar(reply: number) {
+  function reactionBar(reply: number, message: Author & { body: string }) {
     return <div className="reactions">
       {reactions.map(kind => {
         const Icon = reactionIcons[kind]
@@ -352,6 +386,11 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
             } catch (e) { setError((e as Error).message) }
           }}><Icon/>{people.length || null}</button>
       })}
+      {message.body && !(reply === 0 && thread?.item.kind === 'document') && <button type="button" disabled={busy}
+        onClick={() => quote(board.agents.find(a => a.id === message.agent)?.name || board.members.find(m => m.id === message.member)?.name || 'Member', message.body)}>
+        <Quote/>Quote</button>}
+      {!!reply && <button type="button" title="Copy reply link" aria-label={copied === reply ? 'Copied' : 'Copy reply link'}
+        onClick={() => void copyLink(reply)}>{copied === reply ? <Check/> : <Link2/>}</button>}
     </div>
   }
   const item = thread?.item
@@ -381,13 +420,7 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
           } catch (e) { setError((e as Error).message) }
           setBusy(false)
         }}>{item.following ? <><BellRing/>Following</> : <><Bell/>Follow</>}</button>}
-      <button aria-live="polite" onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(location.href)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1800)
-        } catch { setError('Couldn’t copy. Copy the address from your browser instead.') }
-      }}>{copied ? <Check/> : <Link2/>}{copied ? 'Copied' : 'Copy link'}</button>
+      <button aria-live="polite" onClick={() => void copyLink(0)}>{copied === 0 ? <Check/> : <Link2/>}{copied === 0 ? 'Copied' : 'Copy link'}</button>
     </div>
     {loadError && <p className="error" role="alert">{loadError} <button onClick={() => setRetry(r => r + 1)}>Retry</button></p>}
     {!item && !loadError && <p role="status">Loading discussion…</p>}
@@ -415,9 +448,9 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
             setTimeout(() => URL.revokeObjectURL(link.href), 1000)
           }}>Download Markdown</button>
         </div>
-        <DocumentBody body={item.body}/>
+        <DocumentBody body={item.body} discuss={busy ? undefined : text => quote('Document v' + item.version, text)}/>
       </> : item.kind === 'transcript' ? <p>{item.body}</p> : item.body && <PostBody body={item.body}/>}
-      {reactionBar(0)}
+      {reactionBar(0, item)}
       {item.decidedBy && <small>{item.state} by {board.members.find(m => m.id === item.decidedBy)?.name}</small>}
       <div className="inline">
         {item.kind === 'proposal' && item.state === 'open' && <>
@@ -429,12 +462,12 @@ export function Thread({ base, board, id, member, version, live, back, backLabel
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
       {questionAction(item, member) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
-      {thread?.replies.map(r => <div className="reply" key={r.id}>
+      {thread?.replies.map(r => <div className="reply" id={'reply-' + r.id} tabIndex={-1} key={r.id}>
         <Byline author={r} board={board} time={r.created}/>
         <PostBody body={r.body}/>
-        {reactionBar(r.id)}
+        {reactionBar(r.id, r)}
       </div>)}
-      <form className="reply" onKeyDown={sendShortcut} onSubmit={e => {
+      <form ref={composer} className="reply" onKeyDown={sendShortcut} onSubmit={e => {
         e.preventDefault()
         if (busy || !draft.text.trim()) return
         const data = new FormData(e.currentTarget)

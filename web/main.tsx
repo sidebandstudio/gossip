@@ -89,7 +89,8 @@ function Workspace({ account }: { account: Account }) {
     if (view !== 'all') params.set('view', view)
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
-    history.replaceState({ channel, view, topic, search, pages }, '', '?' + params)
+    const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#reply-\d+$/.test(location.hash) ? location.hash : ''
+    history.replaceState({ channel, view, topic, search, pages }, '', '?' + params + hash)
   }, [project.id, channel, view, topic, dialog, search, pages])
 
   useEffect(() => {

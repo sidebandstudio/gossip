@@ -12,8 +12,8 @@ const RawPreview: Body = ({ body }) => body
 const Post = lazy<Body>(() => import('./markdown.tsx').then(m => ({ default: m.Post }), () => ({ default: RawPost })))
 const Preview = lazy<Body>(() => import('./markdown.tsx').then(m => ({ default: m.Preview }), () => ({ default: RawPreview })))
 
-export function DocumentBody({ body }: { body: string }) {
-  return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown body={body}/></Suspense>
+export function DocumentBody({ body, discuss }: { body: string; discuss?: (text: string) => void }) {
+  return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown body={body} discuss={discuss}/></Suspense>
 }
 
 export function PostBody({ body }: { body: string }) {
@@ -34,11 +34,27 @@ export function Editor({ path, members, agents, channels, topic, close }: {
   const selected = channel || channels[0]
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [comparison, setComparison] = useState<{ from: number; to: number; changes: import('diff').Change[] }>()
+  async function compare() {
+    if (!data) return
+    setBusy(true)
+    setError('')
+    try {
+      const other = data.version === current ? current - 1 : current
+      const [{ diffLines }, revision] = await Promise.all([import('diff'), request<Guide>(path + '?version=' + other)])
+      const [from, to] = other < data.version ? [revision, data] : [data, revision]
+      const changes = diffLines(from.body, to.body, { timeout: 150, maxEditLength: 3000 })
+      if (changes) setComparison({ from: from.version, to: to.version, changes })
+      else setError('Too many changes for an inline comparison. Use the revision menu to read each version.')
+    } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+  }
   async function load(version?: number) {
     setBusy(true)
     setError('')
     try {
       const value = await request<Guide>(path + (version ? '?version=' + version : ''))
+      setComparison(undefined)
       setData(value)
       setDraft(value.body)
       setSettings(value.settings)
@@ -77,6 +93,20 @@ export function Editor({ path, members, agents, channels, topic, close }: {
           </option>)}
         </select>
       </label>}
+      {current > 1 && <button className="secondary" disabled={busy} aria-expanded={!!comparison}
+        onClick={() => comparison ? setComparison(undefined) : void compare()}>
+        {comparison ? 'Hide comparison' : 'Compare with v' + (data.version === current ? current - 1 : current)}
+      </button>}
+      {comparison && <section className="comparison">
+        <b>Published text · v{comparison.from} → v{comparison.to}</b>
+        {!comparison.changes.some(c => c.added || c.removed) ? <p>No text changes.</p> :
+          <pre tabIndex={0}>{comparison.changes.map((change, i) => {
+            if (change.added) return <ins key={i}>{change.value}</ins>
+            if (change.removed) return <del key={i}>{change.value}</del>
+            const lines = change.value.split('\n')
+            return lines.length > 8 ? lines.slice(0, 3).join('\n') + '\n… ' + (lines.length - 6) + ' unchanged lines …\n' + lines.slice(-3).join('\n') : change.value
+          })}</pre>}
+      </section>}
       <form onSubmit={async e => {
         e.preventDefault()
         setBusy(true)
