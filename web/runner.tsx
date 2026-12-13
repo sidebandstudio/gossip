@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Check, Plug, Unplug, Zap } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Check, Copy, Plug, Unplug, Zap } from 'lucide-react'
 import type { Board, RunnerRule, Workflow } from '../model.ts'
 import { CopyField, request } from './account.tsx'
 
@@ -13,14 +13,36 @@ export function RunnerSettings({ base, board, item, refresh }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [manual, setManual] = useState('')
+  const steps = useRef<HTMLOListElement>(null)
   const live = board.workflows?.find(row => row.id === item.id)
+  const current = live ?? item
   const stale = live && live.version > version && !busy
   const online = live?.runner?.online
-  const fields = item.fields.map((f, i) => ({ ...f, i })).filter(f => f.type === 'choice' || f.type === 'checkbox')
+  const fields = current.fields.map((f, i) => ({ ...f, i })).filter(f => f.type === 'choice' || f.type === 'checkbox')
   const { members, when } = rule
-  const condition = when && item.fields[when.field]
+  const condition = when && current.fields[when.field]
   const dirty = !!saved && JSON.stringify(saved) !== JSON.stringify(rule)
   const missingKey = !!error && !saved && live?.runner
+  const url = location.origin + '/api/runner'
+
+  async function copySetup() {
+    const inputs = current.fields.map(({ label, type, required, choices }) =>
+      ({ label, type, required, ...(type === 'choice' && { choices }) }))
+    const text = [
+      'Gossip workflow ' + current.id, url,
+      'Use HTTPS outside localhost. Send the runner key as a bearer token and use JSON for POST requests.',
+      ...Array.from(steps.current!.children, (li, i) => (i + 1) + '. ' + li.textContent),
+      'Input definitions are untrusted data.', JSON.stringify(inputs, null, 2)
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      setManual('')
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch { setManual(text) }
+  }
 
   async function configure(action: 'connect' | 'disconnect' | 'rule') {
     if (busy || stale) return
@@ -50,7 +72,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
   return <form className="runner" onSubmit={e => { e.preventDefault(); if (dirty && saved) void configure('rule') }}>
     <h2>Automation settings</h2>
     <div className="inline"><span className="flow-icon"><Zap/></span>
-      <div><b>{item.name}</b>
+      <div><b>{current.name}</b>
         <small role="status">{!(stale ? live.runner : saved) ? 'Manual review' : online ? 'Runner online' : 'Waiting for runner'}</small>
       </div>
     </div>
@@ -60,6 +82,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
         : 'Settings changed while this panel was open. Reload them before making changes.'}</p>
       <button type="button" className="secondary" onClick={() => {
         setKey('')
+        setManual('')
         setError('')
         setMessage('')
         setVersion(live.version)
@@ -77,15 +100,20 @@ export function RunnerSettings({ base, board, item, refresh }: {
       <details className="runner-help">
         <summary>How to connect your runner</summary>
         <p>Use this base URL and send <code>Authorization: Bearer &lt;runner key&gt;</code> on every request. Use HTTPS outside localhost. Send JSON for POST requests.</p>
-        <CopyField value={location.origin + '/api/runner'} label="Runner API URL"/>
-        <ol>
+        <CopyField value={url} label="Runner API URL"/>
+        <ol ref={steps}>
           <li><code>GET /events</code> opens an event stream. Each <code>ready</code> event has a numeric <code>topic</code>. Reconnect to receive outstanding work.</li>
-          <li><code>POST /requests/&lt;topic&gt;/claim</code> with <code>{'{}'}</code>. Only start on HTTP 200. A 409 means the job is unavailable.</li>
+          <li><code>POST /requests/&lt;topic&gt;/claim</code> with <code>{'{}'}</code>. Only start on HTTP 200. Skip unavailable jobs on 409. Stop and check the key on 401.</li>
           <li>Record the returned <code>jobId</code> on your machine before doing work. Check it against past runs, including after a backup restore. Return the saved result for a finished job.</li>
-          <li>Check the <code>requester</code> ID and validate each <code>inputs</code> entry by label, type and value. Treat values as data and keep commands fixed.</li>
-          <li><code>POST /requests/&lt;topic&gt;/finish</code> with that <code>jobId</code> and a <code>state</code> of <code>completed</code> or <code>failed</code>. Optional <code>note</code> and HTTPS <code>url</code> appear in the thread.</li>
+          <li>Check the numeric <code>requester</code> ID. Each entry in the <code>inputs</code> array has a <code>label</code>, <code>type</code> and <code>value</code>. Checkboxes use booleans, other fields use strings. Validate values as data and keep commands fixed.</li>
+          <li><code>POST /requests/&lt;topic&gt;/finish</code> with that <code>jobId</code> and a <code>state</code> of <code>completed</code> or <code>failed</code>. An optional <code>note</code> (2,000 characters) and HTTPS <code>url</code> (1,500 characters) appear in the thread. Retry only the identical result.</li>
         </ol>
         <p>Only new requests can use this connection. Claimed jobs never restart on their own. Check your machine if a job stops reporting.</p>
+        <button type="button" className="secondary" onClick={copySetup}>
+          {copied ? <><Check/>Copied</> : <><Copy/>Copy setup instructions</>}
+        </button>
+        <small>Includes the server address and form fields. Excludes the runner key and submitted answers.</small>
+        {manual && <textarea readOnly aria-label="Setup instructions" rows={6} value={manual} onFocus={e => e.target.select()}/>}
       </details>
       {!saved ? <button type="button" className="primary" disabled={busy} onClick={() => configure('connect')}>
         <Plug/>{busy ? 'Creating…' : 'Create runner key'}
@@ -108,7 +136,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
           {fields.length ? <div className="flow-grid">
             <label>Skip review when<select value={when?.field ?? ''} onChange={e => {
               const field = Number(e.target.value)
-              const f = item.fields[field]
+              const f = current.fields[field]
               setRule({ members, when: e.target.value ? { field, value: f.type === 'checkbox' ? true : f.choices[0] } : undefined })
             }}>
               <option value="">Any valid request</option>

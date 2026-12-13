@@ -610,7 +610,7 @@ function Workspace({ account }: { account: Account }) {
         <button className="primary">Save preferences</button>
       </form>}
       {dialog === 'workflow' && board && <WorkflowEditor base={base} member={user.id} board={board} item={workflow}
-        channel={channel} close={() => { setDialog(undefined); setVersion(v => v + 1) }}/>}
+        channel={channel} close={open => { setDialog(undefined); setVersion(v => v + 1); if (open) startRequest(open) }}/>}
       {dialog === 'runner' && board && workflow && <RunnerSettings base={base} board={board} item={workflow}
         refresh={() => setVersion(v => v + 1)}/>}
       {dialog === 'request' && board && workflow && <RequestForm base={base} member={user.id} board={board} item={workflow}

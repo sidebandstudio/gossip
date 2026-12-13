@@ -132,3 +132,9 @@
     border: 1px solid var(--line); border-radius: 12px; padding: 22px; background: var(--canvas)
   }
 }
+.published-flow { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px }
+.published-flow .inline > svg { color: #86d8ab }
+.published-flow .copy { margin-block: 7px }
+.published-flow small, .runner-help small { display: block; line-height: 1.5 }
+.runner-help > button { margin: 14px 0 8px }
+.runner-help textarea { margin-top: 8px }

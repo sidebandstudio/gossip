@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type SubmitEvent } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, Eye, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
 import { canRunAutomatically, type Board, type FormField, type RequestDetail, type RequestState, type Topic, type Workflow } from '../model.ts'
-import { request } from './account.tsx'
+import { CopyField, request } from './account.tsx'
 import { useDraft } from './draft.ts'
 import './workflows.css'
 
@@ -14,6 +14,10 @@ export type RequestFilter = keyof typeof filters
 
 function person(board: Board, id: number) {
   return board.members.find(m => m.id === id)?.name || 'Member'
+}
+
+function formLink(base: string, id: number) {
+  return location.origin + '/?project=' + base.split('/').at(-1) + '&view=workflows&form=' + id
 }
 
 export function Workflows({ board, member, open, edit, configure, start, filter, select, create, before, search }: {
@@ -96,7 +100,7 @@ function Fields({ fields, values, change }: {
 type FormProps = { base: string; board: Board; member: number }
 
 export function WorkflowEditor({ base, board, member, item, channel, close }: FormProps & {
-  item?: Workflow; channel: string; close: () => void
+  item?: Workflow; channel: string; close: (open?: number) => void
 }) {
   const latest = item && board.workflows?.find(w => w.id === item.id)
   const current = latest ?? item
@@ -109,6 +113,7 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(false)
   const [removed, setRemoved] = useState<{ field: FormField; index: number }>()
+  const [published, setPublished] = useState<Pick<Workflow, 'id' | 'name' | 'channel' | 'owner'>>()
   const fields = draft.fields.map(f => ({ ...f, choices: f.choices.map(c => c.trim()).filter(Boolean) }))
   const conflict = item && (!latest || draft.version !== latest.version)
   const locked = !!current?.runner
@@ -132,12 +137,31 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
     setBusy(true)
     setError('')
     try {
-      await request(base + '/workflows' + (item ? '/' + item.id : ''), { ...draft, fields })
+      const { id } = await request<{ id: number }>(base + '/workflows' + (item ? '/' + item.id : ''), { ...draft, fields })
       clear()
-      if (form.isConnected) close()
+      if (form.isConnected) {
+        if (item) close()
+        else setPublished({ id, name: draft.name.trim(), channel: draft.channel, owner: draft.owner })
+      }
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
+  if (published) return <div className="published-flow">
+    <h2>Workflow ready</h2>
+    <div className="inline"><CircleCheck/><b>{published.name}</b></div>
+    <p>Requests go to #{published.channel}. {published.owner === member
+      ? 'You’ll review them. Choose Automate beside the form to connect a runner.'
+      : person(board, published.owner) + ' can review them and connect a runner.'}</p>
+    <div>
+      <b>Share the form</b>
+      <CopyField label="Form link" value={formLink(base, published.id)}/>
+      <small>Teammates sign in to use this link. Opening it never starts a job.</small>
+    </div>
+    <div className="inline">
+      <button className="secondary" onClick={() => close()}>Done</button>
+      <button autoFocus className="primary push" onClick={() => close(published.id)}>Open form<ArrowRight/></button>
+    </div>
+  </div>
   return <div className={'flow-editor' + (preview ? ' trying' : '')}>
     <h2>{preview ? draft.name || 'Form preview' : item ? 'Edit workflow' : 'New workflow'}</h2>
     {!preview && <form onSubmit={submit}>
@@ -320,8 +344,7 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
     <div className="inline flow-owner"><UserRound/>{person(board, item.owner)} · #{item.channel}
       <button type="button" className="push" aria-label="Copy form link" title="Copy form link" onClick={async () => {
         try {
-          const url = location.origin + '/?project=' + base.split('/').at(-1) + '&view=workflows&form=' + item.id
-          await navigator.clipboard.writeText(url)
+          await navigator.clipboard.writeText(formLink(base, item.id))
           setCopied(true)
         } catch { setError('Couldn’t copy the form link. Check clipboard permissions.') }
       }}>{copied ? <Check/> : <Link2/>}</button>
