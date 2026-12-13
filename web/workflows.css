@@ -113,3 +113,22 @@
 .previous-answers summary { cursor: pointer; color: var(--muted); font-size: 13px }
 .previous-answers[open] { padding-bottom: 16px; border-bottom: 1px solid var(--line) }
 .previous-answers[open] summary { margin-bottom: 12px }
+.flow-editor, .flow-sample, .form-conflict { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) }
+.flow-editor:not(.trying) .flow-sample { display: none }
+.flow-editor .field-card input { scroll-margin-block: 90px }
+.flow-sample p { white-space: pre-wrap }
+.flow-sample > label, .flow-sample > .inline { min-width: 0 }
+.flow-sample .sample-heading { font-weight: 550; color: #ffae91; font-size: 13px; margin-bottom: 2px }
+.modal .flow-sample h3 { margin: 0 0 -6px; font-size: 20px; letter-spacing: -.04em }
+.form-conflict .inline { flex-wrap: wrap }
+.form-conflict summary { cursor: pointer }
+.form-conflict p { color: inherit; overflow-wrap: anywhere; margin-top: 6px }
+@media (min-width: 880px) {
+  dialog:has(.flow-editor:not(.trying)) { width: min(930px, 94vw) }
+  .flow-editor:not(.trying) { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 20px 28px }
+  .flow-editor h2 { grid-column: 1 / -1 }
+  .flow-editor:not(.trying) .flow-sample {
+    display: grid; align-self: start; position: sticky; top: 30px; overflow-y: auto; max-height: calc(100dvh - 125px);
+    border: 1px solid var(--line); border-radius: 12px; padding: 22px; background: var(--canvas)
+  }
+}

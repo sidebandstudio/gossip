@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type SubmitEvent } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, Eye, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
 import { canRunAutomatically, type Board, type FormField, type RequestDetail, type RequestState, type Topic, type Workflow } from '../model.ts'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
@@ -98,13 +98,23 @@ type FormProps = { base: string; board: Board; member: number }
 export function WorkflowEditor({ base, board, member, item, channel, close }: FormProps & {
   item?: Workflow; channel: string; close: () => void
 }) {
-  const blank = useMemo(() => item ?? {
-    name: '', description: '', channel: channel || 'general', owner: member, paused: false, fields: [blankField]
-  }, [item, channel, member])
-  const [draft, save, clear, busy, setBusy, temporary] = useDraft(member + base + '/workflow/' + (item ? item.id + '/' + item.version : 'new'), blank)
+  const latest = item && board.workflows?.find(w => w.id === item.id)
+  const current = latest ?? item
+  const blank = useMemo(() => ({
+    name: current?.name ?? '', description: current?.description ?? '', channel: current?.channel ?? (channel || 'general'),
+    owner: current?.owner ?? member, paused: current?.paused ?? false, fields: current?.fields ?? [blankField],
+    version: current?.version
+  }), [current?.id, current?.version, channel, member])
+  const [draft, save, clear, busy, setBusy, temporary] = useDraft(member + base + '/workflow/' + (item?.id ?? 'new'), blank)
   const [error, setError] = useState('')
-  const [preview, setPreview] = useState<(string | boolean)[]>()
+  const [preview, setPreview] = useState(false)
+  const [removed, setRemoved] = useState<{ field: FormField; index: number }>()
   const fields = draft.fields.map(f => ({ ...f, choices: f.choices.map(c => c.trim()).filter(Boolean) }))
+  const conflict = item && (!latest || draft.version !== latest.version)
+  const locked = !!current?.runner
+  function focusField(i: number) {
+    requestAnimationFrame(() => document.getElementById('field-label-' + i)?.focus())
+  }
   function update(index: number, values: Partial<FormField>) {
     save({ ...draft, fields: draft.fields.with(index, { ...draft.fields[index], ...values }) })
   }
@@ -113,10 +123,11 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
     const [field] = fields.splice(index, 1)
     fields.splice(index + delta, 0, field)
     save({ ...draft, fields })
+    focusField(index + delta)
   }
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (busy || preview) return
+    if (busy || preview || conflict) return
     const form = e.currentTarget
     setBusy(true)
     setError('')
@@ -127,65 +138,111 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
-  return <form className="flow-editor" onSubmit={submit}>
+  return <div className={'flow-editor' + (preview ? ' trying' : '')}>
     <h2>{preview ? draft.name || 'Form preview' : item ? 'Edit workflow' : 'New workflow'}</h2>
-    {preview ? <>
-      <small>Preview · #{draft.channel} · {person(board, draft.owner)}</small>
-      {draft.description && <p>{draft.description}</p>}
-      <Fields fields={fields} values={preview} change={(i, value) => setPreview(preview.with(i, value))}/>
-      <button type="button" className="secondary" onClick={() => setPreview(undefined)}><ArrowLeft/>Back to editing</button>
-    </> : <fieldset disabled={busy}>
-      {item?.runner && <p className="flow-hint">Disconnect the runner in Automation settings to change the name, channel or fields.</p>}
-      <label>Workflow name<input name="name" required disabled={!!item?.runner} maxLength={60} value={draft.name} placeholder="What can the team request?"
-        onChange={e => save({ ...draft, name: e.target.value })}/></label>
-      <label>Description<textarea rows={2} maxLength={500} value={draft.description} placeholder="When should someone use this form?"
-        onChange={e => save({ ...draft, description: e.target.value })}/></label>
-      <div className="flow-grid">
-        <label>Post requests in<select disabled={!!item?.runner} value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
-          {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}</select>
-        </label>
-        <label>Owner<select disabled={!!item} value={draft.owner} onChange={e => save({ ...draft, owner: Number(e.target.value) })}>
-          {board.members.map(m => <option key={m.id} value={m.id}>{m.name}{m.id === member && ' (you)'}</option>)}</select>
-        </label>
-      </div>
-      <small>{draft.owner === member ? 'You' : person(board, draft.owner) + ' will'} manage this form and review incoming requests. Everyone in this project can use it.</small>
-      <fieldset disabled={!!item?.runner}>
-      <div className="inline"><h3>Request fields</h3><small className="push">{draft.fields.length} / 12</small></div>
-      {draft.fields.map((field, i) => <div className="field-card" key={i}>
-        <div className="inline">
-          <b>Field {i + 1}</b>
-          <button className="push" type="button" disabled={!i} aria-label={'Move field ' + (i + 1) + ' up'} onClick={() => move(i, -1)}><ArrowUp/></button>
-          <button type="button" disabled={i === draft.fields.length - 1} aria-label={'Move field ' + (i + 1) + ' down'} onClick={() => move(i, 1)}><ArrowDown/></button>
-          <button type="button" aria-label={'Remove field ' + (i + 1)} onClick={() => save({ ...draft, fields: draft.fields.toSpliced(i, 1) })}><Trash2/></button>
-        </div>
-        <div className="flow-grid">
-          <label>Label<input required maxLength={60} value={field.label} onChange={e => update(i, { label: e.target.value })}/></label>
-          <label>Type<select value={field.type} onChange={e => update(i, { type: e.target.value as FormField['type'], choices: [] })}>
-            {Object.entries(types).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-          </select></label>
-        </div>
-        {field.type === 'choice' && <label>Options · one per line<small>Use 2 to 30 different options, up to 60 characters each.</small><textarea required rows={3} value={field.choices.join('\n')}
-          onChange={e => update(i, { choices: e.target.value.split('\n') })}/></label>}
-        <input aria-label={'Hint for field ' + (i + 1)} maxLength={160} placeholder="Hint (optional)" value={field.hint}
-          onChange={e => update(i, { hint: e.target.value })}/>
-        <label className="inline"><input type="checkbox" checked={field.required}
-          onChange={e => update(i, { required: e.target.checked })}/>Required</label>
-      </div>)}
-      {draft.fields.length < 12 && <button className="secondary" type="button"
-        onClick={() => save({ ...draft, fields: [...draft.fields, blankField] })}><Plus/>Add field</button>}
-      </fieldset>
-      {item && <label className="inline"><input type="checkbox" checked={draft.paused}
-        onChange={e => save({ ...draft, paused: e.target.checked })}/>Pause new requests</label>}
-      {draft !== blank && <div className="inline"><small>{temporary ? 'Keep this tab open to retain your edits.' : 'Draft saved in this tab'}</small>
-        <button type="button" className="push" onClick={() => { if (confirm('Discard this draft?')) clear() }}>Discard</button>
+    {!preview && <form onSubmit={submit}>
+      {conflict && !busy && <div className="notice form-conflict" role="alert">
+        {latest ? <>
+          <b>This workflow changed while you were editing.</b>
+          <details>
+            <summary>Compare with the saved version</summary>
+            <p>{latest.name} · #{latest.channel}{latest.paused && ' · Paused'}</p>
+            <p>{latest.description}</p>
+            {latest.fields.map(f => <p key={f.label}>{f.label} · {types[f.type]}{f.required && ' · Required'}{f.choices.length ? ' · ' + f.choices.join(', ') : ''}</p>)}
+          </details>
+          <div className="inline">
+            <button type="button" className="secondary" onClick={() => {
+              if (confirm('Replace your draft with the saved form?')) { clear(); setRemoved(undefined); setError('') }
+            }}>Load saved form</button>
+            <button type="button" className="secondary" disabled={locked} onClick={() => {
+              save({ ...draft, version: latest.version, paused: latest.paused })
+              setError('')
+            }}>Keep my edits</button>
+          </div>
+        </> : 'This workflow moved. Open it from Workflows to compare your draft with the latest version.'}
       </div>}
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="inline flow-footer">
-        <button className="secondary" type="button" onClick={() => setPreview(draft.fields.map(f => f.type === 'checkbox' ? false : ''))}>Preview</button>
-        <button type="submit" className="primary push">{busy ? 'Saving…' : item ? 'Save changes' : 'Create workflow'}</button>
-      </div>
-    </fieldset>}
-  </form>
+      {locked && <p className="flow-hint">Disconnect the runner in Automation settings to change the name, channel or fields.</p>}
+      <fieldset disabled={busy}>
+        <label>Workflow name<input name="name" required disabled={locked} maxLength={60} value={draft.name} placeholder="What can the team request?"
+          onChange={e => save({ ...draft, name: e.target.value })}/></label>
+        <label>Description<textarea rows={2} maxLength={500} value={draft.description} placeholder="When should someone use this form?"
+          onChange={e => save({ ...draft, description: e.target.value })}/></label>
+        <div className="flow-grid">
+          <label>Post requests in<select disabled={locked} value={draft.channel} onChange={e => save({ ...draft, channel: e.target.value })}>
+            {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}</select>
+          </label>
+          <label>Owner<select disabled={!!item} value={draft.owner} onChange={e => save({ ...draft, owner: Number(e.target.value) })}>
+            {board.members.map(m => <option key={m.id} value={m.id}>{m.name}{m.id === member && ' (you)'}</option>)}</select>
+          </label>
+        </div>
+        <small>{draft.owner === member ? 'You' : person(board, draft.owner) + ' will'} manage this form and review incoming requests. Everyone in this project can use it.</small>
+        <fieldset disabled={locked}>
+          <div className="inline"><h3>Request fields</h3><small className="push">{draft.fields.length} / 12</small></div>
+          {draft.fields.map((field, i) => <div className="field-card" key={i}>
+            <div className="inline">
+              <b>Field {i + 1}</b>
+              <button className="push" type="button" disabled={!i} aria-label={'Move field ' + (i + 1) + ' up'} onClick={() => move(i, -1)}><ArrowUp/></button>
+              <button type="button" disabled={i === draft.fields.length - 1} aria-label={'Move field ' + (i + 1) + ' down'} onClick={() => move(i, 1)}><ArrowDown/></button>
+              <button type="button" aria-label={'Remove field ' + (i + 1)} onClick={() => {
+                setRemoved({ field, index: i })
+                save({ ...draft, fields: draft.fields.toSpliced(i, 1) })
+              }}><Trash2/></button>
+            </div>
+            <div className="flow-grid">
+              <label>Label<input id={'field-label-' + i} required maxLength={60} value={field.label} onChange={e => update(i, { label: e.target.value })}/></label>
+              <label>Type<select value={field.type} onChange={e => update(i, { type: e.target.value as FormField['type'], choices: [] })}>
+                {Object.entries(types).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              </select></label>
+            </div>
+            {field.type === 'choice' && <label>Options · one per line<small>Use 2 to 30 different options, up to 60 characters each.</small><textarea required rows={3} value={field.choices.join('\n')}
+              onChange={e => update(i, { choices: e.target.value.split('\n') })}/></label>}
+            <input aria-label={'Hint for field ' + (i + 1)} maxLength={160} placeholder="Hint (optional)" value={field.hint}
+              onChange={e => update(i, { hint: e.target.value })}/>
+            <label className="inline"><input type="checkbox" checked={field.required}
+              onChange={e => update(i, { required: e.target.checked })}/>Required</label>
+          </div>)}
+          {removed && draft.fields.length < 12 && <div className="inline" role="status">
+            <small>Removed {removed.field.label || 'field ' + (removed.index + 1)}</small>
+            <button className="push" type="button" onClick={() => {
+              save({ ...draft, fields: draft.fields.toSpliced(removed.index, 0, removed.field) })
+              setRemoved(undefined)
+              focusField(removed.index)
+            }}>Undo</button>
+          </div>}
+          {draft.fields.length < 12 && <button className="secondary" type="button" onClick={() => {
+            save({ ...draft, fields: [...draft.fields, blankField] })
+            focusField(draft.fields.length)
+          }}><Plus/>Add field</button>}
+        </fieldset>
+        {item && <label className="inline"><input type="checkbox" checked={draft.paused}
+          onChange={e => save({ ...draft, paused: e.target.checked })}/>Pause new requests</label>}
+        {draft !== blank && <div className="inline"><small>{temporary ? 'Keep this tab open to retain your edits.' : 'Draft saved in this tab'}</small>
+          <button type="button" className="push" onClick={() => { if (confirm('Discard this draft?')) { clear(); setRemoved(undefined); setError('') } }}>Discard</button>
+        </div>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="inline flow-footer">
+          <button className="secondary" type="button" onClick={() => setPreview(true)}>Preview</button>
+          <button type="submit" disabled={!!conflict} className="primary push">{busy ? 'Saving…' : item ? 'Save changes' : 'Create workflow'}</button>
+        </div>
+      </fieldset>
+    </form>}
+    <section className="flow-sample" aria-label="Form preview">
+      {!preview && <>
+        <span className="inline sample-heading"><Eye/>Live preview</span>
+        <h3>{draft.name || 'Untitled workflow'}</h3>
+      </>}
+      <div className="inline flow-owner"><UserRound/>{person(board, draft.owner)} · #{draft.channel}</div>
+      {draft.description && <p>{draft.description}</p>}
+      <SampleFields key={JSON.stringify(fields.map(f => [f.label, f.type, f.choices]))} fields={fields}/>
+      <small>You can try the fields here. Preview answers stay in this window.</small>
+      {preview && <button type="button" className="secondary" onClick={() => setPreview(false)}><ArrowLeft/>Back to editing</button>}
+    </section>
+  </div>
+}
+
+function SampleFields({ fields }: { fields: FormField[] }) {
+  const [values, setValues] = useState(() => fields.map<string | boolean>(f => f.type === 'checkbox' ? false : ''))
+  return <Fields fields={fields} values={values} change={(i, value) => setValues(values.with(i, value))}/>
 }
 
 function Answers({ inputs }: { inputs: RequestDetail['inputs'] }) {
