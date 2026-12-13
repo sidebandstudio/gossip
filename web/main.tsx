@@ -21,8 +21,8 @@ function Modal({ close, children }: { close: () => void; children: ReactNode }) 
     const heading = dialog.querySelector('h2')!
     heading.id = 'dialog-title'
     heading.tabIndex = -1
-    const field = dialog.querySelector('input:not([readonly]):enabled, textarea:enabled')
-      ?? dialog.querySelector('select:enabled, button:not(.close):enabled') ?? heading
+    const field = dialog.querySelector(':is(input, textarea, label > select):enabled:not([readonly], details:not([open]) *)')
+      ?? dialog.querySelector(':is(select, button):enabled:not(.close, details:not([open]) *)') ?? heading
     field.setAttribute('autofocus', '')
     dialog.showModal()
     return () => dialog.close()

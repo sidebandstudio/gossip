@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type SubmitEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, Eye, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
 import { canRunAutomatically, type Board, type FormField, type RequestDetail, type RequestState, type Topic, type Workflow } from '../model.ts'
 import { CopyField, request } from './account.tsx'
@@ -113,6 +113,11 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
   const [draft, save, clear, busy, setBusy, temporary] = useDraft(member + base + '/workflow/' + (item?.id ?? 'new'), blank)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(false)
+  const editor = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!editor.current?.closest('dialog[open]')) return
+    editor.current.querySelector<HTMLElement>(preview ? 'h2' : 'form :is(input, textarea):enabled')?.focus()
+  }, [preview])
   const [removed, setRemoved] = useState<{ field: FormField; index: number }>()
   const [published, setPublished] = useState<Pick<Workflow, 'id' | 'name' | 'channel' | 'owner'>>()
   const fields = draft.fields.map(f => ({ ...f, choices: f.choices.map(c => c.trim()).filter(Boolean) }))
@@ -163,7 +168,7 @@ export function WorkflowEditor({ base, board, member, item, channel, close }: Fo
       <button autoFocus className="primary push" onClick={() => close(published.id)}>Open form<ArrowRight/></button>
     </div>
   </div>
-  return <div className={'flow-editor' + (preview ? ' trying' : '')}>
+  return <div ref={editor} className={'flow-editor' + (preview ? ' trying' : '')}>
     <h2>{preview ? draft.name || 'Form preview' : item ? 'Edit workflow' : 'New workflow'}</h2>
     {!preview && <form onSubmit={submit}>
       {conflict && !busy && <div className="notice form-conflict" role="alert">
@@ -304,6 +309,10 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
   const automatic = eligible && !draft.reviewOnly
   const stale = item.version !== draft.version
   const paused = !latest || item.paused
+  const fields = useRef<HTMLFieldSetElement>(null)
+  useLayoutEffect(() => {
+    fields.current?.querySelector<HTMLElement>('h3, input, select, textarea, button[type=submit]')?.focus()
+  }, [review, stale, paused])
   useEffect(() => {
     if (!draft.nonce || busy || review) return
     let active = true
@@ -361,8 +370,8 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
         'This form changed. You can keep matching answers and check the new fields before sending.'}</span>
       <Answers inputs={draft.inputs}/>
       {!paused && <button className="primary" type="button" disabled={busy} onClick={recover}>Review updated form <ArrowRight/></button>}
-    </> : <fieldset disabled={busy}>
-      {review ? <Answers inputs={draft.inputs}/>
+    </> : <fieldset ref={fields} disabled={busy}>
+      {review ? <><h3 tabIndex={-1}>Review your request</h3><Answers inputs={draft.inputs}/></>
         : <Fields fields={item.fields} values={values} change={(i, value) => change({ ...draft, inputs: draft.inputs.with(i, { ...draft.inputs[i], value }) })}/>}
       {eligible ? <label className="flow-check flow-automatic">
           <input type="checkbox" checked={automatic} onChange={e => change({ ...draft, reviewOnly: !e.target.checked })}/>
@@ -374,7 +383,7 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
       <p className="flow-hint">The whole project can read this request. Keep passwords, tokens and signing keys out of the form.</p>
       <div className="inline">
         {review && <button type="button" className="secondary" onClick={() => setReview(false)}><ArrowLeft/>Edit</button>}
-        <button type="submit" className="primary push">{review ? <>
+        <button type="submit" className="primary push" onClick={e => { if (e.detail > 1) e.preventDefault() }}>{review ? <>
           {automatic ? <Zap/> : <Send/>}{busy ? 'Sending…' : automatic ? 'Queue request' : 'Submit request'}</> : <>Review request<ArrowRight/></>}</button>
       </div>
     </fieldset>}
@@ -477,7 +486,7 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
     }}>
       {action === 'queued' && <span className="notice">{detail.runner?.online ? 'The runner can start this job immediately.' :
         'The job will wait until the runner connects.'} Check the inputs before approving. This can incur costs.</span>}
-      <label>Note<textarea rows={2} name="note" maxLength={2000} disabled={busy} value={draft.note}
+      <label>Note<textarea autoFocus rows={2} name="note" maxLength={2000} disabled={busy} value={draft.note}
         onChange={e => change({ ...draft, note: e.target.value })} placeholder="Optional update for the team"/></label>
       {(action === 'completed' || action === 'failed') && <label>Result link (optional)
         <input name="url" type="url" maxLength={1500} disabled={busy} placeholder="https://…" value={draft.url}
