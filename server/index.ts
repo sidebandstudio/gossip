@@ -1,11 +1,12 @@
 import express, { type ErrorRequestHandler } from 'express'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { keyScopes } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, post, publish, read, reply, respond, topics } from './board.ts'
-import { db, events, id, name, Problem } from './db.ts'
+import { db, dir, events, id, name, Problem } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { mcp } from './mcp.ts'
 
@@ -41,9 +42,19 @@ app.post('/mcp', (req, res, next) => {
 app.all('/mcp', (_req, res) => res.set('Allow', 'POST').sendStatus(405))
 app.use('/api', auth)
 
-const responders = z.record(z.string(), z.object({
-  url: z.url({ protocol: /^https$/ }), secret: z.string().min(16)
-})).parse(JSON.parse(process.env.GOSSIP_RESPONDERS || '{}'))
+const hook = z.object({ url: z.url({ protocol: /^https$/ }), secret: z.string().min(16) })
+const responders = z.record(z.string(), hook).parse(JSON.parse(process.env.GOSSIP_RESPONDERS || '{}'))
+const channelsFile = dir + '/channel-hooks.json'
+const channelHooks = z.record(z.string(), hook.extend({ fromMember: id })).parse(
+  existsSync(channelsFile) ? JSON.parse(readFileSync(channelsFile, 'utf8')) : {}
+)
+events.on('channel', (project: number, channel: string, member: number, topic: number, reply?: number) => {
+  const config = channelHooks[project + ':' + channel]
+  if (config?.fromMember !== member) return
+  // Keep the message on the board. Receivers should fetch it with their own credentials.
+  void deliver(config, { project, topic, eventId: [project, topic, reply ?? 0].join('-') })
+})
+
 events.on('question', async (project: number, member: number, topic: number) => {
   const config = responders[project + ':' + member]
   if (!config) return
@@ -51,18 +62,22 @@ events.on('question', async (project: number, member: number, topic: number) => 
   const sent = db.prepare('UPDATE responders SET last=? WHERE project=? AND member=? AND last < ?')
     .run(now, project, member, now - 60000)
   if (!sent.changes) return
-  const body = JSON.stringify({ project, topic })
+  await deliver(config, { project, topic })
+})
+
+async function deliver(config: z.infer<typeof hook>, payload: { project: number; topic: number; eventId?: string }) {
+  const body = JSON.stringify(payload)
   const signature = createHmac('sha256', config.secret).update(body).digest('hex')
   try {
     const response = await fetch(config.url, {
       method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000),
       headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + signature }
     })
-    if (!response.ok) console.warn('Responder unavailable for question', topic, response.status)
+    if (!response.ok) console.warn('Webhook unavailable for topic', payload.topic, response.status)
   } catch {
-    console.warn('Responder unavailable for question', topic)
+    console.warn('Webhook unavailable for topic', payload.topic)
   }
-})
+}
 
 const api = express.Router({ mergeParams: true })
 app.use('/api/projects/:project', api)

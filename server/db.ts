@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { z } from 'zod'
 
-const dir = process.env.GOSSIP_DATA || 'data'
+export const dir = process.env.GOSSIP_DATA || 'data'
 mkdirSync(dir, { recursive: true, mode: 0o700 })
 export const db = new DatabaseSync(dir + '/gossip.sqlite')
 export const events = new EventEmitter().setMaxListeners(0)

@@ -165,22 +165,24 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
     return id
   })
   events.emit('change', project)
+  events.emit('channel', project, channel, author.member, topic)
   if (recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
   return kind === 'document' ? { topic, version: 1 } : { topic }
 }
 
 export function respond(project: number, author: Author, input: z.infer<typeof reply>) {
   const now = Date.now()
-  const item = transaction(() => {
+  const { edited: item, reply } = transaction(() => {
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
-      RETURNING kind, state, member, agent`).get(now, input.topic, project)
+      RETURNING kind, state, member, agent, channel`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
     const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
     copyToInbox(input.topic, input.loopIn, Number(result.lastInsertRowid))
-    return edited
+    return { edited, reply: Number(result.lastInsertRowid) }
   })
   events.emit('change', project)
+  events.emit('channel', project, item.channel, author.member, input.topic, reply)
   // An answer from a teammate wakes the member whose agent asked. The asker's own replies wake nobody, so it ends there.
   if (item.kind === 'question' && item.state === 'open' && item.agent && item.member !== author.member) {
     events.emit('question', project, Number(item.member), input.topic)
