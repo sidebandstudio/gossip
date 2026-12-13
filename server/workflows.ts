@@ -172,12 +172,14 @@ function submit(project: number, member: number, key: number, input: z.infer<typ
 
 export function requestDetail(project: number, topic: number): RequestDetail {
   const row = db.prepare(`SELECT r.workflow,r.inputs,r.name,r.version,w.version AS currentVersion,w.paused,
-    (r.version>=a.since AND (w.paused=0 OR t.state='queued')) AS eligible FROM requests r
+    r.version<a.since AS predatesRunner,
+    (r.version>=a.since AND (w.paused=0 OR t.state IN ('queued','running'))) AS eligible FROM requests r
     JOIN topics t ON t.id=r.topic JOIN workflows w ON w.id=r.workflow
     LEFT JOIN workflow_runners a ON a.workflow=w.id WHERE w.project=? AND r.topic=?`).get(project, topic)
   if (!row) throw new Problem('Request not found.', 404)
   const steps = db.prepare('SELECT id,member,state,note,url,created FROM request_steps WHERE topic=? ORDER BY id').all(topic)
   return { workflow: Number(row.workflow), name: String(row.name), version: Number(row.version), paused: !!row.paused,
+    predatesRunner: !!row.predatesRunner,
     runner: row.eligible ? { online: events.listenerCount('runner:' + row.workflow) > 0, version: Number(row.currentVersion) } : undefined,
     inputs: JSON.parse(String(row.inputs)), steps: steps as RequestDetail['steps'] }
 }

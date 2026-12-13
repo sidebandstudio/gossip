@@ -479,10 +479,18 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
         })
         start(detail.workflow)
       }}><FileInput/>{detail.paused ? 'View draft' : existing ? 'Continue draft' : item.member === member ? 'Request again' : 'Use this form'}</button></div>}
+    {item.state === 'pending' && detail.predatesRunner && <p className="flow-hint">
+      This request arrived before the current runner was connected. Only new requests can use it. {detail.paused
+        ? 'New requests are paused.' : owner ? 'Handle this one manually or decline it and ask for a new request.'
+        : item.member === member && 'You can cancel this request and use Request again to keep your answers.'}
+    </p>}
     {item.state === 'queued' && <p className="flow-hint" role="status">{detail.runner?.online
       ? 'Waiting for the runner to claim this request.' : 'Waiting for the runner to connect. You can still withdraw an unclaimed request.'}</p>}
-    {item.state === 'running' && last.member === null && owner &&
-      <p className="flow-hint">The runner will report the result here. If it stops responding, verify the job on your machine before recording an outcome manually.</p>}
+    {item.state === 'running' && last.member === null && (detail.runner
+      ? owner && <p className="flow-hint">The runner can report the result here. If it stops responding, check the job on your machine before recording an outcome manually.</p>
+      : <p className="notice" role="status">The original runner lost access. The job may still be running. {owner
+        ? 'Check the original machine and record the outcome here.'
+        : 'Wait for ' + person(board, item.recipient!) + ' to confirm the outcome before trying again.'}</p>)}
     {selected ? <form onSubmit={async e => {
       e.preventDefault()
       if (busy) return
