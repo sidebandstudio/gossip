@@ -20,8 +20,28 @@ export function formPath(base: string, id: number) {
   return '/?project=' + base.split('/').at(-1) + '&view=workflows&form=' + id
 }
 
-export function Workflows({ board, member, open, edit, configure, start, filter, select, create, before, search }: {
-  board: Board; member: number; open: (topic: number) => void; edit: (item: Workflow) => void
+type FormProps = { base: string; board: Board; member: number }
+
+function requestDraftKey(member: number, base: string, workflow: number) {
+  return member + base + '/submit/' + workflow
+}
+
+function RequestButton({ base, member, board, item, start }: FormProps & { item: Workflow; start: (id: number) => void }) {
+  const [draft, , , sending] = useDraft<RequestDraft | null>(requestDraftKey(member, base, item.id), null)
+  const disabled = sending || item.paused && !draft
+  return <button disabled={disabled} onClick={() => start(item.id)}>
+    <span className="flow-icon">{item.paused ? <Pause/> : draft ? <Pencil/> : item.runner ? <Zap/> : <Flow/>}</span>
+    <span><b>{item.name}</b>{item.description && <span className="flow-description">{item.description}</span>}
+      <small>#{item.channel} · {person(board, item.owner)}
+        {item.paused ? ' · Paused' : item.runner && (item.runner.online ? ' · Runner online' : ' · Runner offline')}</small>
+      {draft && <small className="flow-draft">{sending ? 'Sending…' : item.paused ? 'View draft' : 'Continue draft'}</small>}
+    </span>
+    {!disabled && <ChevronRight/>}
+  </button>
+}
+
+export function Workflows({ base, board, member, open, edit, configure, start, filter, select, create, before, search }: FormProps & {
+  open: (topic: number) => void; edit: (item: Workflow) => void
   configure: (item: Workflow) => void
   start: (id: number) => void; filter: RequestFilter; select: (filter: RequestFilter) => void; create: () => void; before: boolean; search: string
 }) {
@@ -38,14 +58,7 @@ export function Workflows({ board, member, open, edit, configure, start, filter,
     {!before && !!items.length && <details className="catalog" open={filter !== 'pending' || !!search}>
       <summary><ChevronRight/>Start a request <small>{items.length}</small></summary>
       {items.map(item => <div className="flow-row" key={item.id}>
-        <button disabled={item.paused} onClick={() => start(item.id)}>
-          <span className="flow-icon">{item.paused ? <Pause/> : item.runner ? <Zap/> : <Flow/>}</span>
-          <span><b>{item.name}</b>{item.description && <span className="flow-description">{item.description}</span>}
-            <small>#{item.channel} · {person(board, item.owner)}
-              {item.paused ? ' · Paused' : item.runner && (item.runner.online ? ' · Runner online' : ' · Runner offline')}</small>
-          </span>
-          {!item.paused && <ChevronRight/>}
-        </button>
+        <RequestButton base={base} board={board} member={member} item={item} start={start}/>
         {item.owner === member && <>
           <button title="Automation settings" aria-label={'Automation settings for ' + item.name}
             onClick={() => configure(item)}><Plug/><span>{item.runner ? 'Runner' : 'Automate'}</span></button>
@@ -97,8 +110,6 @@ function Fields({ fields, values, change }: {
     </label>
   })
 }
-
-type FormProps = { base: string; board: Board; member: number }
 
 export function WorkflowEditor({ base, board, member, item, channel, close }: FormProps & {
   item?: Workflow; channel: string; close: (open?: number) => void
@@ -299,7 +310,7 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
     nonce: '', version: item.version, reviewOnly: false, previous: [],
     inputs: item.fields.map(({ label, type }) => ({ label, type, value: type === 'checkbox' ? false : '' }))
   }), [item.id, item.version])
-  const [draft, change, clear, busy, setBusy, temporary] = useDraft(member + base + '/submit/' + item.id, blank)
+  const [draft, change, clear, busy, setBusy, temporary] = useDraft(requestDraftKey(member, base, item.id), blank)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [review, setReview] = useState(false)
@@ -366,9 +377,10 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
       <p role="status">Your request was already received. No need to send it again.</p>
       <button className="primary" type="button" onClick={() => { clear(); submitted(sent) }}>Open request #{sent}<ArrowRight/></button>
     </> : paused || stale ? <>
-      <span className="notice" role="alert">{paused ? 'This workflow is unavailable. Your draft is still here.' :
+      <span className="notice" role="alert">{!latest ? 'This form moved. Open it from Workflows.' :
+        item.paused ? 'This workflow is paused. ' + person(board, item.owner) + ' can reopen it for submissions.' :
         'This form changed. You can keep matching answers and check the new fields before sending.'}</span>
-      <Answers inputs={draft.inputs}/>
+      {draft !== blank && <Answers inputs={draft.inputs}/>}
       {!paused && <button className="primary" type="button" disabled={busy} onClick={recover}>Review updated form <ArrowRight/></button>}
     </> : <fieldset ref={fields} disabled={busy}>
       {review ? <><h3 tabIndex={-1}>Review your request</h3><Answers inputs={draft.inputs}/></>
@@ -420,7 +432,7 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
     if (!value.note && !value.url) remove(key)
     else save({ ...notes, [key]: value })
   }
-  const [existing, prepare, , sending] = useDraft<RequestDraft | null>(member + base + '/submit/' + detail.workflow, null)
+  const [existing, prepare, , sending] = useDraft<RequestDraft | null>(requestDraftKey(member, base, detail.workflow), null)
   const [error, setError] = useState('')
   const owner = item.recipient === member
   const actions: [RequestState, string][] = []
@@ -460,13 +472,13 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
         onFocus={e => e.target.select()}/>
       <button onClick={() => { if (confirm('Discard this unsent update?')) remove(id) }}>Discard draft</button>
     </div>)}
-    {!detail.paused && ['completed', 'failed', 'cancelled', 'declined'].includes(item.state) &&
+    {(!detail.paused || existing) && ['completed', 'failed', 'cancelled', 'declined'].includes(item.state) &&
       <div><button disabled={sending} className="secondary" onClick={() => {
         if (!existing && item.member === member) prepare({
           nonce: '', version: detail.version, inputs: detail.inputs, from: item.id, reviewOnly: true, previous: []
         })
         start(detail.workflow)
-      }}><FileInput/>{existing ? 'Continue draft' : item.member === member ? 'Request again' : 'Use this form'}</button></div>}
+      }}><FileInput/>{detail.paused ? 'View draft' : existing ? 'Continue draft' : item.member === member ? 'Request again' : 'Use this form'}</button></div>}
     {item.state === 'queued' && <p className="flow-hint" role="status">{detail.runner?.online
       ? 'Waiting for the runner to claim this request.' : 'Waiting for the runner to connect. You can still withdraw an unclaimed request.'}</p>}
     {item.state === 'running' && last.member === null && owner &&

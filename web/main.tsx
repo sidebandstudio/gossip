@@ -211,7 +211,7 @@ function Workspace({ account }: { account: Account }) {
     if (!sharedForm.current || !board?.workflows) return
     const item = board.workflows.find(w => w.id === sharedForm.current)
     sharedForm.current = 0
-    if (!item || item.paused) return setError('This workflow is unavailable or paused.')
+    if (!item) return setError('This workflow is unavailable.')
     setWorkflow(item)
     setDialog('request')
   }, [board])
@@ -278,7 +278,6 @@ function Workspace({ account }: { account: Account }) {
       navigate('workflows')
       return
     }
-    if (item.paused) return setError('This workflow is paused.')
     setWorkflow(item)
     setDialog('request')
   }
@@ -509,7 +508,7 @@ function Workspace({ account }: { account: Account }) {
             {loading && !board && <p role="status">Loading workspace…</p>}
             {board && work && <WorkBoard base={base} board={board} version={version} open={openThread}
               create={() => setDialog('work')} manage={() => setDialog('areas')}/>}
-            {board && forms && <Workflows board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
+            {board && forms && <Workflows base={base} board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
               select={filter => { setPages([]); setRequestFilter(filter) }} create={() => editWorkflow()}
               open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
               start={startRequest}/>}
