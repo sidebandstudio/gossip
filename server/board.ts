@@ -86,8 +86,9 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),lower(?))))`)
     values.push(word, word)
   }
+  const order = query.channel && query.view === 'all' && !query.q ? 't.created' : 't.updated'
   return db.prepare(`SELECT ${fields}, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,240) END AS body
-    FROM topics t WHERE ${where.join(' AND ')} ORDER BY updated DESC, t.id DESC LIMIT ? OFFSET ?`)
+    FROM topics t WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
     .all(...values, limit, query.offset) as Topic[]
 }
 

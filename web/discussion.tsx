@@ -40,20 +40,49 @@ function Meta({ item, board }: { item: Topic; board: Board }) {
 
 export function Row({ item, board, open }: { item: Topic; board: Board; open: () => void }) {
   return <button className="row" onClick={open}>
+    <Byline author={item} board={board} time={item.created}/>
     <Meta board={board} item={item}/>
-    <h3>{item.title}</h3>
+    {!(item.kind === 'discussion' && item.title === 'Message' && item.body) && <h3>{item.title}</h3>}
     {item.body && <div className="preview">{item.body}</div>}
-    <div className="inline">
-      <Byline author={item} board={board} time={item.created}/>
-      <span className="replies"><MessageCircle/>{item.replies}{item.replies > 0 && <Time value={item.updated}/>}</span>
-    </div>
+    <span className="replies"><MessageCircle/>{item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : 'Reply'}
+      {item.replies > 0 && <Time value={item.updated}/>}</span>
   </button>
 }
 
 function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
   event.preventDefault()
-  if (!event.repeat && !event.currentTarget.querySelector('button:disabled')) event.currentTarget.requestSubmit()
+  if (!event.repeat && !event.currentTarget.querySelector('button[type=submit]:disabled')) event.currentTarget.requestSubmit()
+}
+
+export function MessageBox({ base, channel, sent }: { base: string; channel: string; sent: () => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <form className="messagebox" onKeyDown={sendShortcut} onSubmit={async e => {
+    e.preventDefault()
+    if (busy || !text.trim()) return
+    const message = text.trim()
+    const first = message.split('\n')[0]
+    const title = first.length <= 140 ? first : 'Message'
+    setBusy(true)
+    setError('')
+    try {
+      await request(base + '/threads', {
+        kind: 'discussion', channel, title, body: first.length <= 140 ? message.slice(first.length).trim() : message
+      })
+      setText('')
+      sent()
+    } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+  }}>
+    <textarea value={text} onChange={e => setText(e.target.value)} readOnly={busy} maxLength={8000}
+      rows={2} placeholder={'Message #' + channel} aria-label={'Message #' + channel}/>
+    {error && <p className="error">{error}</p>}
+    <div className="inline"><small>⌘ Enter or Ctrl Enter to send</small>
+      <button type="submit" className="primary push" disabled={busy || !text.trim()}><Send/>{busy ? 'Sending…' : 'Send'}</button>
+    </div>
+  </form>
 }
 
 export function Compose({ base, board, channel, initial, to, onPost }: {
@@ -115,7 +144,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
     {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
     {error && <span className="error">{error}</span>}
-    <div className="inline"><small>Visible to the whole team</small><button className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
+    <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
   </form>
 }
 
@@ -175,8 +204,8 @@ export function Thread({ base, board, id, member, version, back, edit }: {
         e.preventDefault()
         void send({ body: String(new FormData(e.currentTarget).get('body')) }, e.currentTarget)
       }}>
-        <textarea name="body" required maxLength={8000} rows={3} placeholder="Write a reply…"/>
-        <button className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
+        <textarea name="body" readOnly={busy} required maxLength={8000} rows={3} placeholder="Write a reply…"/>
+        <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
       </form>
     </>}
   </article>

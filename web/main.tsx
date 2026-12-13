@@ -4,7 +4,7 @@ import { ArrowRight, Bot, ChevronDown, CircleHelp, BookOpen, FileText, Hash, Hou
 import type { Account, Board, Kind } from '../model.ts'
 import { Brand, Connections, Invite, Login, request } from './account.tsx'
 import { Editor } from './documents.tsx'
-import { Avatar, Compose, Row, Thread } from './discussion.tsx'
+import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
 import illustration from './conversation.svg'
 import '@fontsource-variable/ibm-plex-sans'
 import './style.css'
@@ -53,7 +53,9 @@ function Workspace({ account }: { account: Account }) {
   const [to, setTo] = useState('')
   const [topic, setTopic] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const column = useRef<HTMLElement>(null)
+  const column = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const chat = !!channel && view === 'all' && !search && !offset
 
   useEffect(() => {
     const events = new EventSource('/api' + base + '/events')
@@ -84,9 +86,17 @@ function Workspace({ account }: { account: Account }) {
     }, search ? 180 : 0)
     return () => { active = false; clearTimeout(timer) }
   }, [base, view, search, channel, version, offset])
-  useEffect(() => { column.current?.scrollTo(0, 0) }, [view, channel, topic, offset])
+  useEffect(() => {
+    follow.current = true
+    column.current?.scrollTo(0, 0)
+  }, [view, channel, search, offset])
+  useEffect(() => {
+    const el = column.current
+    if (chat && el && follow.current) el.scrollTop = el.scrollHeight
+  }, [chat, board])
 
   function navigate(next: View, room = '') {
+    if (view !== next || channel !== room) setBoard(undefined)
     setChannel(room)
     setView(next)
     setSearch('')
@@ -132,7 +142,10 @@ function Workspace({ account }: { account: Account }) {
       <small>{board?.members.find(m => m.id === a.member)?.name} · {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
     </button>
   )
-  return <div className="shell">
+  const detail = topic > 0 && board && <Thread key={topic} base={base} id={topic} board={board}
+    version={version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/>
+  const split = !!detail && view !== 'documents' && !search
+  return <div className={split ? 'shell split' : 'shell'}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
       <Brand/>
@@ -174,11 +187,11 @@ function Workspace({ account }: { account: Account }) {
         </div>
       </div>
     </nav>
-    <main ref={column}>
+    <main>
       <header>
         <button className="mobile" aria-label="Open menu" onClick={() => setMenu(true)}><Menu/></button>
         <label className="search"><Search/>
-          <input ref={input} value={search} maxLength={160} placeholder="Search discussions…" onChange={e => {
+          <input ref={input} value={search} maxLength={160} placeholder="Search messages and documents…" onChange={e => {
             setTopic(0); setOffset(0); setSearch(e.target.value)
           }}/>
           {search ? <button aria-label="Clear search" onClick={() => setSearch('')}><X/></button> : <kbd>⌘ K</kbd>}
@@ -188,9 +201,7 @@ function Workspace({ account }: { account: Account }) {
       {offline && <div className="notice">Reconnecting to live updates…</div>}
       {error && !dialog && <div className="error">{error}</div>}
       {loadError && <div className="error" role="alert">{loadError} <button onClick={() => setVersion(v => v + 1)}>Retry</button></div>}
-      <div className="content">
-        {loading && !board && <p role="status">Loading workspace…</p>}
-        {board && (topic ? <Thread key={topic} base={base} id={topic} board={board} version={version} member={user.id} edit={() => setDialog('edit')} back={() => setTopic(0)}/> : <>
+      {detail && !split ? <div className="content">{detail}</div> : <>
           <div className="feedtitle">
             <h1>{search ? 'Search results' : channel ? '# ' + channel : view === 'all' ? 'Activity' : views[view].label}</h1>
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
@@ -200,21 +211,33 @@ function Workspace({ account }: { account: Account }) {
             <button aria-pressed={view === 'all'} onClick={() => navigate('all', channel)}>Messages</button>
             <button aria-pressed={view === 'documents'} onClick={() => navigate('documents', channel)}>Documents</button>
           </div>}
-          {board.topics.map(item => <Row item={item} board={board} open={() => setTopic(item.id)} key={item.id}/>)}
-          {!board.topics.length && <section className="empty">
-            {clean && <img src={illustration} alt=""/>}
-            <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : 'Nothing here yet'}</h2>
-            {clean && <p>Share what you’re working on, ask a question, or bring a coding agent into {project.name}.</p>}
-            {!search && !offset && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
-          </section>}
-          <div className="pager">
-            {offset > 0 && <button onClick={() => setOffset(offset - 40)}>Newer</button>}
-            {board.topics.length === 40 && <button className="push" onClick={() => setOffset(offset + 40)}>Older</button>}
+          <div className="content" ref={column} onScroll={e => {
+            const el = e.currentTarget
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+          }}>
+            {loading && !board && <p role="status">Loading workspace…</p>}
+            {board && <>
+              {chat && board.topics.length === 40 && <button className="secondary" onClick={() => setOffset(40)}>Older messages</button>}
+              {(chat ? board.topics.toReversed() : board.topics).map(item => <Row item={item} board={board} open={() => setTopic(item.id)} key={item.id}/>)}
+              {!board.topics.length && <section className="empty">
+                {clean && <img src={illustration} alt=""/>}
+                <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : 'Nothing here yet'}</h2>
+                {clean && <p>Share what you’re working on, ask a question, or bring a coding agent into {project.name}.</p>}
+                {!search && !offset && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
+              </section>}
+              {!chat && <div className="pager">
+                {offset > 0 && <button onClick={() => setOffset(offset - 40)}>Newer</button>}
+                {board.topics.length === 40 && <button className="push" onClick={() => setOffset(offset + 40)}>Older</button>}
+              </div>}
+            </>}
           </div>
-        </>)}
-      </div>
+          {chat && board && <MessageBox key={channel} base={base} channel={channel} sent={() => {
+            follow.current = true
+            setVersion(v => v + 1)
+          }}/>}
+        </>}
     </main>
-    <aside>
+    {split ? <aside className="thread">{detail}</aside> : <aside>
       <h3>Needs attention</h3>
       <button className="stat" onClick={() => navigate('open')}><CircleHelp/>Open questions<b>{board?.questions ?? '–'}</b></button>
       <button className="stat" onClick={() => navigate('pending')}><Lightbulb/>Pending decisions<b>{board?.proposals ?? '–'}</b></button>
@@ -223,7 +246,7 @@ function Workspace({ account }: { account: Account }) {
         <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
       <h3>Team<button title="Invite teammate" onClick={() => setDialog('invite')}><UserPlus/></button></h3>
       {people}
-    </aside>
+    </aside>}
     {dialog && <Modal close={() => { setDialog(undefined); setError('') }}>
       {dialog === 'compose' && board && <Compose base={base} board={board} channel={channel} initial={kind} to={to}
         onPost={id => { setTopic(id); setDialog(undefined) }}/>}
