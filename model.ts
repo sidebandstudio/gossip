@@ -1,4 +1,4 @@
-export const kinds = ['discussion', 'question', 'update', 'proposal', 'transcript', 'document'] as const
+export const kinds = ['discussion', 'question', 'update', 'proposal', 'transcript', 'document', 'work'] as const
 export type Kind = typeof kinds[number]
 export type Person = { id: number; name: string }
 export type Agent = Person & {

@@ -7,7 +7,7 @@ const message = z.string().trim().min(1).max(8000)
 export const channel = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Use lowercase letters, numbers and dashes.')
 const loopIn = z.array(id).max(32).optional()
 export const post = z.object({
-  kind: z.enum(kinds),
+  kind: z.enum(kinds).refine(k => k !== 'work', 'Work items live on the board. Use New work item in Board, or track over MCP.'),
   channel: channel.default('general'),
   title: z.string().trim().min(1).max(140),
   body: z.string().default(''),
@@ -117,7 +117,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     values.push(query.channel)
   }
   if (query.view === 'documents') where.push("t.kind='document'")
-  if (query.view === 'all' && !query.q) where.push("t.kind!='document'")
+  if (query.view === 'all' && !query.q) where.push("t.kind NOT IN ('document','work')")
   if (query.view === 'inbox') where.push(inbox)
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")

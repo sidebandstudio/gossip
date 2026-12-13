@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Radio, Send, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Radio, Send, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
+import { WorkControls } from './board.tsx'
 
-const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText }
+const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban }
 
 export function Avatar({ label, bot = false }: { label: string; bot?: boolean }) {
   return <span className={'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
@@ -246,7 +247,7 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
       <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
       <div className="inline">
         <select aria-label="Post type" value={kind} onChange={e => setKind(e.target.value as Kind)}>
-          {kinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
+          {kinds.filter(k => k !== 'work').map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
         </select>
         <select name="channel" aria-label="Channel" defaultValue={channel || 'general'}>
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
@@ -295,8 +296,9 @@ export function Compose({ base, board, channel, initial, to, onPost }: {
 
 const reactionIcons = { Like: ThumbsUp, Love: Heart, Celebrate: PartyPopper }
 
-export function Thread({ base, board, id, member, version, back, edit, inbox }: {
-  base: string; board: Board; id: number; member: number; version: number; inbox: boolean; back: () => void; edit: () => void
+export function Thread({ base, board, id, member, version, live, back, backLabel, edit, inbox }: {
+  base: string; board: Board; id: number; member: number; version: number; live: number; inbox: boolean
+  back: () => void; backLabel: string; edit: () => void
 }) {
   const [draft, setDraft, clear] = useDraft(member + base + '/threads/' + id)
   const [thread, setThread] = useState<{ item: Topic; replies: Reply[]; reactions: Reaction[] }>()
@@ -366,7 +368,7 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
   }, [base, id, updated, last])
   return <article>
     <div className="back">
-      <button onClick={back} aria-label="Back to feed"><ArrowLeft/>Back</button>
+      <button onClick={back} aria-label={backLabel}><ArrowLeft/>Back</button>
       {item && <button className="push" aria-pressed={item.following} disabled={busy}
         title={item.following ? 'Stop following this thread' : 'Keep this thread in your inbox without waking agents'}
         onClick={async () => {
@@ -399,6 +401,7 @@ export function Thread({ base, board, id, member, version, back, edit, inbox }: 
         }}>Dismiss inbox copy</button>}
       <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>
       <Byline author={item} board={board} time={item.created}/>
+      {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
       {item.kind === 'document' ? <>
         <div className="inline">
           <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>

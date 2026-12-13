@@ -1,0 +1,306 @@
+import { Router } from 'express'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import type { Author, Scope } from '../model.ts'
+import { channel, identify } from './board.ts'
+import { db, events, id, Problem, transaction } from './db.ts'
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS areas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects, name TEXT NOT NULL,
+    owner INTEGER REFERENCES members, covers TEXT NOT NULL DEFAULT '', UNIQUE(project, name)
+  );
+  CREATE TABLE IF NOT EXISTS work_repos (project INTEGER PRIMARY KEY REFERENCES projects, repo TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS work_items (
+    topic INTEGER PRIMARY KEY REFERENCES topics, area INTEGER REFERENCES areas ON DELETE SET NULL,
+    owner INTEGER REFERENCES members, status TEXT NOT NULL DEFAULT 'planned'
+  );
+  CREATE TABLE IF NOT EXISTS work_refs (
+    topic INTEGER NOT NULL REFERENCES work_items ON DELETE CASCADE, ref TEXT NOT NULL, PRIMARY KEY(topic, ref)
+  );
+  CREATE INDEX IF NOT EXISTS refs_by_ref ON work_refs(ref);
+`)
+
+export const statuses = ['planned', 'active', 'review', 'done'] as const
+export type Status = typeof statuses[number]
+export type Area = { id: number; name: string; owner: number | null; covers: string }
+export type WorkItem = {
+  id: number; title: string; channel: string; member: number; agent: number | null; created: number; updated: number
+  replies: number; area: string | null; owner: number | null; status: Status; refs: string[]
+}
+export type Overlap = { refs: string[]; topic: number; title: string; member: number; owner: string; status: Status } |
+  { area: string; member: number; owner: string }
+export type Work = { repository: string | null; areas: Area[]; items: WorkItem[] }
+
+const day = 86400000
+// A GitHub owner, then a repository name of letters, digits, -, _ and . that is not . or ..
+const segment = '[a-z0-9][a-z0-9-]{0,38}/(?!\\.{1,2}(?![a-z0-9_.-]))[a-z0-9_.-]{1,100}'
+// Nothing may follow the number except a trailing slash, a query and a fragment.
+const github = new RegExp(`^https?://(?:www\\.)?github\\.com/(${segment})/(?:issues|pull)/(\\d{1,9})/?(?:\\?[^#\\s]*)?(?:#\\S*)?$`)
+const repository = z.string().trim().toLowerCase().max(200)
+  .transform(s => s.replace(/^https?:\/\/(?:www\.)?github\.com\//, '').replace(/(?:\.git)?\/?$/, ''))
+  .pipe(z.string().regex(new RegExp(`^(?:${segment})?$`), 'Use owner/name for the repository, for example acme/app.'))
+const area = z.union([channel, z.literal('')]).nullable()
+const refs = z.array(z.string().max(300)).max(20, 'Add up to 20 GitHub references.')
+const fields = {
+  title: z.string().trim().min(1, 'Add a title.').max(140, 'Keep the title under 140 characters.'),
+  body: z.string().trim().max(8000, 'Keep notes under 8,000 characters.'),
+  channel, area, owner: id.nullable(), status: z.enum(statuses), refs
+}
+export const create = z.object({
+  ...fields, body: fields.body.default(''), channel: channel.default('general'), area: area.optional(),
+  owner: fields.owner.optional(), status: fields.status.default('planned'), refs: refs.default([])
+})
+export const update = z.object(fields).partial()
+export const areaInput = z.object({
+  id: id.optional(), name: channel, owner: id.nullable().default(null),
+  covers: z.string().trim().max(400, 'Keep the covers note under 400 characters.').default('')
+})
+
+function repo(project: number) {
+  return (db.prepare('SELECT repo FROM work_repos WHERE project=?').get(project)?.repo ?? null) as string | null
+}
+
+function canonical(name: string, number: string) {
+  if (!Number(number)) throw new Problem('GitHub issue and pull request numbers start at 1.')
+  return name + '#' + Number(number)
+}
+
+export function parseRef(input: string, project: number) {
+  const text = input.trim().toLowerCase()
+  const short = text.match(/^#(\d{1,9})$/)
+  if (short) {
+    const name = repo(project)
+    if (!name) throw new Problem(`Set the project's GitHub repository before using ${text}, or write it as owner/repo${text}.`)
+    return canonical(name, short[1])
+  }
+  const match = text.match(new RegExp(`^(${segment})#(\\d{1,9})$`)) ?? text.match(github)
+  if (!match) throw new Problem(`"${input.trim().slice(0, 80)}" is not a GitHub reference. Use #123, owner/repo#123 or an issue or pull request URL.`)
+  return canonical(match[1], match[2])
+}
+
+function parseRefs(list: string[], project: number) {
+  if (list.some(r => !r.trim())) throw new Problem('A GitHub reference is blank. Remove it, or pass an empty list to clear the refs.')
+  return [...new Set(list.map(r => parseRef(r, project)))]
+}
+
+export function overlaps(project: number, member: number, refs: string[], areas: string[], exclude = 0) {
+  // An item without an owner belongs to whoever created it.
+  // One row per item, with every ref it shares.
+  const found = db.prepare(`SELECT json_group_array(r.ref) AS refs, t.id AS topic, t.title, m.id AS member, m.name AS owner, w.status
+    FROM work_refs r JOIN work_items w ON w.topic=r.topic JOIN topics t ON t.id=r.topic
+    JOIN members m ON m.id=coalesce(w.owner, t.member)
+    WHERE t.project=? AND w.status!='done' AND m.id!=? AND t.id!=? AND r.ref IN (SELECT value FROM json_each(?))
+    GROUP BY t.id ORDER BY t.updated DESC, t.id DESC`).all(project, member, exclude, JSON.stringify(refs))
+    .map(row => ({ ...row, refs: JSON.parse(String(row.refs)) }))
+  const owned = db.prepare(`SELECT a.name AS area, a.owner AS member, m.name AS owner FROM areas a JOIN members m ON m.id=a.owner
+    WHERE a.project=? AND a.owner!=? AND a.name IN (SELECT value FROM json_each(?))`).all(project, member, JSON.stringify(areas))
+  return [...found, ...owned] as Overlap[]
+}
+
+export function taskOverlaps(project: number, member: number, task: string) {
+  // A word counts only when parseRef accepts all of it once brackets, quotes and closing punctuation are trimmed,
+  // so acme/..#42 or a URL with more after the number never falls back to #42.
+  const refs = new Set<string>()
+  for (const word of task.split(/[\s,;()[\]<>“”‘’—–…]+/)) {
+    const candidate = word.replace(/^["'`*]+/, '').replace(/["'`*.:!?]+$/, '').replace(/^_(.*)_$/, '$1')
+    if (!candidate.includes('#') && !/^https?:/i.test(candidate)) continue
+    try { refs.add(parseRef(candidate, project)) } catch { /* not a reference */ }
+  }
+  const found = refs.size ? overlaps(project, member, [...refs], []) : []
+  return found.length ? { overlaps: found } : {}
+}
+
+function areaId(project: number, name: string | null | undefined) {
+  if (!name) return null
+  const row = db.prepare('SELECT id FROM areas WHERE project=? AND name=?').get(project, name)
+  if (!row) throw new Problem(`Area ${name} not found. Read the board for the project's areas.`)
+  return Number(row.id)
+}
+
+function memberName(member: number) {
+  const row = db.prepare('SELECT name FROM members WHERE id=?').get(member)
+  if (!row) throw new Problem('Choose an owner who is a member of this workspace.')
+  return String(row.name)
+}
+
+function checkChannel(project: number, name: string) {
+  if (!db.prepare('SELECT 1 FROM channels WHERE project=? AND name=?').get(project, name)) throw new Problem('Channel not found.')
+}
+
+function note(topic: number, author: Author, body: string, now: number) {
+  db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)').run(topic, author.member, author.agent, body, now)
+}
+
+function saveRefs(topic: number, list: string[]) {
+  db.prepare('DELETE FROM work_refs WHERE topic=?').run(topic)
+  for (const ref of list) db.prepare('INSERT INTO work_refs(topic,ref) VALUES (?,?)').run(topic, ref)
+}
+
+export function createItem(project: number, author: Author, input: z.infer<typeof create>) {
+  const list = parseRefs(input.refs, project)
+  const area = areaId(project, input.area)
+  const owner = author.agent ? author.member : input.owner ?? null
+  if (owner) memberName(owner)
+  checkChannel(project, input.channel)
+  const now = Date.now()
+  const topic = transaction(() => {
+    const topic = Number(db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,created,updated)
+      VALUES (?,?,?,?,'work',?,?,?,?)`).run(project, input.channel, author.member, author.agent, input.title, input.body, now, now).lastInsertRowid)
+    db.prepare('INSERT INTO work_items(topic,area,owner,status) VALUES (?,?,?,?)').run(topic, area, owner, input.status)
+    saveRefs(topic, list)
+    return topic
+  })
+  events.emit('change', project)
+  return { topic, status: input.status, overlaps: overlaps(project, owner ?? author.member, list, input.area ? [input.area] : [], topic) }
+}
+
+function current(project: number, topic: number) {
+  const row = db.prepare(`SELECT t.title, t.body, t.channel, w.owner, w.status, a.name AS area FROM topics t
+    JOIN work_items w ON w.topic=t.id LEFT JOIN areas a ON a.id=w.area WHERE t.project=? AND t.id=?`).get(project, topic)
+  if (!row) throw new Problem('Work item not found.', 404)
+  return row as { title: string; body: string; channel: string; owner: number | null; status: Status; area: string | null }
+}
+
+export function updateItem(project: number, author: Author, topic: number, input: z.infer<typeof update>) {
+  const before = current(project, topic)
+  if (author.agent && before.owner !== author.member) {
+    throw new Problem(`Topic ${topic} is not owned by your member. Reply in its thread to suggest the change instead.`, 403)
+  }
+  const next = { ...before, ...input, area: input.area === undefined ? before.area : input.area || null }
+  if (author.agent) next.owner = before.owner
+  const list = input.refs && parseRefs(input.refs, project)
+  const area = areaId(project, next.area)
+  if (next.owner && next.owner !== before.owner) memberName(next.owner)
+  if (next.channel !== before.channel) checkChannel(project, next.channel)
+  const history = [
+    next.status !== before.status && `Moved to ${next.status}.`,
+    next.owner !== before.owner && (next.owner ? `Owner is now ${memberName(next.owner)}.` : 'Owner cleared.'),
+    next.area !== before.area && (next.area ? `Area is now ${next.area}.` : 'Area cleared.')
+  ].filter(Boolean).join(' ')
+  const now = Date.now()
+  transaction(() => {
+    db.prepare('UPDATE topics SET title=?, body=?, channel=?, updated=? WHERE id=?').run(next.title, next.body, next.channel, now, topic)
+    db.prepare('UPDATE work_items SET area=?, owner=?, status=? WHERE topic=?').run(area, next.owner, next.status, topic)
+    if (list) saveRefs(topic, list)
+    if (history) note(topic, author, history, now)
+  })
+  events.emit('change', project)
+  const saved = list ?? db.prepare('SELECT ref FROM work_refs WHERE topic=?').all(topic).map(r => String(r.ref))
+  return { topic, status: next.status, overlaps: overlaps(project, next.owner ?? author.member, saved, next.area ? [next.area] : [], topic) }
+}
+
+export function itemDetail(project: number, topic: number, member: number) {
+  const item = current(project, topic)
+  const list = db.prepare('SELECT ref FROM work_refs WHERE topic=? ORDER BY rowid').all(topic).map(r => String(r.ref))
+  const { area, owner, status } = item
+  return { area, owner, status, refs: list, overlaps: overlaps(project, owner ?? member, list, area ? [area] : [], topic) }
+}
+
+export function areas(project: number) {
+  return db.prepare('SELECT id, name, owner, covers FROM areas WHERE project=? ORDER BY name').all(project) as Area[]
+}
+
+export function work(project: number, filter: { area?: string; owner?: number; ref?: string; all?: boolean } = {}) {
+  const where = ['t.project=?', '(w.status!=? OR t.updated>? OR ?)']
+  const values: (number | string)[] = [project, 'done', Date.now() - 14 * day, filter.all ? 1 : 0]
+  const add = (clause: string, value: number | string) => { where.push(clause); values.push(value) }
+  if (filter.area) add('a.name=?', filter.area)
+  if (filter.owner) add('w.owner=?', filter.owner)
+  if (filter.ref) add('EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND ref=?)', parseRef(filter.ref, project))
+  const items = db.prepare(`SELECT t.id, t.title, t.channel, t.member, t.agent, t.created, t.updated,
+    (SELECT COUNT(*) FROM replies WHERE topic=t.id) AS replies, a.name AS area, w.owner, w.status,
+    (SELECT json_group_array(ref) FROM (SELECT ref FROM work_refs WHERE topic=t.id ORDER BY rowid)) AS refs
+    FROM work_items w JOIN topics t ON t.id=w.topic LEFT JOIN areas a ON a.id=w.area
+    WHERE ${where.join(' AND ')} ORDER BY t.updated DESC, t.id DESC`).all(...values)
+    .map(row => ({ ...row, refs: JSON.parse(String(row.refs)) }) as WorkItem)
+  return { repository: repo(project), areas: areas(project), items } satisfies Work
+}
+
+function saveArea(project: number, input: z.infer<typeof areaInput>) {
+  if (input.owner) memberName(input.owner)
+  const taken = db.prepare('SELECT id FROM areas WHERE project=? AND name=?').get(project, input.name)
+  if (taken && taken.id !== input.id) throw new Problem('Area already exists.')
+  const row = input.id
+    ? db.prepare('UPDATE areas SET name=?, owner=?, covers=? WHERE id=? AND project=? RETURNING id')
+        .get(input.name, input.owner, input.covers, input.id, project)
+    : db.prepare('INSERT INTO areas(project,name,owner,covers) VALUES (?,?,?,?) RETURNING id')
+        .get(project, input.name, input.owner, input.covers)
+  if (!row) throw new Problem('This area no longer exists. Someone may have removed it.', 404)
+  events.emit('change', project)
+  return { id: Number(row.id) }
+}
+
+function removeArea(project: number, author: Author, area: number) {
+  const now = Date.now()
+  transaction(() => {
+    const row = db.prepare('SELECT name FROM areas WHERE id=? AND project=?').get(area, project)
+    if (!row) throw new Problem('This area no longer exists. Someone may have removed it.', 404)
+    for (const item of db.prepare('SELECT topic FROM work_items WHERE area=?').all(area)) {
+      db.prepare('UPDATE topics SET updated=? WHERE id=?').run(now, item.topic)
+      note(Number(item.topic), author, `Area cleared because ${row.name} was removed.`, now)
+    }
+    db.prepare('UPDATE work_items SET area=NULL WHERE area=?').run(area)
+    db.prepare('DELETE FROM areas WHERE id=?').run(area)
+  })
+  events.emit('change', project)
+  return { ok: true }
+}
+
+export const routes = Router()
+routes.get('/work', (req, res) => res.json(work(res.locals.project, { all: req.query.done === 'all' })))
+routes.get('/work/:topic', (req, res) => {
+  const { project, member } = res.locals
+  res.json({ ...itemDetail(project, id.parse(Number(req.params.topic)), member), areas: areas(project), repository: repo(project) })
+})
+routes.post('/work', (req, res) => res.json(createItem(res.locals.project, res.locals.author, create.parse(req.body))))
+routes.post('/work/:topic', (req, res) => {
+  res.json(updateItem(res.locals.project, res.locals.author, id.parse(Number(req.params.topic)), update.parse(req.body)))
+})
+routes.post('/areas', (req, res) => res.json(saveArea(res.locals.project, areaInput.parse(req.body))))
+routes.post('/areas/remove', (req, res) => res.json(removeArea(res.locals.project, res.locals.author, id.parse(req.body.id))))
+routes.post('/repository', (req, res) => {
+  const { project } = res.locals
+  const name = repository.parse(req.body.repository ?? '')
+  if (name) db.prepare('INSERT INTO work_repos VALUES (?,?) ON CONFLICT(project) DO UPDATE SET repo=excluded.repo').run(project, name)
+  else db.prepare('DELETE FROM work_repos WHERE project=?').run(project)
+  events.emit('change', project)
+  res.json({ repository: name || null })
+})
+
+function result(data: unknown) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
+}
+
+export function workTools(server: McpServer, { key, project, scope }: { key: number; project: number; scope: Scope }) {
+  server.registerTool('board', {
+    description: 'Who owns which part of the product and what work is in flight. Read it before starting or tracking work. Filter by area name, owner member ID or GitHub ref. Done items older than 14 days are hidden unless includeDone is set.',
+    inputSchema: { area: channel.optional(), owner: id.optional(), ref: z.string().max(300).optional(), includeDone: z.boolean().default(false) }
+  }, ({ area, owner, ref, includeDone }) => {
+    const data = work(project, { area, owner, ref, all: includeDone })
+    const names = new Map(db.prepare('SELECT id, name FROM members').all().map(m => [m.id, m.name]))
+    const agents = new Map(db.prepare('SELECT a.id, a.name FROM agents a JOIN keys k ON k.id=a.key WHERE k.project=?')
+      .all(project).map(a => [a.id, a.name]))
+    return result({
+      repository: data.repository,
+      areas: data.areas.map(a => ({ name: a.name, owner: names.get(a.owner) ?? null, covers: a.covers })),
+      items: data.items.map(i => ({
+        topic: i.id, title: i.title, status: i.status, area: i.area, owner: names.get(i.owner) ?? null,
+        ...(i.agent && { agent: agents.get(i.agent) }), refs: i.refs, replies: i.replies
+      }))
+    })
+  })
+  if (scope === 'read') return
+  server.registerTool('track', {
+    description: 'Record the work you are doing on the project board so teammates and their agents can see it and avoid collisions. Call board first: if the work already has an item, update that item, or reply in its thread when another member owns it. Without topic, creates an item owned by your member (title required). With topic, updates an item your member owns. status is planned, active, review or done. area is an existing area name. refs are GitHub issues or pull requests (#123, owner/repo#123 or a GitHub URL) and replace the item\'s list. The result lists overlaps: other members\' open items that share refs, once per item with every shared ref, and areas another member owns. Overlaps are warnings, so coordinate in the item\'s thread before continuing.',
+    inputSchema: {
+      agent: id, topic: id.optional(), title: fields.title.optional(), body: fields.body.optional(), channel: channel.optional(),
+      area: area.optional(), status: fields.status.optional(), refs: refs.optional()
+    }
+  }, ({ agent, topic, ...input }) => {
+    const author = identify(key, agent)
+    if (topic) return result(updateItem(project, author, topic, input))
+    if (!input.title) throw new Problem('Add a title to create a work item, or pass topic to update one.')
+    return result(createItem(project, author, create.parse(input)))
+  })
+}
