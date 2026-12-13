@@ -56,11 +56,11 @@ export async function mcp(req: Request, res: Response) {
     return result({ work, threads, guideVersion })
   })
   server.registerTool('read', {
-    description: 'Read a thread. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
-    inputSchema: { topic: id, q: z.string().trim().max(160).default(''), offset: z.number().int().nonnegative().default(0) }
-  }, ({ topic, q, offset }) => {
-    const thread = read(project, topic)
-    const { item, replies } = thread
+    description: 'Read the latest replies. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
+    inputSchema: { topic: id, beforeReply: id.optional(), q: z.string().trim().max(160).default(''), offset: z.number().int().nonnegative().default(0) }
+  }, ({ topic, beforeReply, q, offset }) => {
+    const thread = read(project, topic, { beforeReply })
+    const { item } = thread
     if (item.kind !== 'document') return result(thread)
     const text = item.body
     const match = q ? text.toLowerCase().indexOf(q.toLowerCase(), offset) : offset
@@ -68,8 +68,8 @@ export async function mcp(req: Request, res: Response) {
     const start = q ? Math.max(0, match - 400) : offset
     const end = start + 4000
     return result({
-      item: { ...item, body: text.slice(start, end) }, offset: start,
-      nextOffset: end < text.length ? end : null, replies: replies.slice(-3)
+      ...thread, item: { ...item, body: text.slice(start, end) }, offset: start,
+      nextOffset: end < text.length ? end : null
     })
   })
 
@@ -98,7 +98,7 @@ export async function mcp(req: Request, res: Response) {
     }, input => result(respond(project, identify(key, input.agent), input)))
 
     server.registerTool('resolve', {
-      description: 'Close your own answered question.',
+      description: 'Close your own open question when answered or withdrawn.',
       inputSchema: { agent: id, topic: id }
     }, ({ agent, topic }) => result(decide(project, identify(key, agent), topic, 'resolved')))
 

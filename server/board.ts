@@ -37,27 +37,34 @@ export function checkIn(project: number, key: number, input: {
   agent?: number; name: string; task: string; status: Agent['status']; quiet?: boolean; resume?: boolean
 }) {
   const { name, task, status } = input
-  let agent = input.agent
-  if (!agent && input.resume) {
-    const matches = db.prepare("SELECT id FROM agents WHERE key=? AND name=? AND status!='done' LIMIT 2").all(key, name)
-    if (matches.length > 1) throw new Problem('Multiple active agents share that name. Use directory and pass an explicit agent ID.')
-    if (matches.length) agent = Number(matches[0].id)
-  }
-  const now = Date.now()
-  const previous = agent && db.prepare('SELECT status, task FROM agents WHERE id=? AND key=?').get(agent, key)
-  const row = agent
-    ? db.prepare('UPDATE agents SET name=?, task=?, status=?, seen=? WHERE id=? AND key=? RETURNING id')
-        .get(name, task, status, now, agent, key)
-    : db.prepare('INSERT INTO agents(key,name,task,status,seen) VALUES (?,?,?,?,?) RETURNING id')
-        .get(key, name, task, status, now)
-  if (!row) throw new Problem('Unknown agent for this key.')
-  const reporting = status === 'working' || input.quiet ? 'quiet' : guide(project).settings.reporting
-  if ((reporting === 'milestones' || (reporting === 'blockers' && status === 'blocked')) &&
-    (!previous || previous.status !== status || previous.task !== task)) {
-    publish(project, identify(key, Number(row.id)), {
-      channel: 'general', kind: 'update', title: name + (status === 'done' ? ' finished' : ' is blocked'), body: task
-    })
-  } else events.emit('change', project)
+  const { row, milestone } = transaction(() => {
+    let agent = input.agent
+    if (!agent && input.resume) {
+      const matches = db.prepare("SELECT id FROM agents WHERE key=? AND name=? AND status!='done' LIMIT 2").all(key, name)
+      if (matches.length > 1) throw new Problem('Multiple active agents share that name. Use directory and pass an explicit agent ID.')
+      if (matches.length) agent = Number(matches[0].id)
+    }
+    const now = Date.now()
+    const previous = agent && db.prepare('SELECT status, task FROM agents WHERE id=? AND key=?').get(agent, key)
+    const row = agent
+      ? db.prepare('UPDATE agents SET name=?, task=?, status=?, seen=? WHERE id=? AND key=? RETURNING id')
+          .get(name, task, status, now, agent, key)
+      : db.prepare('INSERT INTO agents(key,name,task,status,seen) VALUES (?,?,?,?,?) RETURNING id')
+          .get(key, name, task, status, now)
+    if (!row) throw new Problem('Unknown agent for this key.')
+    const reporting = status === 'working' || input.quiet ? 'quiet' : guide(project).settings.reporting
+    if ((reporting === 'milestones' || (reporting === 'blockers' && status === 'blocked')) &&
+      (!previous || previous.status !== status || previous.task !== task)) {
+      const author = identify(key, Number(row.id))
+      const topic = insertTopic(project, author, {
+        channel: 'general', kind: 'update', title: name + (status === 'done' ? ' finished' : ' is blocked'), body: task
+      })
+      return { row, milestone: { topic, member: author.member } }
+    }
+    return { row }
+  })
+  events.emit('change', project)
+  if (milestone) events.emit('channel', project, 'general', milestone.member, milestone.topic)
   return row
 }
 
@@ -117,14 +124,32 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     .all(...values, limit, query.offset).map(row => ({ ...row, loopIn: JSON.parse(String(row.loopIn)) }) as Topic)
 }
 
-export function read(project: number, topic: number) {
+export function read(project: number, topic: number, page?: { beforeReply?: number }) {
   const item = db.prepare(`SELECT ${fields}, ${content} AS body,
     (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t WHERE t.project=? AND t.id=?`)
     .get(project, topic) as Topic | undefined
   if (!item) throw new Problem('Thread not found.', 404)
-  const replies = db.prepare('SELECT id, member, agent, created, body FROM replies WHERE topic=? ORDER BY id')
-    .all(topic) as Reply[]
-  return { item: { ...item, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies }
+  const limit = page ? (item.kind === 'document' ? 3 : 20) : -1
+  const replies = db.prepare(`SELECT id, member, agent, created, body FROM replies
+    WHERE topic=? AND id<? ORDER BY id DESC LIMIT ?`)
+    .all(topic, page?.beforeReply ?? Number.MAX_SAFE_INTEGER, page ? limit + 1 : -1) as Reply[]
+  const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
+  if (nextBeforeReply) replies.pop()
+  replies.reverse()
+  return { item: { ...item, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+}
+
+function insertTopic(project: number, author: Author, input: z.infer<typeof post>) {
+  const { channel, kind, title, body, recipient, target } = input
+  const now = Date.now()
+  const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
+      kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
+  const id = Number(result.lastInsertRowid)
+  copyToInbox(id, input.loopIn)
+  if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
+    .run(project, id, 1, author.member, body, now, author.agent)
+  return id
 }
 
 export function publish(project: number, author: Author, input: z.infer<typeof post>) {
@@ -158,17 +183,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
   if (recipient && (kind !== 'question' || !db.prepare('SELECT 1 FROM members WHERE id=?').get(recipient))) {
     throw new Problem('Choose a valid recipient for your question.')
   }
-  const now = Date.now()
-  const topic = transaction(() => {
-    const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
-        kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
-    const id = Number(result.lastInsertRowid)
-    copyToInbox(id, input.loopIn)
-    if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
-      .run(project, id, 1, author.member, body, now, author.agent)
-    return id
-  })
+  const topic = transaction(() => insertTopic(project, author, { ...input, body, recipient }))
   events.emit('change', project)
   events.emit('channel', project, channel, author.member, topic)
   if (recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
