@@ -536,3 +536,20 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
   .row.chat.grouped { padding-right: 80px }
   .row.chat.grouped .replies { top: -2px }
 }
+
+.room { display: flex; align-items: stretch; position: relative }
+.room button:first-child { padding-right: 35px }
+.room button:last-child { position: absolute; right: 0; width: 34px; height: 100%; padding: 8px; color: var(--muted) }
+.room button:last-child svg { width: 15px }
+.room [aria-pressed=true] svg { color: #ffb08d; fill: currentColor }
+@media (hover: hover) {
+  .room:not(:hover,:focus-within) [aria-pressed=false] { opacity: 0 }
+}
+.switcher button span, .switcher button small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.switcher button small { margin-left: auto; padding: 0; max-width: 35%; flex: none }
+.switcher button svg { color: #c6ccc7 }
+.switcher [aria-selected=true] svg { color: #ffb08d }
+@media (max-width: 720px) {
+  .search .switcher { position: fixed; top: 64px; left: 12px; right: 12px; width: auto; max-height: 55dvh }
+  .switcher button { min-height: 42px }
+}

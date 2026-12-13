@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, UserPlus, X } from 'lucide-react'
-import type { Account, Agent, Board, Kind } from '../model.ts'
+import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, X } from 'lucide-react'
+import type { Account, Agent, Board, Kind, Topic } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, MessageBox, Row, Thread } from './discussion.tsx'
@@ -97,6 +97,7 @@ function Workspace({ account }: { account: Account }) {
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1)
   const [collapsed, setCollapsed] = useState(preferences.has('collapsed'))
+  const [recent, setRecent] = useState<Pick<Topic, 'id' | 'title' | 'kind' | 'channel'>[]>([])
   const [suggesting, setSuggesting] = useState(false)
   const [highlight, setHighlight] = useState(0)
   const [menu, setMenu] = useState(false)
@@ -156,7 +157,9 @@ function Workspace({ account }: { account: Account }) {
     const focus = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
         e.preventDefault()
-        input.current?.select()
+        if (!input.current?.getClientRects().length) setTopic(0)
+        setMenu(false)
+        requestAnimationFrame(() => input.current?.select())
         setSuggesting(true)
         setHighlight(0)
       }
@@ -224,6 +227,7 @@ function Workspace({ account }: { account: Account }) {
     setPages([])
     setHighlight(0)
     setSuggesting(true)
+    setRecent([])
     setSearch(value)
   }
   function older() {
@@ -256,7 +260,41 @@ function Workspace({ account }: { account: Account }) {
     } catch (e) { setError((e as Error).message) }
     setSaving(false)
   }
-  const matches = suggesting && board ? board.channels.filter(c => c.includes(search.trim().replace(/^#/, '').toLowerCase())).slice(0, 6) : []
+  const favoriteKey = 'favorite-' + project.id
+  const favorites = preferences.getAll(favoriteKey)
+  const channels = board?.channels.toSorted((a, b) => Number(favorites.includes(b)) - Number(favorites.includes(a))) ?? []
+  function favorite(room: string) {
+    const next = new URLSearchParams(preferences)
+    if (favorites.includes(room)) next.delete(favoriteKey, room)
+    else next.append(favoriteKey, room)
+    try {
+      localStorage.setItem(preferenceKey, next.toString())
+      setPreferences(next)
+    } catch { setError('Allow site storage in this browser to save favorites.') }
+  }
+  useEffect(() => {
+    if (!suggesting || search.trim().startsWith('#') || expired) return
+    let active = true
+    const timer = setTimeout(() => {
+      request<typeof recent>(base + '/links?q=' + encodeURIComponent(search.trim().slice(0, 140))).then(items => {
+        if (active) setRecent(items)
+      }).catch(() => { if (active) setRecent([]) })
+    }, search ? 160 : 0)
+    return () => { active = false; clearTimeout(timer) }
+  }, [suggesting, search, base, expired])
+  const matches = suggesting ? [
+    ...channels.filter(c => c.includes(search.trim().replace(/^#/, '').toLowerCase())).slice(0, 5),
+    ...recent.filter(item => item.title !== 'Message' && item.id !== topic).slice(0, 5)
+  ] : []
+  function jump(item: typeof matches[number]) {
+    input.current?.blur()
+    if (typeof item === 'string') navigate('all', item)
+    else {
+      history.pushState(null, '')
+      navigate(item.kind === 'document' ? 'documents' : item.kind === 'work' ? 'board' : 'all')
+      setTopic(item.id)
+    }
+  }
   const [selectedAgent, setSelectedAgent] = useState<number>()
   const selected = board?.agents.find(a => a.id === selectedAgent)
   function timeline(id: number) {
@@ -318,9 +356,11 @@ function Workspace({ account }: { account: Account }) {
       })}
       <div className="navlabel">Channels<button title="Add channel" onClick={() => setDialog('channel')}><Plus/></button></div>
       <div className="channels">
-        {board?.channels.map(c => <button key={c} className={channel === c ? 'selected' : ''} onClick={() => navigate('all', c)}>
-          <Hash/>{c}
-        </button>)}
+        {channels.map(c => <div className="room" key={c}>
+          <button className={channel === c ? 'selected' : ''} onClick={() => navigate('all', c)}><Hash/>{c}</button>
+          <button aria-pressed={favorites.includes(c)} aria-label={'Favorite #' + c}
+            title={favorites.includes(c) ? 'Remove from favorites' : 'Move to favorites'} onClick={() => favorite(c)}><Star/></button>
+        </div>)}
       </div>
       <div className="navbottom">
         <button className="compact" onClick={() => setDialog('team')}><Bot/>Team & agents</button>
@@ -345,10 +385,10 @@ function Workspace({ account }: { account: Account }) {
         <div className="search" onBlur={e => {
           if (!e.currentTarget.contains(e.relatedTarget)) setSuggesting(false)
         }}><Search/>
-          <input ref={input} value={search} maxLength={160} aria-label="Search or jump to a channel"
+          <input ref={input} value={search} maxLength={160} aria-label="Search or jump to a channel, thread or document"
             placeholder="Search or jump…" role="combobox" aria-expanded={!!matches.length}
             aria-controls={matches.length ? 'channel-list' : undefined} aria-autocomplete="list"
-            aria-activedescendant={matches[highlight] ? 'jump-' + matches[highlight] : undefined}
+            aria-activedescendant={matches[highlight] ? 'jump-' + highlight : undefined}
             onFocus={() => setSuggesting(true)} onChange={e => changeSearch(e.target.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return
@@ -356,19 +396,27 @@ function Workspace({ account }: { account: Account }) {
               if (!matches.length) return
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault()
-                setHighlight((highlight + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
+                const next = (highlight + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length
+                setHighlight(next)
+                document.getElementById('jump-' + next)?.scrollIntoView({ block: 'nearest' })
               }
               if (e.key === 'Enter' && matches[highlight]) {
                 e.preventDefault()
-                navigate('all', matches[highlight])
-                e.currentTarget.blur()
+                jump(matches[highlight])
               }
             }}/>
           {search ? <button aria-label="Clear search" onClick={() => { changeSearch(''); input.current?.focus() }}><X/></button> : <kbd>⌘ K</kbd>}
-          {!!matches.length && <div className="suggestions" id="channel-list" role="listbox" aria-label="Jump to channel">
-            <small>Jump to channel</small>
-            {matches.map((c, i) => <button key={c} id={'jump-' + c} role="option" tabIndex={-1} aria-selected={highlight === i}
-              onMouseDown={e => e.preventDefault()} onClick={() => { navigate('all', c); input.current?.blur() }}><Hash/>{c}</button>)}
+          {!!matches.length && <div className="suggestions switcher" id="channel-list" role="listbox" aria-label="Jump to">
+            <small>{search ? 'Jump to' : 'Channels and recent activity'}</small>
+            {matches.map((entry, i) => {
+              const room = typeof entry === 'string'
+              const Icon = room ? (favorites.includes(entry) ? Star : Hash) : entry.kind === 'document' ? FileText :
+                entry.kind === 'work' ? SquareKanban : entry.kind === 'proposal' ? Lightbulb : entry.kind === 'question' ? CircleHelp : History
+              return <button key={room ? entry : entry.id + '-topic'} id={'jump-' + i} role="option" tabIndex={-1} aria-selected={highlight === i}
+                onMouseDown={e => e.preventDefault()} onClick={() => jump(entry)}>
+                <Icon/><span>{room ? entry : entry.title}</span>{!room && <small>#{entry.channel}</small>}
+              </button>
+            })}
           </div>}
         </div>
         {work ? <button disabled={!board} className="primary" onClick={() => setDialog('work')}><Plus/>New work item</button>
@@ -460,6 +508,7 @@ function Workspace({ account }: { account: Account }) {
       {dialog === 'preferences' && <form onSubmit={e => {
         e.preventDefault()
         const next = new URLSearchParams()
+        for (const [key, value] of preferences) if (key.startsWith('favorite-')) next.append(key, value)
         new FormData(e.currentTarget).forEach((value, key) => next.set(key, String(value)))
         try {
           localStorage.setItem(preferenceKey, next.toString())
