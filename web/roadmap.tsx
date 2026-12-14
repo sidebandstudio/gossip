@@ -10,7 +10,8 @@ import { useDraft } from './draft.ts'
 import './roadmap.css'
 
 export const stages = { discuss: 'Discuss', ready: 'Queued', building: 'Building', review: 'Review', shipped: 'Shipped' }
-const tabs = ['Board', 'Agent queue', 'Shipped'] as const
+const tabs = ['board', 'queue', 'shipped'] as const
+export type RoadmapTab = typeof tabs[number]
 type Props = {
   base: string; board: Board; member: number; version: number; topic: number; open: (id: number) => void
 }
@@ -132,9 +133,10 @@ function Lane({ base, board, version, open, view, query, list }: Pick<Props, 'ba
   </section>
 }
 
-export function Roadmap({ notice, children, ...props }: Props & { notice: ReactNode; children: ReactNode }) {
+export function Roadmap({ notice, children, tab, setTab, ...props }: Props & {
+  notice: ReactNode; children: ReactNode; tab: RoadmapTab; setTab: (tab: RoadmapTab) => void
+}) {
   const { topic, open } = props
-  const [tab, setTab] = useState<typeof tabs[number]>('Board')
   const [query, setQuery] = useState('')
   const close = () => open(0)
   return <div className="roadmap">
@@ -142,14 +144,14 @@ export function Roadmap({ notice, children, ...props }: Props & { notice: ReactN
       <label><Search/><input aria-label="Filter roadmap" placeholder="Search roadmap" maxLength={160} value={query} onChange={e => setQuery(e.target.value)} type="search"/></label>
     </div>
     <div className="rm-tabs">{tabs.map(t => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-      {t === 'Agent queue' && <Bot/>}{t}</button>)}</div>
-    {tab === 'Board'
+      {t === 'queue' ? <><Bot/>Agent queue</> : t === 'shipped' ? 'Shipped' : 'Board'}</button>)}</div>
+    {tab === 'board'
       ? <div className="rm-lanes">{(['discuss', 'queue', 'review'] as const).map(view =>
         <Lane key={view + query} {...props} query={query} view={view}/>)}</div>
-      : <Lane key={tab + query} {...props} query={query} view={tab === 'Shipped' ? 'shipped' : 'queue'} list/>}
+      : <Lane key={tab + query} {...props} query={query} view={tab} list/>}
     {!!topic && <Sheet key={topic} close={close}>
       {notice}
-      {topic === -1 ? <NewIdea {...props} created={id => { setTab('Board'); setQuery(''); open(id) }} cancel={close}/> : children}
+      {topic === -1 ? <NewIdea {...props} created={id => { setTab('board'); setQuery(''); open(id) }} cancel={close}/> : children}
     </Sheet>}
   </div>
 }
