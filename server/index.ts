@@ -102,7 +102,7 @@ api.get('/board', (req, res) => {
   const hasWorkflows = query.channel ? !!db.prepare('SELECT 1 FROM workflows WHERE project=? AND channel=?').get(project, query.channel) : undefined
   res.json({ ...directory(project), ...counts, reactions, hasWorkflows, unreadInbox: unreadInbox(project, member),
     workflows: query.view === 'workflows' ? workflows(project, member, query.channel) : undefined,
-    home: home(project, member, query), topics: rows })
+    ...home(project, member, query), topics: rows })
 })
 api.get('/agents/:agent/history', (req, res) => {
   const agent = id.parse(Number(req.params.agent))

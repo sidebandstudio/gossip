@@ -6,8 +6,13 @@ export type Agent = Person & {
   task: string
   status: 'working' | 'blocked' | 'done'
   seen: number
+  blockedOnRoadmap?: boolean
+}
+export function needsHelp(agent: Agent, member: number) {
+  return agent.member === member && agent.status === 'blocked' && !agent.blockedOnRoadmap && Date.now() - agent.seen < 86400000
 }
 export type Author = { member: number; agent: number | null }
+export const homeLimit = 4
 export type Topic = Author & {
   id: number
   title: string
@@ -30,6 +35,10 @@ export type Topic = Author & {
   matchReply?: number
   lastReplyBy: number | null
   lastReplyAgent?: number | null
+  nextAction?: string
+  actionAgent?: number
+  actionMember?: number
+  actionReason?: string
   unread?: boolean
   following: boolean
   onRoadmap?: boolean
@@ -48,7 +57,9 @@ export type Reply = Author & {
   id: number; body: string; created: number; action?: string; version?: number; approval?: boolean
   activity?: boolean; sharedBy?: number; sharedAt?: number; automatic?: boolean
 }
-export type FocusItem = { topic: number; title: string; action: string; unread: boolean; onRoadmap?: boolean }
+export type FocusItem = {
+  topic: number; title: string; action: string; unread: boolean; onRoadmap?: boolean; reason?: string; actionAgent?: number; actionMember?: number
+}
 export type RequestState = 'pending' | 'queued' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
 export type RunnerRule = { members: number[]; when?: { field: number; value: string | boolean } }
 export type FormField = {
@@ -74,6 +85,7 @@ export type Board = {
   workflows?: Workflow[]
   pendingRequests: number
   home?: FocusItem[]
+  needsCount?: number
   reactions?: Record<number, Reaction[]>
   members: Person[]
   agents: Agent[]
@@ -99,12 +111,11 @@ export const skillVersion = 3
 export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
 export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }
 
-export function questionAction(item: Topic, member: number) {
+export function questionAction(item: Topic) {
   if (item.kind !== 'question' || item.state !== 'open') return
+  if (item.nextAction) return item.nextAction
   if (item.lastReplyBy && (item.lastReplyBy !== item.member || item.target && item.target === item.lastReplyAgent)) {
-    if (item.member === member) return 'Review reply'
     if (!item.recipient || item.lastReplyBy === item.recipient) return 'Awaiting asker'
   }
-  if (!item.target && item.recipient === member && (item.member !== member || item.agent)) return 'Reply requested'
   return 'Awaiting reply'
 }
