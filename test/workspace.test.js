@@ -435,7 +435,10 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const lastUpdate = { ...update, sequence: 3, note: 'Preparing report' }
     await request(progress, lastUpdate, bearer(key))
     assert.equal((await asker(inbox)).topics.find(t => t.id === topic).unread, false)
-    assert.equal((await recipient(project + '/board?view=workflows&q=sections')).topics[0].id, topic)
+    const hit = (await recipient(project + '/board?view=workflows&q=sections')).topics[0]
+    assert.equal(hit.id, topic)
+    assert.equal(hit.matchStep.note, update.note)
+    assert.equal(hit.requestNote, lastUpdate.note)
     const result = { jobId: job.jobId, state: 'completed', url: 'https://example.com/report', note: 'Report ready' }
     await request(finish, result, bearer(second.key), 404)
     await request(finish, { ...result, jobId: undefined }, bearer(key), 400)
@@ -792,7 +795,10 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual((await list('discussion')).map(t => [t.id, t.latest.body]), [[topic, 'Use dark labels.']])
     assert.deepEqual((await list('activity')).map(t => t.id), [topic, updates.topic])
     assert.equal((await list('activity'))[0].latest.id, reply)
-    assert.equal((await list('discussion&q=passed'))[0].matchReply, reply)
+    const match = (await list('discussion&q=passed'))[0]
+    assert.equal(match.matchReply, reply)
+    assert.equal(match.match.activity, true)
+    assert.equal(match.match.body, 'Contrast passed')
     assert.equal((await tool(key, 'brief', { view: 'activity', channel })).threads[0].latest.id, reply)
     assert.equal((await tool(key, 'read', { topic })).replies.length, 3)
     await asker(project + '/seen', { topic, reply, updated: item.updated })
@@ -818,6 +824,12 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await asker(inbox)).topics.find(t => t.id === topic).matchReply, copied)
     await recipient(project + '/replies', { topic, body: 'Use sample two' })
     assert.equal((await read()).item.matchReply, null)
+    await recipient(project + '/replies', { topic, body: 'Sample '.repeat(90) + 'passes every legibility check.' })
+    await tool(key, 'reply', { topic, agent, body: 'Processing the next sample' })
+    const multi = (await list('all&q=sample%20legibility'))[0]
+    assert.match(multi.match.body, /legibility/)
+    assert.equal(multi.match.activity, false)
+    assert.ok(multi.match.body.length <= 240)
   })
 
   await t.test('invited agent answers surface while unrelated status reports stay quiet after a decision', async () => {

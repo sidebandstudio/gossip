@@ -83,6 +83,8 @@ export async function mcp(req: Request, res: Response) {
         url: origin.origin + '/?project=' + project + '&view=' + (t.onRoadmap ? 'roadmap' : 'needs') + '&topic=' + t.id
       }),
       ...(t.latest && { latest: { ...t.latest, body: t.latest.body.slice(0, 110) } }),
+      ...(t.match && { match: { ...t.match, body: t.match.body.slice(0, 110) } }),
+      ...(t.matchStep && { matchStep: t.matchStep }),
       ...(t.kind === 'request' ? {
         url: url + '&topic=' + t.id, latestNote: t.requestNote,
         action: t.state === 'pending' ? t.recipient === member ? 'Review in Gossip' : 'Awaiting owner' :

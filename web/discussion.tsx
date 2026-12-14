@@ -72,7 +72,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
   const author = grouped && (board.agents.find(a => a.id === item.agent) ?? board.members.find(m => m.id === item.member))
   const message = item.kind === 'discussion' && item.title === 'Message' && item.body
   const review = item.kind === 'request' && item.state === 'pending' && item.recipient === member
-  const latest = item.latest
+  const latest = item.match ?? item.latest
   const step = item.kind === 'request' && (!latest || latest.created < item.updated)
   if (timeline) return <div className="row activity-row">
     {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
@@ -94,16 +94,20 @@ export function Row({ base, item, board, member, open, selected, previous, chann
       {!message && <h3>{item.title}</h3>}
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       {item.sharedBy && <small>Shared by {board.members.find(m => m.id === item.sharedBy)?.name}</small>}
-      {latest && (!channel || item.agent) && <div className="latest-reply">
+      {latest && (!channel || item.agent) && <div className={item.match ? 'latest-reply matched' : 'latest-reply'}>
+        {item.match && <span className="hit">{latest.activity ? <><History/>Activity</> : <><MessageCircle/>Reply</>}</span>}
         {latest.agent && <Bot aria-label="Agent"/>}
         <b>{latest.agent ? board.agents.find(a => a.id === latest.agent)?.name : board.members.find(m => m.id === latest.member)?.name}</b>
         <span><PostPreview body={latest.body}/></span>
       </div>}
-      {item.requestNote && item.state !== 'running' && <span className="flow-update">{item.requestNote}</span>}
+      {item.matchStep ? <div className="latest-reply matched"><span className="hit"><History/>Activity</span><span>{item.matchStep.note}</span></div>
+        : item.requestNote && item.state !== 'running' && <span className="flow-update">{item.requestNote}</span>}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}>
-        {review ? <><Workflow/>Review request</> : <MessageCircle/>}
-        {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
-        {item.replies > 0 && <Time value={item.updated}/>}
+        {item.match || item.matchStep ? <>View match<ChevronRight/></> : <>
+          {review ? <><Workflow/>Review request</> : <MessageCircle/>}
+          {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
+          {item.replies > 0 && <Time value={item.updated}/>}
+        </>}
         <span className="sr-only"> Open thread: {(message || linkTitle(item)).slice(0, 100)}{author && ' by ' + author.name}</span>
       </button>
       {channel && <QuickReactions base={base} board={board} member={member} topic={item.id} wall={!!entry}/>}
@@ -489,11 +493,12 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const [newer, setNewer] = useState(0)
   const [writing, setWriting] = useState(false)
   const target = Number(anchor.match(/^#reply-(\d+)$/)?.[1])
+  const step = Number(anchor.match(/^#step-(\d+)$/)?.[1])
   const messages = thread?.replies.filter(r => !r.activity).sort((a,b) => (a.sharedAt ?? a.created) - (b.sharedAt ?? b.created)) ?? []
   const events = thread?.replies.filter(r => r.activity || r.sharedBy).reverse() ?? []
   const steps = thread?.request?.steps
   const total = events.length + (steps?.length ?? 0)
-  const log = activity ?? (target ? events.some(r => r.id === target && r.activity) : showActivity && !!total)
+  const log = activity ?? (target ? events.some(r => r.id === target && r.activity) : !!total && (showActivity || !!step))
   const fold = planning && !target && !earlier && messages.length > 4
   const offset = target ? Math.max(0, events.findIndex(r => r.id === target) - 9 - newer) : 0
   const rows = log ? events.slice(offset, offset + limit) : fold ? messages.slice(-4) : messages
@@ -520,7 +525,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   useEffect(() => {
     if (!loaded) return
     const target = document.getElementById(anchor.slice(1))
-    if (target?.classList.contains('reply')) {
+    if (target?.matches('.reply, .request-history li')) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'center' })
     } else if (focusReply) {
@@ -698,7 +703,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         {!log && item?.matchReply && <i aria-label="Mention" role="img"/>}</button>
     </div>}
     {log && !total && <p>No activity yet. Handoffs and agent updates will appear here.</p>}
-    {log && steps && <RequestHistory board={board} steps={steps}/>}
+    {log && steps && <RequestHistory key={step || 0} board={board} steps={steps} showAll={!!step}/>}
     {log && offset > 0 && <button className="link" onClick={() => { setNewer(n => n + 20); setLimit(n => n + 20) }}>Newer changes</button>}
     {!log && !messages.length && planning && <p>Start the discussion.</p>}
     {!log && fold && <button onClick={() => setEarlier(true)}>

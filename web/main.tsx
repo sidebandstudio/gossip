@@ -111,6 +111,7 @@ function Workspace({ account }: { account: Account }) {
   const incoming = useRef(initial.get('view') === 'workflows' && !initial.has('form') ? location.hash.match(/^#template=(.+)$/)?.[1] : undefined)
   const [messages, setMessages] = useState(initial.get('layout') === 'messages')
   const [search, setSearch] = useState('')
+  const [resultQuery, setResultQuery] = useState('')
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1)
   const [collapsed, setCollapsed] = useState(preferences.has('collapsed'))
@@ -139,7 +140,7 @@ function Workspace({ account }: { account: Account }) {
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
     if (dialog === 'request' && workflow) params.set('form', String(workflow.id))
-    const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#reply-\d+$/.test(location.hash) ? location.hash : ''
+    const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#(reply|step)-\d+$/.test(location.hash) ? location.hash : ''
     const fromAttention = view === 'roadmap' && topic > 0 && history.state?.fromAttention
     history.replaceState({ channel, view, topic, search, pages, messages, requestFilter, fromAttention }, '', '?' + params + hash)
   }, [project.id, channel, view, topic, dialog, search, pages, messages, workflow, requestFilter])
@@ -209,7 +210,10 @@ function Workspace({ account }: { account: Account }) {
       setLoading(true)
       setLoadError('')
       request<Board>(base + '/board?' + params).then(data => {
-        if (active) setBoard(data)
+        if (active) {
+          setBoard(data)
+          setResultQuery(search)
+        }
       }).catch(e => {
         if (active) setLoadError(e.message)
       }).finally(() => {
@@ -263,14 +267,16 @@ function Workspace({ account }: { account: Account }) {
     setMenu(false)
     setError('')
   }
-  function openThread(id: number, reply = false, target?: number) {
+  function openThread(id: number, reply = false) {
+    const match = board?.topics.find(t => t.id === id)
+    const hash = match?.matchReply ? 'reply-' + match.matchReply : match?.matchStep ? 'step-' + match.matchStep.id : ''
     if (id === topic) {
-      if (target) location.hash = 'reply-' + target
+      if (hash) location.hash = hash
       return
     }
     const url = new URL(location.href)
     url.searchParams.set('topic', String(id))
-    url.hash = target ? 'reply-' + target : ''
+    url.hash = hash
     history.pushState(null, '', url)
     setReplyTo(reply ? id : 0)
     setTopic(id)
@@ -423,6 +429,7 @@ function Workspace({ account }: { account: Account }) {
   const forms = view === 'workflows'
   const split = !!detail && !planning && !forms && !posters && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search
+  const current = board && resultQuery === search
   return <div className={'shell' + (planning ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
@@ -553,16 +560,16 @@ function Workspace({ account }: { account: Account }) {
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
             if (chat) setBehind(follow.current ? undefined : behind ?? board?.topics[0]?.id)
           }}>
-            {loading && !board && <p role="status">Loading workspace…</p>}
-            {board && work && <WorkBoard base={base} board={board} version={version} open={openThread}
+            {!current && (loading || !loadError) && <p role="status">{search ? 'Searching…' : 'Loading workspace…'}</p>}
+            {current && work && <WorkBoard base={base} board={board} version={version} open={openThread}
               create={() => setDialog('work')} manage={() => setDialog('areas')}/>}
-            {board && planning && <Roadmap base={base} board={board} member={user.id} version={version} topic={topic}
+            {current && planning && <Roadmap base={base} board={board} member={user.id} version={version} topic={topic}
               open={openFeature} notice={sessionNotice}>{detail}</Roadmap>}
-            {board && forms && <Workflows base={base} board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
+            {current && forms && <Workflows base={base} board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
               select={filter => { setPages([]); setRequestFilter(filter) }} create={() => editWorkflow()}
               open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
               start={startRequest}/>}
-            {board && !work && !forms && !planning && <>
+            {current && !work && !forms && !planning && <>
               {!!checkIns?.length && <>
                 <details className="focus-list check-ins" open>
                   <summary>Agent check-ins <small>Last 24 hours</small></summary>
@@ -580,7 +587,7 @@ function Workspace({ account }: { account: Account }) {
                 clean && item.nextAction && board.home?.some(row => row.topic === item.id) ? null : <Row base={base} timeline={view === 'activity' && !search}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
-                open={() => openThread(item.id, posters && !item.replies, item.matchReply)} key={item.id}/>)}
+                open={() => openThread(item.id, posters && !item.replies)} key={item.id}/>)}
               {!needs && !board.topics.length && !checkIns?.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : view === 'activity' ? 'No activity yet' : 'Nothing here yet'}</h2>
@@ -590,7 +597,7 @@ function Workspace({ account }: { account: Account }) {
                 {!search && !before && view !== 'activity' && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
               </section>}
             </>}
-            {board && !work && !chat && !planning && <div className="pager">
+            {current && !work && !chat && !planning && <div className="pager">
                 {before && <button onClick={() => setPages(pages.slice(0, -1))}>Newer</button>}
                 {board.topics.length === 40 && <button className="push" onClick={older}>Older</button>}
             </div>}
