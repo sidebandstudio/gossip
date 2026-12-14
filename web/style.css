@@ -113,6 +113,8 @@ nav .selected svg { color: #ff885f }
 .tint2 { background: #3a304e; color: #d9c2ff }
 .tint3 { background: #473b22; color: #f8d787 }
 .tint4 { background: #293b52; color: #b5d4ff }
+.avatar.bot, .agent-label { color: #a7d5ff; background: #203549; box-shadow: inset 0 0 0 1px #80bfff2b }
+.agent-label { padding: 1px 5px; font-size: 11px; font-weight: 540; border-radius: 4px; letter-spacing: .02em }
 .shell main { display: flex; flex-direction: column; min-height: 0; --gutter: clamp(18px, 2vw, 32px) }
 .shell main > :not(.content) { flex: none }
 header {
@@ -169,6 +171,26 @@ kbd { font-size: 11px; border: 1px solid var(--border); padding: 2px 5px; border
 .byline svg { width: 14px }
 .replies { flex: none }
 .replies time { margin-left: 6px }
+.activity-row .meta, .latest-reply { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap }
+.activity-row .meta b, .latest-reply > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.activity-row .meta span, .latest-reply svg { flex: none; color: #9ccfff }
+.activity-row .preview { -webkit-line-clamp: 3 }
+.latest-reply { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; font-size: 13px; color: var(--muted) }
+.latest-reply b { color: var(--text); flex: none; max-width: 40% }
+.row.context .preview { -webkit-line-clamp: 1; font-size: 13px; color: var(--muted) }
+.row.context .latest-reply { border-color: var(--accent); color: var(--text); font-size: 15px }
+.shared-message { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--muted) }
+.shared-message button { padding-block: 6px; color: #99ccfc; gap: 5px }
+.shared-message button:hover { text-decoration: underline }
+.shared-message svg, .latest-reply svg { width: 15px; height: 15px }
+article > .rm-switch { margin-top: 20px }
+article > .rm-switch + .request-history, article > .resume-discussion { margin-top: 14px }
+.resume-discussion { justify-self: start }
+article > .event { position: relative }
+article > .event .byline { padding-right: 54px }
+article > .event .rm-tools { position: absolute; top: 13px; right: 0 }
+article > .event .post p { margin-block: 5px }
+.thread article > .resume-discussion { align-self: flex-start }
 .pager { padding-top: 15px }
 aside { background: var(--panel); border-left: 1px solid var(--line); padding: 22px 16px }
 .shell.split { grid-template-columns: 232px minmax(0,1fr) clamp(350px,34vw,600px) }
@@ -186,6 +208,10 @@ aside > h3 button, .person > svg { color: var(--muted) }
 .task { display: flex; flex-direction: column; align-items: stretch; gap: 6px; overflow-wrap: anywhere }
 .task span { display: flex; align-items: center; gap: 6px }
 .task span small { margin-left: auto }
+.task span svg { color: #9ccfff }
+.show-tasks { color: var(--muted); font-size: 13px; padding: 9px 7px }
+.show-tasks[aria-expanded=true] svg { transform: rotate(180deg) }
+.show-tasks:hover { color: var(--text) }
 .connect { padding: 20px 5px; text-align: center; border: 1px dashed var(--border); border-radius: 10px; font-size: 13px }
 .connect > svg { width: 25px; height: 25px; color: var(--muted) }
 .connect p { margin: 6px 0 10px }
@@ -248,8 +274,10 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
   .modal .inline { gap: 7px }
   .feedtitle h1 { font-size: 23px }
 }
-.tabs { padding: 0 var(--gutter); display: flex; gap: 22px; border-bottom: 1px solid var(--line) }
-.tabs button { padding: 10px 0; border-radius: 0; color: var(--muted); border-bottom: 2px solid transparent }
+.tabs { padding: 0 var(--gutter); display: flex; gap: clamp(14px,3vw,22px); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin }
+.tabs button { padding: 10px 0; border-radius: 0; color: var(--muted); border-bottom: 2px solid transparent; flex: none; gap: 5px }
+.tabs button:focus-visible { outline-offset: -2px }
+.tabs svg { width: 16px; height: 16px }
 .tabs button[aria-pressed=true] { color: var(--text); border-color: var(--accent) }
 .download { display: inline-flex; align-items: center; gap: 8px; font-weight: 550; width: fit-content }
 .download, .markdown a { color: #89cafa }
@@ -443,8 +471,9 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .focus-list button:hover, .focus-list [aria-current] { background: var(--control) }
 .focus-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .focus-list button small { display: flex; align-items: center; gap: 6px }
-.focus-list i { width: 7px; height: 7px; background: var(--accent); border-radius: 50% }
+.focus-list i, .rm-switch i { width: 7px; height: 7px; background: var(--accent); border-radius: 50% }
 .focus-list svg:not(.blocked) { color: #ffb08d }
+.check-ins svg:not(.blocked) { color: #9ccfff }
 .latest { margin-bottom: 6px }
 .agent-entry { position: relative }
 .agent-entry .task span { padding-right: 28px }

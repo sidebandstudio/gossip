@@ -1,19 +1,19 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, UserRound, X } from 'lucide-react'
 import { kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
-import { formPath, RequestPanel, requestLabels } from './workflows.tsx'
+import { formPath, RequestHistory, RequestPanel, requestLabels } from './workflows.tsx'
 import { OverlapNotice, RelatedWork, WorkControls } from './board.tsx'
-import { ApprovedBrief, FeatureChat, FeatureDetail, Promote, type Backlink, type PlanWork } from './roadmap.tsx'
+import { ApprovedBrief, FeatureDetail, Promote, type Backlink, type PlanWork } from './roadmap.tsx'
 
 const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
 
 const icons = { discussion: MessageCircle, question: CircleHelp, proposal: Lightbulb, update: Radio, transcript: FileText, document: FileText, work: SquareKanban, request: Workflow }
 
 export function Avatar({ label, bot = false }: { label: string; bot?: boolean }) {
-  return <span className={'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
+  return <span className={bot ? 'avatar bot' : 'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
 }
 
 function Time({ value }: { value: number }) {
@@ -22,13 +22,18 @@ function Time({ value }: { value: number }) {
     minutes < 1440 ? Math.floor(minutes / 60) + 'h' : new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>
 }
 
-function Byline({ author, board, time }: { author: Author; board: Board; time: number }) {
+function Byline({ author, board, time, compact }: { author: Author; board: Board; time: number; compact?: boolean }) {
   const name = board.members.find(m => m.id === author.member)?.name || 'Member'
-  const agent = board.agents.find(a => a.id === author.agent)
+  const agent = author.agent && (board.agents.find(a => a.id === author.agent)?.name ?? 'Agent')
+  if (compact) return <div className="inline">
+    {agent ? <span className="rm-bot"><Bot/>{agent}<span className="agent-label">Agent</span><small>for {name}</small></span>
+      : <span className="rm-person"><UserRound/>{name}</span>}
+    <time title={new Date(time).toLocaleString()}>{new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</time>
+  </div>
   return <div className="byline">
-    <Avatar label={agent?.name || name} bot={!!agent}/>
-    <strong>{agent?.name || name}</strong>
-    {agent && <span>for {name}</span>}
+    <Avatar label={agent || name} bot={!!agent}/>
+    <strong>{agent || name}</strong>
+    {agent && <><span className="agent-label">Agent</span><span>for {name}</span></>}
     <Time value={time}/>
   </div>
 }
@@ -49,8 +54,8 @@ function Meta({ item, board, member, detail }: { item: Topic; board: Board; memb
   </div>
 }
 
-export function Row({ base, item, board, member, open, selected, previous, channel, regroup, posters }: {
-  base: string; regroup: boolean; posters: boolean
+export function Row({ base, item, board, member, open, selected, previous, channel, regroup, posters, timeline }: {
+  base: string; regroup: boolean; posters: boolean; timeline: boolean
   item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel: boolean
 }) {
   const entry = posterCase(item, board.posterChannels.includes(item.channel))
@@ -62,27 +67,44 @@ export function Row({ base, item, board, member, open, selected, previous, chann
   const simple = channel && item.kind === 'discussion' && !item.loopIn.length && !item.following
   const day = new Date(item.created)
   const divider = channel && (!previous || day.toDateString() !== new Date(previous.created).toDateString())
-  const grouped = !divider && !regroup && simple && previous?.kind === 'discussion' && previous.member === item.member &&
+  const grouped = !divider && !regroup && simple && !item.agent && previous?.kind === 'discussion' && previous.member === item.member &&
     previous.agent === item.agent && item.created - previous.created < 300000 && !previous.loopIn.length
   const author = grouped && (board.agents.find(a => a.id === item.agent) ?? board.members.find(m => m.id === item.member))
   const message = item.kind === 'discussion' && item.title === 'Message' && item.body
   const review = item.kind === 'request' && item.state === 'pending' && item.recipient === member
+  const latest = item.latest
+  const step = item.kind === 'request' && (!latest || latest.created < item.updated)
+  if (timeline) return <div className="row activity-row">
+    {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
+      : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
+    <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{message || linkTitle(item)}</b></>}</div>
+    <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body}/>}</div>
+    <button className="replies" aria-current={selected ? 'true' : undefined} onClick={open}>
+      <History/>View activity<span className="sr-only"> for {(message || linkTitle(item)).slice(0, 100)}</span>
+    </button>
+  </div>
   return <>
     {divider && <div className="day"><time dateTime={day.toISOString()}>
       {day.toDateString() === new Date().toDateString() ? 'Today' : day.toLocaleDateString(undefined, { dateStyle: 'medium' })}
     </time></div>}
-    <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '')}>
+    <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '') + (item.agent && latest && !item.sharedBy ? ' context' : '')}>
       {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
       {!simple && <Meta board={board} item={item} member={member}/>}
       {!message && <h3>{item.title}</h3>}
-      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
-      {item.requestNote && <span className="flow-update">{item.requestNote}</span>}
-      <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}
-        aria-label={(review ? 'Review request: ' : 'Open thread: ') + (message || linkTitle(item)).slice(0, 100) + (author ? ' by ' + author.name : '')}>
+      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
+      {item.sharedBy && <small>Shared by {board.members.find(m => m.id === item.sharedBy)?.name}</small>}
+      {latest && (!channel || item.agent) && <div className="latest-reply">
+        {latest.agent && <Bot aria-label="Agent"/>}
+        <b>{latest.agent ? board.agents.find(a => a.id === latest.agent)?.name : board.members.find(m => m.id === latest.member)?.name}</b>
+        <span><PostPreview body={latest.body}/></span>
+      </div>}
+      {item.requestNote && item.state !== 'running' && <span className="flow-update">{item.requestNote}</span>}
+      <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}>
         {review ? <><Workflow/>Review request</> : <MessageCircle/>}
         {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
         {item.replies > 0 && <Time value={item.updated}/>}
+        <span className="sr-only"> Open thread: {(message || linkTitle(item)).slice(0, 100)}{author && ' by ' + author.name}</span>
       </button>
       {channel && <QuickReactions base={base} board={board} member={member} topic={item.id} wall={!!entry}/>}
     </div>
@@ -449,8 +471,8 @@ function QuickReactions({ wall, ...props }: ReactionTarget & { wall: boolean }) 
   </div>
 }
 
-export function Thread({ base, board, id, member, live, back, backLabel, edit, startRequest, inbox, posters, focusReply, planning, openFeature }: {
-  planning: boolean; openFeature: (id: number) => void
+export function Thread({ base, board, id, member, live, back, backLabel, edit, startRequest, inbox, posters, focusReply, planning, openFeature, showActivity }: {
+  planning: boolean; openFeature: (id: number) => void; showActivity: boolean
   posters: boolean; focusReply: boolean
   base: string; board: Board; id: number; member: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void; startRequest: (workflow: number) => void
@@ -462,8 +484,34 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const composer = useRef<HTMLFormElement>(null)
   const [anchor, setAnchor] = useState(location.hash)
   const [activity, setActivity] = useState<boolean>()
+  const [earlier, setEarlier] = useState(false)
+  const [limit, setLimit] = useState(20)
+  const [newer, setNewer] = useState(0)
   const [writing, setWriting] = useState(false)
+  const target = Number(anchor.match(/^#reply-(\d+)$/)?.[1])
+  const messages = thread?.replies.filter(r => !r.activity).sort((a,b) => (a.sharedAt ?? a.created) - (b.sharedAt ?? b.created)) ?? []
+  const events = thread?.replies.filter(r => r.activity || r.sharedBy).reverse() ?? []
+  const steps = thread?.request?.steps
+  const total = events.length + (steps?.length ?? 0)
+  const log = activity ?? (target ? events.some(r => r.id === target && r.activity) : showActivity && !!total)
+  const fold = planning && !target && !earlier && messages.length > 4
+  const offset = target ? Math.max(0, events.findIndex(r => r.id === target) - 9 - newer) : 0
+  const rows = log ? events.slice(offset, offset + limit) : fold ? messages.slice(-4) : messages
   const loaded = !!thread
+  useEffect(() => {
+    function outside(event: MouseEvent) {
+      const menu = document.querySelector<HTMLDetailsElement>('.rm-tools[open]')
+      if (menu && !menu.contains(event.target as Node)) menu.open = false
+    }
+    document.addEventListener('click', outside, true)
+    return () => document.removeEventListener('click', outside, true)
+  }, [])
+  function switchTab(next: boolean) {
+    const hash = next && thread?.item.matchReply ? '#reply-' + thread.item.matchReply : ''
+    history.replaceState(history.state, '', location.pathname + location.search + hash)
+    setAnchor(hash)
+    setActivity(next)
+  }
   useEffect(() => {
     function jump() { setAnchor(location.hash); setActivity(undefined) }
     window.addEventListener('hashchange', jump)
@@ -495,7 +543,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       return
     }
     setError('')
-    setActivity(false)
+    switchTab(false)
     setDraft({ ...draft, text })
     requestAnimationFrame(() => {
       const field = composer.current?.querySelector('textarea')
@@ -548,8 +596,13 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       {!!reply && <button type="button" title="Copy reply link" aria-label={copied === reply ? 'Copied' : 'Copy reply link'}
         onClick={() => void copyLink(reply)}>{copied === reply ? <Check/> : <Link2/>}</button>}
     </div>
-    if (!planning) return bar
-    return <details className="rm-tools">
+    if (!planning && !(log && reply)) return bar
+    return <details className="rm-tools" name="message-actions" onKeyDown={e => {
+      if (e.key !== 'Escape' || !e.currentTarget.open) return
+      e.preventDefault()
+      e.currentTarget.open = false
+      e.currentTarget.querySelector('summary')?.focus()
+    }}>
       <summary aria-label={reply ? 'Message actions' : 'Feature actions'} title={reply ? 'Message actions' : 'Feature actions'}>
         {byReply[reply]?.length ? <><SmilePlus/>{byReply[reply].length}</> : <MoreHorizontal/>}
       </summary>
@@ -576,8 +629,9 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const notes = useMemo(() => passages.filter(p => p.version === item?.version), [passages, item?.version])
   const updated = item?.updated
   const last = thread?.replies.at(-1)?.id ?? 0
+  const reading = item?.unread && (item.matchReply ? rows.some(r => r.id === item.matchReply) : !log || !messages.length)
   useEffect(() => {
-    if (!updated) return
+    if (!updated || !reading) return
     function seen() {
       if (document.hidden) return
       document.removeEventListener('visibilitychange', seen)
@@ -586,7 +640,24 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     document.addEventListener('visibilitychange', seen)
     seen()
     return () => document.removeEventListener('visibilitychange', seen)
-  }, [base, id, updated, last])
+  }, [base, id, updated, last, reading])
+  function share(reply: number, sharedBy?: number) {
+    const change = async () => {
+      setBusy(true)
+      setError('')
+      try {
+        await request(base + '/share', { topic: id, reply, active: !sharedBy })
+        refresh()
+      } catch (e) { setError((e as Error).message) }
+      finally { setBusy(false) }
+    }
+    return <div className="shared-message">
+      {sharedBy ? <><Check/>Shared by {board.members.find(m => m.id === sharedBy)?.name}
+        {sharedBy === member && <button type="button" disabled={busy} onClick={change}>Undo</button>}</>
+        : <button type="button" disabled={busy} onClick={change} title="Show this message in the team's discussion with its original author">
+          <MessageCircle/>Share to discussion</button>}
+    </div>
+  }
   const follow = item && <button className="push" aria-label={item.following ? 'Following' : 'Follow'} aria-pressed={item.following} disabled={busy}
     title={item.following ? 'Stop following this thread' : 'Keep this thread in your inbox without waking agents'}
     onClick={async () => {
@@ -620,6 +691,36 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     {!item && !loadError && <p role="status">Loading discussion…</p>}
     {error && <p className="error">{error}</p>}
   </>
+  const conversation = <>
+    {(planning || !!total) && <div className="rm-switch" role="group" aria-label="Thread view">
+      <button aria-pressed={!log} onClick={() => switchTab(false)}>Discussion <small aria-hidden="true">{messages.length}</small></button>
+      <button aria-pressed={log} onClick={() => switchTab(true)}>Activity <small aria-hidden="true">{total}</small>
+        {!log && item?.matchReply && <i aria-label="Mention" role="img"/>}</button>
+    </div>}
+    {log && !total && <p>No activity yet. Handoffs and agent updates will appear here.</p>}
+    {log && steps && <RequestHistory board={board} steps={steps}/>}
+    {log && offset > 0 && <button className="link" onClick={() => { setNewer(n => n + 20); setLimit(n => n + 20) }}>Newer changes</button>}
+    {!log && !messages.length && planning && <p>Start the discussion.</p>}
+    {!log && fold && <button onClick={() => setEarlier(true)}>
+      Show {messages.length - 4} earlier {messages.length === 5 ? 'message' : 'messages'}</button>}
+    {rows.map(r => {
+      const passage = byId.get(r.id)
+      return <div className={'reply' + (planning ? ' rm-message' : '') + (log ? ' event' : '')} id={'reply-' + r.id} key={r.id} tabIndex={-1}>
+        <Byline author={r} board={board} time={r.created} compact={planning}/>
+        <PostBody body={r.body}/>
+        {r.approval && <ApprovedBrief path={base + '/work/' + id + '/approval/' + r.version}/>}
+        {passage && passage.version !== item?.version &&
+          <OriginalContext path={base + '/documents/' + id} version={passage.version} line={passage.line}/>}
+        {r.agent && !r.action && !r.automatic && (log || r.sharedBy) && share(r.id, r.sharedBy)}
+        {reactionBar(r.id, r)}
+      </div>
+    })}
+    {log && offset + rows.length < events.length && <button className="link" onClick={() => setLimit(n => n + 20)}>Older changes</button>}
+    {log ? <button className="secondary resume-discussion" onClick={() => {
+      switchTab(false)
+      requestAnimationFrame(() => composer.current?.querySelector('textarea')?.focus())
+    }}><MessageCircle/>{draft.text ? 'Continue draft' : 'Reply in discussion'}</button> : replyForm}
+  </>
   if (planning) return <>
     {notices}
     {thread && (work && item ? <FeatureDetail base={base} board={board} member={member} open={openFeature}
@@ -627,8 +728,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       follow={<>{follow}{reactionBar(0, item.body ? item : { ...item, body: item.title })}</>}>
       {source || (item.member !== work.plan.owner && !item.agent &&
         <small>Discussion started by {board.members.find(m => m.id === item.member)?.name} in #{item.channel}</small>)}
-      <FeatureChat key={anchor} topic={id} base={base} board={board} replies={thread.replies} actions={reactionBar}
-        selected={activity} setActivity={setActivity}>{replyForm}</FeatureChat>
+      <section className="rm-chat">{conversation}</section>
     </FeatureDetail> : <h2 id="rm-title">Feature unavailable</h2>)}
   </>
   return <article className={poster ? 'wall-thread' : undefined}>
@@ -659,7 +759,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       </> : item.kind === 'work' ? <WorkControls base={base} board={board} id={id} version={live} member={member} openFeature={openFeature}/>
         : item.kind === 'discussion' && !poster && <Promote base={base} topic={id} open={openFeature}/>}
       {thread?.request ? <RequestPanel key={item.state} base={base} board={board} member={member}
-        item={item} detail={thread.request} start={startRequest}/>
+        item={item} detail={thread.request} start={startRequest} activity={log}/>
         : item.kind === 'document' ? <>
         <div className="inline">
           <button className="secondary edit" onClick={edit}>Edit & history · v{item.version}</button>
@@ -675,6 +775,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
       </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body}/>}
       {reactionBar(0, item.body ? item : { ...item, body: item.title })}
+      {item.agent && ['discussion','update','question','proposal'].includes(item.kind) && share(0, item.sharedBy)}
       {!!thread?.backlinks.length && <details className="backlinks" open>
         <summary>Linked from · {thread.backlinks.length}</summary>
         {thread.backlinks.map(link => <a key={link.id}
@@ -693,19 +794,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
       {questionAction(item, member) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
-      {thread?.replies.map(r => {
-        const passage = byId.get(r.id)
-        return <div className={r.action ? 'reply plan-event' : 'reply'} id={'reply-' + r.id} tabIndex={-1} key={r.id}>
-          {r.action && <small className="plan-version">Handoff · v{r.version}</small>}
-          <Byline author={r} board={board} time={r.created}/>
-          <PostBody body={r.body}/>
-          {r.approval && <ApprovedBrief path={base + '/work/' + id + '/approval/' + r.version}/>}
-          {passage && passage.version !== item.version &&
-            <OriginalContext path={base + '/documents/' + id} version={passage.version} line={passage.line}/>}
-          {reactionBar(r.id, r)}
-        </div>
-      })}
-      {replyForm}
+      {conversation}
     </>}
   </article>
 }

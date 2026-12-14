@@ -38,6 +38,7 @@ function Modal({ close, children }: { close: () => void; children: ReactNode }) 
 
 const views = {
   all: { label: 'Home', Icon: House },
+  activity: { label: 'Activity', Icon: History },
   board: { label: 'Board', Icon: SquareKanban },
   roadmap: { label: 'Roadmap', Icon: MapIcon },
   workflows: { label: 'Workflows', Icon: Flow },
@@ -194,7 +195,9 @@ function Workspace({ account }: { account: Account }) {
   useEffect(() => {
     if (expired) return
     let active = true
-    const params = new URLSearchParams({ view: view === 'board' || view === 'roadmap' ? 'all' : view, q: search })
+    const feed = view === 'all' ? 'discussion' : view === 'board' || view === 'roadmap' ? 'all' : view
+    const params = new URLSearchParams({ view: feed, q: search })
+    if (channel && !messages) params.set('layout', 'posters')
     if (before) params.set('before', before)
     if (view === 'workflows') params.set('requests', requestFilter)
     if (channel) params.set('channel', channel)
@@ -210,7 +213,7 @@ function Workspace({ account }: { account: Account }) {
       })
     }, search ? 180 : 0)
     return () => { active = false; clearTimeout(timer) }
-  }, [base, view, search, channel, version, before, expired, requestFilter])
+  }, [base, view, search, channel, messages, version, before, expired, requestFilter])
   useEffect(() => {
     if (!board?.workflows) return
     if (incoming.current) {
@@ -245,7 +248,7 @@ function Workspace({ account }: { account: Account }) {
   }, [chat, board])
 
   function navigate(next: View, room = '', showMessages = false) {
-    if (view !== next || channel !== room) setBoard(undefined)
+    if (view !== next || channel !== room || messages !== showMessages) setBoard(undefined)
     setSuggesting(false)
     setChannel(room)
     setMessages(showMessages)
@@ -256,9 +259,12 @@ function Workspace({ account }: { account: Account }) {
     setMenu(false)
     setError('')
   }
-  function openThread(id: number, reply = false) {
+  function openThread(id: number, reply = false, target?: number) {
     if (id === topic) return
-    history.pushState(null, '')
+    const url = new URL(location.href)
+    url.searchParams.set('topic', String(id))
+    url.hash = target ? 'reply-' + target : ''
+    history.pushState(null, '', url)
     setReplyTo(reply ? id : 0)
     setTopic(id)
   }
@@ -365,12 +371,15 @@ function Workspace({ account }: { account: Account }) {
     }
   }
   const [selectedAgent, setSelectedAgent] = useState<number>()
+  const [showTasks, setShowTasks] = useState(false)
   const selected = board?.agents.find(a => a.id === selectedAgent)
   function timeline(id: number) {
     setSelectedAgent(id)
     setDialog('timeline')
   }
   const agents = board?.agents.filter(a => a.status !== 'done') || []
+  const checkIns = view === 'activity' && !channel && !before && !search
+    ? board?.agents.filter(a => Date.now() - a.seen < 86400000).slice(0, 3) : undefined
   const blocked = agents.filter(a => a.status === 'blocked' && Date.now() - a.seen < 86400000)
   const clean = !search && !before && !channel && view === 'all'
   const newKind = view === 'documents' ? 'document' : view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
@@ -384,8 +393,9 @@ function Workspace({ account }: { account: Account }) {
     return <div className="agent-entry" key={a.id}>
       <button className="task" title={'Ask ' + a.name} onClick={() => compose('question', 'target:' + a.id)}>
         <span><Bot/><b>{a.name}</b><small className={stale ? '' : a.status}>{a.status}{stale && ' · stale'}</small></span>
-        {a.task}
-        <small>{board?.members.find(m => m.id === a.member)?.name} · Last seen {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
+        {(showTasks || dialog === 'team') && <>{a.task}
+          <small>{board?.members.find(m => m.id === a.member)?.name} · Last seen {new Date(a.seen).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</small>
+        </>}
       </button>
       <button aria-label={'Activity for ' + a.name} title="Activity history" onClick={() => timeline(a.id)}><History/></button>
     </div>
@@ -398,7 +408,7 @@ function Workspace({ account }: { account: Account }) {
   </div>
   const planning = view === 'roadmap' && !search
   const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
-    planning={planning} openFeature={openFeature}
+    planning={planning} openFeature={openFeature} showActivity={view === 'activity' && !search}
     inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
     live={version} member={user.id} edit={() => setDialog('edit')} startRequest={startRequest}
     back={() => setTopic(0)} backLabel={view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
@@ -422,7 +432,7 @@ function Workspace({ account }: { account: Account }) {
       </div>
       {(['all', 'roadmap', 'board', 'inbox', 'questions', 'decisions', 'documents', 'workflows'] as const).map(key => {
         const { Icon, label } = views[key]
-        return <button key={key} className={view === key && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
+        return <button key={key} className={(view === key || view === 'activity' && key === 'all') && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
           {key === 'inbox' && !!board?.unreadInbox && <b className="count" aria-label={board.unreadInbox + ' unread'}>{board.unreadInbox}</b>}
           {key === 'workflows' && !!board?.pendingRequests &&
@@ -505,7 +515,7 @@ function Workspace({ account }: { account: Account }) {
       {loadError && <div className="error" role="alert">{loadError} <button onClick={() => setVersion(v => v + 1)}>Retry</button></div>}
       {detail && !split && !planning ? <div className="content">{detail}</div> : <>
           {!planning && <div className="feedtitle">
-            <h1>{search ? 'Search results' : channel ? '# ' + channel : views[view].label}</h1>
+            <h1>{search ? 'Search results' : channel ? '# ' + channel : view === 'activity' ? 'Home' : views[view].label}</h1>
             {channel && !search && <div className="inline">
               {wall && <button className="poster-help" aria-label="How to create a poster"
                 title="How to create a poster" onClick={() => setDialog('posters')}><CircleHelp/></button>}
@@ -515,9 +525,14 @@ function Workspace({ account }: { account: Account }) {
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
           </div>}
+          {!channel && !search && (view === 'all' || view === 'activity') && <div className="tabs">
+            <button aria-pressed={view === 'all'} onClick={() => navigate('all')}>Discussion</button>
+            <button aria-pressed={view === 'activity'} onClick={() => navigate('activity')}><Bot/>Activity</button>
+          </div>}
           {channel && <div className="tabs">
             {wall && <button aria-pressed={posters} onClick={() => navigate('all', channel)}>Posters</button>}
             <button aria-pressed={view === 'all' && !posters} onClick={() => navigate('all', channel, wall)}>Messages</button>
+            <button aria-pressed={view === 'activity'} onClick={() => navigate('activity', channel)}><Bot/>Activity</button>
             <button aria-pressed={view === 'documents'} onClick={() => navigate('documents', channel)}>Documents</button>
             {(forms || board?.hasWorkflows) && <button aria-pressed={forms} onClick={() => navigate('workflows', channel)}>Workflows</button>}
           </div>}
@@ -536,6 +551,16 @@ function Workspace({ account }: { account: Account }) {
               open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
               start={startRequest}/>}
             {board && !work && !forms && !planning && <>
+              {!!checkIns?.length && <>
+                <details className="focus-list check-ins" open>
+                  <summary>Agent check-ins <small>Last 24 hours</small></summary>
+                  {checkIns.map(a => <button key={a.id} onClick={() => timeline(a.id)}>
+                    <Bot className={a.status}/><span>{a.name} · {a.task}</span><small className={a.status}>{a.status}</small>
+                  </button>)}
+                  <button onClick={() => setDialog('team')}><History/><span>All agents</span></button>
+                </details>
+                {!!board.topics.length && <h3 className="latest">Recent activity</h3>}
+              </>}
               {clean && (!!board.home?.length || !!blocked.length) && <>
                 <details className="focus-list" open>
                   <summary>For you <small>{user.name}</small></summary>
@@ -552,19 +577,20 @@ function Workspace({ account }: { account: Account }) {
                     </button>
                   })}
                 </details>
-                <h3 className="latest">Latest activity</h3>
+                <h3 className="latest">Recent discussions</h3>
               </>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
-              {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row base={base}
+              {(chat ? board.topics.toReversed() : board.topics).map((item, index, items) => <Row base={base} timeline={view === 'activity' && !search}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
-                open={() => openThread(item.id, posters && !item.replies)} key={item.id}/>)}
-              {!board.topics.length && <section className="empty">
+                open={() => openThread(item.id, posters && !item.replies, item.matchReply)} key={item.id}/>)}
+              {!board.topics.length && !checkIns?.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
-                <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : 'Nothing here yet'}</h2>
+                <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : view === 'activity' ? 'No activity yet' : 'Nothing here yet'}</h2>
+                {view === 'activity' && !search && <p>Agent updates, handoffs and workflow progress will appear here.</p>}
                 {view === 'inbox' && !search && !before && <p>Direct questions, replies to your questions, followed threads and silent copies appear here.</p>}
                 {clean && <p>Share what you’re working on, ask a question, or bring a coding agent into {project.name}.</p>}
-                {!search && !before && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
+                {!search && !before && view !== 'activity' && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
               </section>}
             </>}
             {board && !work && !chat && !planning && <div className="pager">
@@ -589,11 +615,15 @@ function Workspace({ account }: { account: Account }) {
       <button className="stat" onClick={() => navigate('pending')}><Lightbulb/>Pending decisions<b>{board?.proposals ?? '–'}</b></button>
       {!!board?.pendingRequests && <button className="stat" onClick={() => { navigate('workflows'); setRequestFilter('pending') }}>
         <Flow/>Requests for review<b>{board.pendingRequests}</b></button>}
-      <h3>Agent activity<span className="inline"><button title="All activity" onClick={() => setDialog('team')}><History/></button><button title="Connect agent" onClick={() => setDialog('agent')}><Plus/></button></span></h3>
-      {tasks.length ? tasks : <section className="connect"><Bot/><p>No agents working yet</p>
-        <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
       <h3>Team<button title="Invite teammate" onClick={() => setDialog('invite')}><UserPlus/></button></h3>
       {people}
+      <h3>Agents<span className="inline"><button title="All activity" onClick={() => setDialog('team')}><History/></button><button title="Connect agent" onClick={() => setDialog('agent')}><Plus/></button></span></h3>
+      {tasks.length ? <>{tasks}
+        <button className="show-tasks" aria-expanded={showTasks} onClick={() => setShowTasks(!showTasks)}>
+          <ChevronDown/>{showTasks ? 'Hide tasks' : 'Show tasks'}
+        </button>
+      </> : <section className="connect"><Bot/><p>No agents working yet</p>
+        <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
     </aside>}
     {dialog && <Modal key={dialog} close={() => { setDialog(undefined); setError('') }}>
       {sessionNotice}

@@ -463,11 +463,28 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
 const emptyNote = { note: '', url: '' }
 const noNotes: Record<string, typeof emptyNote> = {}
 
-export function RequestPanel({ base, board, member, item, detail, start }: FormProps & {
-  item: Topic; detail: RequestDetail; start: (id: number) => void
+export function RequestHistory({ board, steps }: { board: Board; steps: RequestDetail['steps'] }) {
+  const [expanded, setExpanded] = useState(false)
+  const hidden = steps.length - 4
+  return <ol className="request-history" aria-label="Request activity" aria-live="polite">{steps.map((entry, i) => {
+    if (!expanded && hidden > 2 && i > 0 && i <= hidden) return
+    const milestone = entry.state === 'running' && entry.member === null && entry.note
+    return <li key={entry.id}>
+      <b>{milestone || (i === 0 && entry.state === 'pending' ? 'Requested' : requestLabels[entry.state])}</b>
+      <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
+      {entry.note && !milestone && <p>{entry.note}</p>}
+      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
+      {!i && hidden > 2 && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Show latest only' : 'Show ' + hidden + ' more updates'}
+      </button>}
+    </li>
+  })}</ol>
+}
+
+export function RequestPanel({ base, board, member, item, detail, start, activity }: FormProps & {
+  item: Topic; detail: RequestDetail; activity: boolean; start: (id: number) => void
 }) {
   const [action, setAction] = useState<RequestState>()
-  const [expanded, setExpanded] = useState(false)
   const last = detail.steps.at(-1)!
   const phase = item.state === 'running' ? detail.steps.find(s => s.state === 'running')! : last
   const [notes, save, clear, busy, setBusy] = useDraft(member + base + '/requests/' + item.id, noNotes)
@@ -497,25 +514,12 @@ export function RequestPanel({ base, board, member, item, detail, start }: FormP
   } else if (owner && item.state === 'running') actions.push(['completed', 'Complete'], ['failed', 'Report failure'])
   const selected = actions.find(([key]) => key === action)
   const unsent = Object.entries(notes).filter(([id]) => !actions.some(([state]) => id === phase.id + '/' + state))
-  const hidden = detail.steps.length - 4
   return <section className="request-panel">
     <div className="inline">
       <ClipboardList/><b>Request #{item.id}</b><span role="status" className={'flow-state push ' + item.state}>{requestLabels[item.state as RequestState]}</span>
     </div>
     <Answers inputs={detail.inputs}/>
-    <ol className="request-history" aria-label="Request activity" aria-live="polite">{detail.steps.map((entry, i) => {
-      if (!expanded && hidden > 2 && i > 0 && i <= hidden) return
-      const milestone = entry.state === 'running' && entry.member === null && entry.note
-      return <li key={entry.id}>
-        <b>{milestone || (i === 0 ? 'Requested' : requestLabels[entry.state])}</b>
-        <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
-        {entry.note && !milestone && <p>{entry.note}</p>}
-        {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
-        {!i && hidden > 2 && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {expanded ? 'Show latest only' : 'Show ' + hidden + ' more updates'}
-        </button>}
-      </li>
-    })}</ol>
+    {!activity && last.state !== 'running' && (last.note || last.url) && <RequestHistory board={board} steps={[last]}/>}
     {!busy && unsent.map(([id, value]) => <div className="unsent-note" key={id}>
       <strong>Unsent update</strong>
       <small>The request changed before this was sent. Your draft is only visible in this tab.</small>
