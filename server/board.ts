@@ -20,7 +20,7 @@ export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
-  view: z.enum(['all', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents', 'workflows']).default('all'),
+  view: z.enum(['all', 'discussion', 'activity', 'questions', 'decisions', 'inbox', 'open', 'pending', 'documents', 'workflows']).default('all'),
   requests: z.enum(['all', 'mine', 'review', 'pending']).default('all'),
   before: z.string().regex(/^\d{1,16}:\d{1,16}$/).optional(),
   offset: z.coerce.number().int().min(0).default(0)
@@ -93,26 +93,46 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
 }
 
 const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient,
-  t.target, t.created, t.updated, t.decidedBy,
+  t.target, t.created, t.decidedBy,
+  (SELECT member FROM discussion_shares WHERE topic=t.id AND reply=0) AS sharedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
-  last.member AS lastReplyBy, seen.following,
-  (SELECT COUNT(*) FROM replies WHERE topic=t.id) AS replies`
+  last.member AS lastReplyBy, last.agent AS lastReplyAgent, seen.following,
+  (SELECT count(*) FROM thread_replies WHERE topic=t.id AND activity=0) AS replies`
 
-const latestReply = `LEFT JOIN replies last ON last.id=(SELECT max(id) FROM replies WHERE topic=t.id)`
-const activity = `${latestReply} LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member=:member`
+// Progress must neither create an unread badge nor clear a teammate's reply.
+// Select IDs from the view, since directly left joining it materializes every project's history.
+const activity = `LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member=:member
+  LEFT JOIN inbox_copies cc ON cc.topic=t.id AND cc.member=:member AND cc.dismissed=0
+  LEFT JOIN discussion_shares shared ON shared.rowid=(SELECT rowid FROM discussion_shares WHERE topic=t.id ORDER BY created DESC LIMIT 1)
+  LEFT JOIN replies last ON last.id=(SELECT r.id FROM thread_replies r WHERE r.topic=t.id AND (
+    r.activity=0 OR r.id=cc.reply OR r.action IN ('block','review') OR
+    (r.agent IS NULL AND r.action IN ('edit','link','unlink','ship','recall')) OR
+    (t.kind='question' AND t.agent IS NOT NULL AND r.agent=t.target)
+  ) ORDER BY r.id DESC LIMIT 1)
+  LEFT JOIN handoff_events event ON event.reply=last.id
+  LEFT JOIN request_steps step ON step.id=(SELECT id FROM request_steps WHERE t.kind='request' AND topic=t.id
+    AND (member IS NOT NULL OR state!='running') ORDER BY id DESC LIMIT 1)
+  LEFT JOIN revisions doc ON doc.rowid=(SELECT rowid FROM revisions WHERE t.kind='document'
+    AND project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)`
 const inbox = `(seen.following=1 OR (t.kind='question' AND t.state='open' AND
-  (t.recipient=:member OR (t.member=:member AND last.member!=t.member))) OR EXISTS
-  (SELECT 1 FROM inbox_copies WHERE topic=t.id AND member=:member AND dismissed=0))`
-const unread = `(CASE WHEN t.kind='request' AND (last.created IS NULL OR last.created<t.updated) THEN
-      coalesce((SELECT member FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1),0)
-    WHEN t.decidedBy IS NOT NULL AND (last.created IS NULL OR last.created<t.updated) THEN t.decidedBy
-    WHEN t.kind='document' AND (last.created IS NULL OR last.created<t.updated) THEN
-      (SELECT member FROM revisions WHERE project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)
-    ELSE coalesce(last.member,t.member) END != :member AND
-  (seen.updated IS NULL OR seen.updated<t.updated OR seen.reply<coalesce(last.id,0)))`
+  (t.recipient=:member OR (t.member=:member AND (last.member!=t.member OR last.agent=t.target)))) OR cc.topic IS NOT NULL)`
+const changed = `max(t.created,coalesce(last.created,0),coalesce(shared.created,0),coalesce(step.created,0),
+  coalesce(doc.created,0),coalesce(t.decidedAt,0))`
+const unread = `((seen.updated IS NULL OR seen.updated<${changed} OR seen.reply<last.id) AND
+  CASE WHEN shared.created=${changed} THEN shared.member!=:member
+    WHEN step.created=${changed} THEN step.member IS NOT :member
+    WHEN doc.created=${changed} THEN doc.member!=:member
+    WHEN last.created=${changed} THEN CASE
+      WHEN last.agent IS NOT NULL AND (last.id=cc.reply OR event.action IN ('block','review') OR
+        (last.agent=t.target AND t.agent IS NULL AND t.member=:member)) THEN 1
+      WHEN last.agent IS NOT NULL AND t.agent IS NOT NULL AND t.kind='question' THEN 0
+      ELSE last.member!=:member END
+    WHEN t.decidedBy IS NOT NULL THEN t.decidedBy!=:member
+    WHEN t.agent IS NOT NULL THEN cc.topic IS NOT NULL OR (t.recipient=:member AND t.target IS NULL)
+    ELSE t.member!=:member END)`
 
 export function home(project: number, member: number, query: z.infer<typeof filters>) {
-  if (query.q || query.channel || query.before || query.offset || query.view !== 'all') return
+  if (query.q || query.channel || query.before || query.offset || !['all','discussion'].includes(query.view)) return
   const questions = db.prepare(`SELECT t.id AS topic, t.title, ${unread} AS unread,
     CASE WHEN t.member=:member THEN 'Review reply' ELSE 'Reply requested' END AS action
     FROM topics t ${activity} WHERE t.project=? AND t.kind='question' AND t.state='open' AND
@@ -150,12 +170,21 @@ export function hasPosters(project: number, channel: string) {
 }
 
 export function fullChannelPage(project: number, query: z.infer<typeof filters>) {
-  return query.channel && query.view === 'all' && !query.q && (!query.before || hasPosters(project, query.channel))
+  return query.channel && ['all','discussion'].includes(query.view) && !query.q && (!query.before || hasPosters(project, query.channel))
 }
 
 export function topics(project: number, member: number, query: z.infer<typeof filters>, limit = 40) {
   const where = ['t.project = ?']
   const values: (number | string)[] = [project]
+  const discussion = query.view === 'discussion' && !query.q
+  const timeline = query.view === 'activity' && !query.q
+  const recent = discussion || timeline ? `LEFT JOIN replies recent ON recent.id=(
+    SELECT id FROM thread_replies WHERE topic=t.id AND ${discussion ? 'activity=0' : '(activity=1 OR sharedBy IS NOT NULL)'}
+    ORDER BY ${discussion ? 'coalesce(sharedAt,created) DESC,' : ''} id DESC LIMIT 1)` : ''
+  const request = timeline ? `LEFT JOIN request_steps progress ON progress.id=(SELECT id FROM request_steps
+    WHERE t.kind='request' AND topic=t.id ORDER BY id DESC LIMIT 1)` : ''
+  if (discussion) where.push('(t.agent IS NULL OR shared.topic IS NOT NULL OR recent.id IS NOT NULL)')
+  if (timeline) where.push("(t.agent IS NOT NULL OR recent.id IS NOT NULL OR (progress.id IS NOT NULL AND progress.state!='pending'))")
   if (query.channel) {
     where.push('t.channel = ?')
     values.push(query.channel)
@@ -167,12 +196,13 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     if (query.requests === 'review') where.push("t.recipient=:member AND t.state IN ('pending','queued','running')")
   }
   if (query.view === 'documents') where.push("t.kind='document'")
-  if (query.view === 'all' && !query.q) where.push("t.kind NOT IN ('document','work')")
+  if ((query.view === 'all' || discussion) && !query.q) where.push("t.kind NOT IN ('document','work')")
   if (query.view === 'inbox') where.push(inbox)
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
-  for (const word of query.q.split(/\s+/).filter(Boolean).slice(0, 8)) {
+  const words = query.q.split(/\s+/).filter(Boolean).slice(0, 8)
+  for (const word of words) {
     where.push(`(instr(lower(t.title || ' ' || ${content}),lower(?)) OR
       instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),lower(?)) OR
       EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),lower(?))) OR
@@ -180,33 +210,50 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),lower(?))))`)
     values.push(word, word, word, word, word)
   }
-  const order = query.channel && query.view === 'all' && !query.q ? 't.created' : 't.updated'
+  const bump = discussion ? `max(t.created,coalesce(recent.created,0),coalesce(shared.created,0))`
+    : timeline ? `max(t.created,coalesce(recent.created,0),coalesce(progress.created,0))`
+    : query.view === 'inbox' && !query.q ? changed : 't.updated'
+  const order = query.channel && (discussion || query.view === 'all' && !query.q) ? 't.created' : bump
   if (query.before) {
     where.push(`(${order}, t.id) < (?, ?)`)
     values.push(...query.before.split(':').map(Number))
   }
   const full = limit === 40 && fullChannelPage(project, query)
-  const title = query.q || query.view === 'inbox' ? 'coalesce(h.title,t.title)' : 't.title'
+  const title = query.q || query.view === 'inbox' || timeline ? 'coalesce(h.title,t.title)' : 't.title'
   const body = query.q || query.view === 'inbox' ? `coalesce(h.brief,${content})` : content
-  return db.prepare(`SELECT ${fields}, ${title} AS title, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
-    CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END AS requestNote
-    FROM topics t LEFT JOIN handoffs h ON h.topic=t.id ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all({ member }, ...values, limit, query.offset).map(({ requestNote, ...row }) => ({
-      ...row, ...(requestNote && { requestNote }), unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
+  const preview = recent ? `CASE WHEN recent.id IS NOT NULL THEN json_object('id',recent.id,'agent',recent.agent,
+    'member',recent.member,'created',recent.created,'body',substr(recent.body,1,240)) END` : 'NULL'
+  const target = words.length ? `(SELECT id FROM replies WHERE topic=t.id AND
+    (${words.map(() => 'instr(lower(body),lower(?))').join(' OR ')}) ORDER BY id DESC LIMIT 1)`
+    : query.view === 'inbox' ? 'CASE WHEN cc.reply=last.id THEN cc.reply END' : 'NULL'
+  return db.prepare(`SELECT ${fields}, ${title} AS title, ${bump} AS updated, ${preview} AS preview, ${target} AS matchReply, ${unread} AS unread,
+    CASE WHEN t.kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
+    ${timeline ? 'progress.member AS stepBy, substr(progress.note,1,160)' :
+      "CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END"} AS requestNote
+    FROM topics t LEFT JOIN handoffs h ON h.topic=t.id ${activity} ${recent} ${request}
+    WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
+    .all({ member }, ...words, ...values, limit, query.offset).map(({ requestNote, preview, ...row }) => ({
+      ...row, ...(preview && { latest: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
+      unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
     }) as Topic)
 }
 
 export function read(project: number, topic: number, member: number, page?: { beforeReply?: number }) {
-  const item = db.prepare(`SELECT ${fields}, t.title, ${content} AS body,
+  const item = db.prepare(`SELECT ${fields}, t.title,t.updated, ${content} AS body, ${unread} AS unread,
+    CASE WHEN cc.reply=last.id AND coalesce(seen.reply,0)<cc.reply
+      AND EXISTS(SELECT 1 FROM thread_replies WHERE id=cc.reply AND activity=1) THEN cc.reply END AS matchReply,
     EXISTS (SELECT 1 FROM handoffs WHERE topic=t.id) AS onRoadmap,
     (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t ${activity} WHERE t.project=? AND t.id=?`)
     .get({ member }, project, topic) as Topic | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   const limit = page ? (item.kind === 'document' ? 3 : 20) : -1
-  const replies = db.prepare(`SELECT r.id,r.member,r.agent,r.created,r.body,e.action,e.version,e.snapshot IS NOT NULL AS approval FROM replies r
-    LEFT JOIN handoff_events e ON e.reply=r.id WHERE r.topic=? AND r.id<? ORDER BY r.id DESC LIMIT ?`)
+  const replies = db.prepare(`SELECT id,member,agent,created,body,action,version,approval,activity,sharedBy,sharedAt,automatic
+    FROM thread_replies WHERE topic=? AND id<? ORDER BY id DESC LIMIT ?`)
     .all(topic, page?.beforeReply ?? Number.MAX_SAFE_INTEGER, page ? limit + 1 : -1)
-    .map(({ action, version, approval, ...r }) => action ? { ...r, action, version, approval: !!approval } : r) as Reply[]
+    .map(({ action, version, approval, activity, automatic, sharedBy, sharedAt, ...r }) => ({
+      ...r, ...(action && { action, version, approval: !!approval }), ...(activity && { activity: true }),
+      ...(automatic && { automatic: true }), ...(sharedBy && { sharedBy, sharedAt })
+    })) as Reply[]
   const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
   if (nextBeforeReply) replies.pop()
   replies.reverse()
@@ -217,7 +264,7 @@ export function read(project: number, topic: number, member: number, page?: { be
     ) l JOIN topics t ON t.id=l.source LEFT JOIN handoffs h ON h.topic=t.id
     WHERE t.project=? GROUP BY t.id ORDER BY t.updated DESC,t.id DESC LIMIT ?`)
     .all(topic, String(topic), project, page ? 5 : 30)
-  return { backlinks, item: { ...item, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+  return { backlinks, item: { ...item, unread: !!item.unread, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
 function insertTopic(project: number, author: Author, input: z.infer<typeof post>) {
@@ -311,7 +358,8 @@ export function decide(project: number, author: Author, topic: number, state: To
     item.member !== author.member || (author.agent && item.agent !== author.agent)) {
     throw new Problem('Only the asker can resolve an open question.', 403)
   }
-  db.prepare('UPDATE topics SET state=?, decidedBy=?, updated=? WHERE id=?').run(state, author.member, Date.now(), topic)
+  const now = Date.now()
+  db.prepare('UPDATE topics SET state=?, decidedBy=?, updated=?, decidedAt=? WHERE id=?').run(state, author.member, now, now, topic)
   events.emit('change', project)
   return { topic, state }
 }

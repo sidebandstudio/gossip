@@ -84,6 +84,10 @@ db.exec(`
     topic INTEGER REFERENCES topics, member INTEGER REFERENCES members, updated INTEGER, reply INTEGER, following INTEGER DEFAULT 0,
     PRIMARY KEY(topic,member)
   );
+  CREATE TABLE IF NOT EXISTS discussion_shares (
+    topic INTEGER REFERENCES topics, reply INTEGER NOT NULL, member INTEGER NOT NULL REFERENCES members,
+    created INTEGER NOT NULL, PRIMARY KEY(topic,reply)
+  );
   CREATE TABLE IF NOT EXISTS guide_reads (
     key INTEGER PRIMARY KEY REFERENCES keys ON DELETE CASCADE, version INTEGER NOT NULL,
     fetched INTEGER NOT NULL, skill INTEGER
@@ -102,6 +106,15 @@ if (db.prepare('PRAGMA user_version').get()?.user_version === 0) {
     ALTER TABLE keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'participate';
     ALTER TABLE revisions ADD COLUMN agent INTEGER REFERENCES agents;
     PRAGMA user_version = 1;
+    COMMIT;`)
+}
+
+// Workflow tables advance user_version independently when their module loads.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('replies') WHERE name='automatic'").get()) {
+  db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE replies ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE topics ADD COLUMN decidedAt INTEGER;
+    UPDATE topics SET decidedAt=updated WHERE decidedBy IS NOT NULL;
     COMMIT;`)
 }
 

@@ -31,6 +31,14 @@ db.exec(`
     topic INTEGER REFERENCES handoffs, version INTEGER, action TEXT NOT NULL,
     reply INTEGER UNIQUE REFERENCES replies, snapshot TEXT, PRIMARY KEY(topic,version)
   );
+  CREATE TEMP VIEW thread_replies AS
+    SELECT r.*, e.action, e.version, e.snapshot IS NOT NULL AS approval, s.member AS sharedBy, s.created AS sharedAt,
+      CASE WHEN e.action IS NOT NULL OR r.automatic THEN 1
+        WHEN r.agent IS NULL OR s.member IS NOT NULL THEN 0
+        WHEN t.kind='question' AND t.agent IS NULL AND t.target=r.agent THEN 0 ELSE 1 END AS activity
+    FROM replies r JOIN topics t ON t.id=r.topic
+    LEFT JOIN handoff_events e ON e.reply=r.id
+    LEFT JOIN discussion_shares s ON s.topic=r.topic AND s.reply=r.id;
   CREATE VIEW IF NOT EXISTS work_state AS
     SELECT w.topic, t.project, t.channel, t.member, t.agent, t.created, t.updated,
       coalesce(h.title,t.title) AS title, coalesce(h.brief,t.body) AS body,
@@ -131,7 +139,7 @@ function checkChannel(project: number, name: string) {
 }
 
 function note(topic: number, author: Author, body: string, now: number) {
-  db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)').run(topic, author.member, author.agent, body, now)
+  db.prepare('INSERT INTO replies(topic,member,agent,body,created,automatic) VALUES (?,?,?,?,?,1)').run(topic, author.member, author.agent, body, now)
 }
 
 function saveRefs(topic: number, list: string[], author: Author, now: number) {
@@ -231,7 +239,7 @@ export function work(project: number, filter: { area?: string; owner?: number; r
   if (filter.owner) add('w.owner=?', filter.owner)
   if (filter.ref) add('EXISTS (SELECT 1 FROM work_refs WHERE topic=w.topic AND ref=?)', parseRef(filter.ref, project))
   const items = db.prepare(`SELECT w.topic AS id, w.title, w.channel, w.member, w.agent, w.created, w.updated,
-    (SELECT COUNT(*) FROM replies WHERE topic=w.topic) AS replies, a.name AS area, w.owner, w.status, w.stage,w.claimant,w.blocker,
+    (SELECT count(*) FROM thread_replies WHERE topic=w.topic AND activity=0) AS replies, a.name AS area, w.owner, w.status, w.stage,w.claimant,w.blocker,
     (SELECT json_group_array(ref) FROM (SELECT ref FROM work_refs WHERE topic=w.topic AND kind IN ('github','pull','issue') ORDER BY rowid)) AS refs
     FROM work_state w LEFT JOIN areas a ON a.id=w.area
     WHERE ${where.join(' AND ')} ORDER BY w.updated DESC, w.topic DESC`).all(...values)
