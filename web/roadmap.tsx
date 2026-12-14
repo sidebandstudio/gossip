@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, ChevronDown, CircleDot, CircleDashed, ClipboardCheck, Copy, ExternalLink,
   GitPullRequest, Image, Link2, MessageCircle, MessagesSquare, Pencil, Plus, Search, UserRound, X } from 'lucide-react'
-import type { Board, Reply, Topic } from '../model.ts'
+import type { Board, Topic } from '../model.ts'
 import type { PlanDetail, roadmap, Stage } from '../server/handoff.ts'
 import type { Area, Overlap, Status } from '../server/work.ts'
 import { request } from './account.tsx'
@@ -29,13 +29,6 @@ function Person({ board, id }: { board: Props['board']; id: number }) {
   return <span className="rm-person"><span aria-hidden className={'avatar tint' + (id % 5)}>{name.slice(0,1).toUpperCase()}</span>{name}</span>
 }
 
-function Identity({ board, member, agent }: Pick<Props, 'board' | 'member'> & { agent: number | null }) {
-  const human = board.members.find(m => m.id === member)?.name ?? 'Member ' + member
-  const bot = board.agents.find(a => a.id === agent)
-  return agent ? <span className="rm-bot"><Bot/>Agent · {bot?.name ?? '#' + agent} <small>for {human}</small></span>
-    : <span className="rm-person"><UserRound/>Human · {human}</span>
-}
-
 function PR({ value }: { value: string }) {
   return <a className="rm-pr" title={value} target="_blank" rel="noreferrer" href={github(value)}><GitPullRequest/>{number(value)}</a>
 }
@@ -49,19 +42,6 @@ function Sheet({ close, children }: { close: () => void; children: ReactNode }) 
     return () => node.close()
   }, [])
   return <dialog className="rm-sheet" ref={ref} aria-labelledby="rm-title" onCancel={close}
-    onClickCapture={e => {
-      for (const menu of e.currentTarget.querySelectorAll<HTMLDetailsElement>('.rm-tools[open]')) {
-        if (!menu.contains(e.target as Node)) menu.open = false
-      }
-    }}
-    onKeyDown={e => {
-      const menu = (e.target as Element).closest<HTMLDetailsElement>('.rm-tools[open]')
-      if (menu && e.key === 'Escape') {
-        e.preventDefault()
-        menu.open = false
-        menu.querySelector('summary')?.focus()
-      }
-    }}
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="rm-inside">
       <button className="close" aria-label="Close feature" onClick={close}><X/></button>{children}
@@ -481,36 +461,4 @@ export function FeatureDetail({ base, board, member, open, work, backlinks, foll
       {children}
     </>}
   </>
-}
-
-export function FeatureChat({ base, board, topic, replies, actions, children, selected, setActivity }: Pick<Props, 'base' | 'board' | 'topic'> & {
-  replies: Reply[]; actions: (reply: number, message: Reply) => ReactNode; children: ReactNode
-  selected?: boolean; setActivity: (activity: boolean) => void
-}) {
-  const target = Number(location.hash.match(/^#reply-(\d+)$/)?.[1])
-  const messages = replies.filter(r => !['suggest','link','unlink','edit'].includes(r.action ?? ''))
-  const events = replies.filter(r => r.action).reverse()
-  const activity = selected ?? (!!target && !messages.some(r => r.id === target))
-  const [more, setMore] = useState(!!target)
-  const [count, setCount] = useState(target ? events.length : 20)
-  const rows = activity ? events.slice(0, count) : more ? messages : messages.slice(-4)
-  return <section className="rm-chat">
-    <div className="rm-switch">
-      <button aria-pressed={!activity} onClick={() => setActivity(false)}>Discussion</button>
-      <button aria-pressed={activity} onClick={() => setActivity(true)}>Activity</button>
-    </div>
-    {!activity && !messages.length && <p>What should we decide before building?</p>}
-    {!activity && !more && messages.length > 4 && <button onClick={() => setMore(true)}>
-      Show {messages.length - 4} earlier {messages.length === 5 ? 'message' : 'messages'}</button>}
-    {rows.map(r => <div className="reply rm-message" id={'reply-' + r.id} key={r.id} tabIndex={-1}>
-      <div className="inline"><Identity board={board} {...r}/>
-        <time>{new Date(r.created).toLocaleString(undefined, activity ? undefined : { dateStyle: 'short', timeStyle: 'short' })}</time>
-      </div>
-      <PostBody body={r.body}/>
-      {activity && r.approval && <ApprovedBrief path={base + '/work/' + topic + '/approval/' + r.version}/>}
-      {actions(r.id, r)}
-    </div>)}
-    {activity && events.length > count && <button onClick={() => setCount(count + 20)}>Older changes</button>}
-    {!activity && children}
-  </section>
 }

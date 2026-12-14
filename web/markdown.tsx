@@ -168,6 +168,7 @@ export default memo(function Document({ body, discuss, notes }: Reader) {
       section: ({ node }) => <section className="passage-notes">
         {byLine[Number(node?.properties.dataNotes)]?.map(note => <button key={note.id} onClick={() => {
           const reply = document.getElementById('reply-' + note.id)
+          if (!reply) location.hash = 'reply-' + note.id
           reply?.focus({ preventScroll: true })
           reply?.scrollIntoView({ block: 'center' })
         }}><strong>{note.name}</strong><span>{note.text || 'View discussion'}</span></button>)}

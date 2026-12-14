@@ -129,9 +129,11 @@
 .rm-handoff { color: var(--sky); align-self: flex-start }
 .rm-handoff:hover { text-decoration: underline }
 
-.rm-sheet .rm-switch { display: flex; gap: 22px }
+.rm-switch { display: flex; gap: 22px }
 .rm-switch button { color: var(--muted); padding: 6px 0; font-size: 16px; border-radius: 0; border-bottom: 2px solid transparent }
 .rm-switch button[aria-pressed=true] { color: var(--text); border-color: var(--accent) }
+.rm-switch small { font-size: 12px; font-variant-numeric: tabular-nums }
+.rm-switch button[aria-pressed=true] small { color: #ffad86 }
 .rm-chat .inline, .rm-chat .rm-bot { flex-wrap: wrap; row-gap: 3px }
 .rm-chat time { margin-left: auto }
 .rm-source { display: inline-flex; gap: 4px; align-items: center }
