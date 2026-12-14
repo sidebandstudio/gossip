@@ -197,9 +197,6 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   const timeline = query.view === 'activity' && !query.q
   const needs = query.view === 'needs'
   if (needs) where.push('nextAction IS NOT NULL')
-  const recent = discussion || timeline ? `LEFT JOIN replies recent ON recent.id=(
-    SELECT id FROM thread_replies WHERE topic=t.id AND ${discussion ? 'activity=0' : '(activity=1 OR sharedBy IS NOT NULL)'}
-    ORDER BY ${discussion ? 'coalesce(sharedAt,created) DESC,' : ''} id DESC LIMIT 1)` : ''
   const request = timeline ? `LEFT JOIN request_steps progress ON progress.id=(SELECT id FROM request_steps
     WHERE t.kind='request' AND topic=t.id ORDER BY id DESC LIMIT 1)` : ''
   if (discussion) where.push('(t.agent IS NULL OR shared.topic IS NOT NULL OR recent.id IS NOT NULL)')
@@ -220,15 +217,30 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
   if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
-  const words = query.q.split(/\s+/).filter(Boolean).slice(0, 8)
-  for (const word of words) {
-    where.push(`(instr(lower(t.title || ' ' || ${content}),lower(?)) OR
-      instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),lower(?)) OR
-      EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),lower(?))) OR
-      (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),lower(?)))) OR EXISTS
-      (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),lower(?))))`)
-    values.push(word, word, word, word, word)
+  const words = Object.fromEntries(query.q.split(/\s+/).filter(Boolean).slice(0, 8).map((word, i) => ['term' + i, word]))
+  const terms = Object.keys(words).map(key => 'lower(:' + key + ')')
+  for (const term of terms) {
+    where.push(`(instr(lower(t.title || ' ' || ${content}),${term}) OR
+      instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),${term}) OR
+      EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),${term})) OR
+      (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),${term}))) OR EXISTS
+      (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),${term})))`)
   }
+  // The words may be spread over several messages. Prefer the one that explains the most matches.
+  function bestMatch(table: string, column: string) {
+    const score = terms.map(term => `(instr(lower(${column}),${term})>0)`).join(' + ')
+    return `(SELECT id FROM ${table} WHERE topic=t.id AND (${score})>0 ORDER BY ${score} DESC,id DESC LIMIT 1)`
+  }
+  function snippet(column: string) {
+    const hits = terms.map(term => `instr(lower(${column}),${term})-72`)
+    const start = hits.length ? `max(1,${hits.join(',')})` : 1
+    return `substr(${column},${start},240)`
+  }
+  const recent = query.q ? `LEFT JOIN replies recent ON recent.id=${bestMatch('replies','body')}
+    LEFT JOIN request_steps hit ON t.kind='request' AND recent.id IS NULL AND hit.id=${bestMatch('request_steps','note')}`
+    : discussion || timeline ? `LEFT JOIN replies recent ON recent.id=(
+      SELECT id FROM thread_replies WHERE topic=t.id AND ${discussion ? 'activity=0' : '(activity=1 OR sharedBy IS NOT NULL)'}
+      ORDER BY ${discussion ? 'coalesce(sharedAt,created) DESC,' : ''} id DESC LIMIT 1)` : ''
   const bump = discussion ? `max(t.created,coalesce(recent.created,0),coalesce(shared.created,0))`
     : timeline ? `max(t.created,coalesce(recent.created,0),coalesce(progress.created,0))`
     : (query.view === 'inbox' || needs) && !query.q ? changed : 't.updated'
@@ -244,19 +256,21 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     substr(CASE WHEN t.kind='question' AND t.member=:member AND t.agent IS NULL THEN last.body
       ELSE coalesce(h.blocker,h.result) END,1,240) AS actionReason,` : ''
   const preview = recent ? `CASE WHEN recent.id IS NOT NULL THEN json_object('id',recent.id,'agent',recent.agent,
-    'member',recent.member,'created',recent.created,'body',substr(recent.body,1,240)) END` : 'NULL'
-  const target = words.length ? `(SELECT id FROM replies WHERE topic=t.id AND
-    (${words.map(() => 'instr(lower(body),lower(?))').join(' OR ')}) ORDER BY id DESC LIMIT 1)`
+    'member',recent.member,'created',recent.created,'body',${snippet('recent.body')}
+    ${query.q ? ", 'activity', json(iif((SELECT activity FROM thread_replies WHERE id=recent.id),'true','false'))" : ''}) END` : 'NULL'
+  const target = query.q ? 'recent.id'
     : query.view === 'inbox' || needs ? 'CASE WHEN cc.reply=last.id THEN cc.reply END' : 'NULL'
   return db.prepare(`SELECT ${fields}, h.topic IS NOT NULL AS onRoadmap, ${context}
+    ${query.q ? `CASE WHEN hit.id IS NOT NULL THEN json_object('id',hit.id,'note',${snippet('hit.note')}) END AS matchStep,` : ''}
     ${title} AS title, ${bump} AS updated, ${preview} AS preview, ${target} AS matchReply, ${unread} AS unread,
     CASE WHEN t.kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
     ${timeline ? 'progress.member AS stepBy, substr(progress.note,1,160)' :
       "CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END"} AS requestNote
     FROM topics t ${work} ${activity} ${recent} ${request}
     WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all({ member }, ...words, ...values, limit, query.offset).map(({ requestNote, preview, ...row }) => ({
-      ...row, ...(preview && { latest: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
+    .all({ member, ...words }, ...values, limit, query.offset).map(({ requestNote, preview, matchStep, ...row }) => ({
+      ...row, ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
+      ...(matchStep && { matchStep: JSON.parse(String(matchStep)) }),
       unread: !!row.unread, following: !!row.following, onRoadmap: !!row.onRoadmap, loopIn: JSON.parse(String(row.loopIn))
     }) as Topic)
 }

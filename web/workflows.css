@@ -62,6 +62,7 @@
 .request-history li:last-child { padding-bottom: 0; border-color: transparent }
 .request-history li::before { content: ''; position: absolute; top: 5px; left: -4px; border-radius: 50%; width: 7px; height: 7px; background: var(--border) }
 .request-history li:last-child::before { background: var(--accent) }
+.request-history li:target { background: #ff693d10; outline: 2px solid var(--accent); outline-offset: 3px }
 .request-history small { display: block; margin-top: 2px }
 .request-history p { margin: 5px 0; font-size: 14px; white-space: pre-wrap }
 .request-history a { display: inline-flex; align-items: center; gap: 4px; color: #89cafa; margin-top: 4px }

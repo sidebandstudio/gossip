@@ -33,6 +33,8 @@ export type Topic = Author & {
   sharedBy?: number
   latest?: Reply
   matchReply?: number
+  matchStep?: { id: number; note: string }
+  match?: Reply
   lastReplyBy: number | null
   lastReplyAgent?: number | null
   nextAction?: string

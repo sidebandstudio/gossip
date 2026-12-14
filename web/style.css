@@ -177,6 +177,10 @@ kbd { font-size: 11px; border: 1px solid var(--border); padding: 2px 5px; border
 .activity-row .preview { -webkit-line-clamp: 3 }
 .latest-reply { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; font-size: 13px; color: var(--muted) }
 .latest-reply b { color: var(--text); flex: none; max-width: 40% }
+.latest-reply .hit { display: flex; gap: 4px; align-items: center; flex: none; color: #9ccfff }
+.latest-reply.matched { flex-wrap: wrap; gap: 4px 7px; border-color: #5f91bd }
+.latest-reply.matched > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere;
+  line-height: 1.5; font-size: 14px; color: #d0d4d0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4 }
 .row.context .preview { -webkit-line-clamp: 1; font-size: 13px; color: var(--muted) }
 .row.context .latest-reply { border-color: var(--accent); color: var(--text); font-size: 15px }
 .shared-message { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--muted) }

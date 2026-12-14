@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, CircleCheck, ClipboardList, Eye, FileInput, Link2, Pause, Pencil, Plug, Plus, Send, Trash2, UserRound, Workflow as Flow, Zap } from 'lucide-react'
 import { canRunAutomatically, type Board, type FormField, type RequestDetail, type RequestState, type Topic, type Workflow } from '../model.ts'
 import { CopyField, request } from './account.tsx'
+import { PostPreview } from './documents.tsx'
 import { useDraft } from './draft.ts'
 import './workflows.css'
 
@@ -77,7 +78,9 @@ export function Workflows({ base, board, member, open, edit, configure, start, f
     {board.topics.map(row => <button className="flow-activity" key={row.id} onClick={() => open(row.id)}>
       <span>{row.unread && <i role="img" aria-label="Unread"/>}<b>{row.title}</b>
         {row.body && <span className="flow-description">{row.body.split('\n', 1)[0]}</span>}
-        {row.requestNote && <span className="flow-update">{row.requestNote}</span>}
+        {row.match ? <span className="flow-update">{row.match.activity ? 'Activity' : 'Reply'} · <PostPreview body={row.match.body}/></span>
+          : row.matchStep ? <span className="flow-update">Activity · {row.matchStep.note}</span>
+          : row.requestNote && <span className="flow-update">{row.requestNote}</span>}
         <small>#{row.id} · {person(board, row.member)} to {person(board, row.recipient!)} · {new Date(row.updated).toLocaleDateString()}</small>
       </span>
       <span className={'flow-state ' + row.state}>{requestLabels[row.state as RequestState]}</span>
@@ -463,13 +466,13 @@ export function RequestForm({ base, board, member, item: opened, submitted }: Fo
 const emptyNote = { note: '', url: '' }
 const noNotes: Record<string, typeof emptyNote> = {}
 
-export function RequestHistory({ board, steps }: { board: Board; steps: RequestDetail['steps'] }) {
-  const [expanded, setExpanded] = useState(false)
+export function RequestHistory({ board, steps, showAll }: { board: Board; steps: RequestDetail['steps']; showAll?: boolean }) {
+  const [expanded, setExpanded] = useState(!!showAll)
   const hidden = steps.length - 4
   return <ol className="request-history" aria-label="Request activity" aria-live="polite">{steps.map((entry, i) => {
     if (!expanded && hidden > 2 && i > 0 && i <= hidden) return
     const milestone = entry.state === 'running' && entry.member === null && entry.note
-    return <li key={entry.id}>
+    return <li key={entry.id} id={'step-' + entry.id} tabIndex={-1}>
       <b>{milestone || (i === 0 && entry.state === 'pending' ? 'Requested' : requestLabels[entry.state])}</b>
       <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
       {entry.note && !milestone && <p>{entry.note}</p>}
