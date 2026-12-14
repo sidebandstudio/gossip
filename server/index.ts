@@ -12,6 +12,7 @@ import { origin } from './links.ts'
 import { mcp } from './mcp.ts'
 import { requestDetail, routes as workflowRoutes, runner, workflows } from './workflows.ts'
 import { routes as work } from './work.ts'
+import { attention, relatedFeatures, routes as roadmap } from './roadmap.ts'
 
 const port = Number(process.env.PORT || 4310)
 const dev = process.argv.includes('--dev')
@@ -59,6 +60,7 @@ api.post(['/threads', '/documents/:topic'], documentBody)
 api.use(express.json())
 api.use(work)
 api.use(workflowRoutes)
+api.use(roadmap)
 api.get('/events', (req, res) => {
   const { project } = res.locals
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
@@ -99,9 +101,10 @@ api.get('/board', (req, res) => {
         WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
     : undefined
   const hasWorkflows = query.channel ? !!db.prepare('SELECT 1 FROM workflows WHERE project=? AND channel=?').get(project, query.channel) : undefined
+  const focus = home(project, member, query)
   res.json({ ...directory(project), ...counts, reactions, hasWorkflows, unreadInbox: unreadInbox(project, member),
     workflows: query.view === 'workflows' ? workflows(project, member, query.channel) : undefined,
-    home: home(project, member, query), topics: rows })
+    home: focus && [...attention(project, member), ...focus], topics: rows })
 })
 api.get('/agents/:agent/history', (req, res) => {
   const agent = id.parse(Number(req.params.agent))
@@ -137,15 +140,17 @@ api.get('/links', (req, res) => {
   const forms = req.query.forms === '1' && query ? db.prepare(`SELECT id,name AS title,'workflow' AS kind,channel
     FROM workflows WHERE project=? AND paused=0 AND instr(lower(name),lower(?))
     ORDER BY name=? DESC,name LIMIT 3`).all(project, query, query) : []
-  const threads = db.prepare(`SELECT id,title,kind,channel FROM topics WHERE project=? AND instr(lower(title),lower(?))
-    ORDER BY updated DESC,id DESC LIMIT ?`).all(project, query, 10 - forms.length)
+  const threads = db.prepare(`SELECT t.id,coalesce(f.title,t.title) AS title,t.kind,t.channel
+    FROM topics t LEFT JOIN features f ON f.topic=t.id
+    WHERE t.project=? AND (instr(lower(t.title),lower(?)) OR instr(lower(f.title),lower(?)))
+    ORDER BY t.updated DESC,t.id DESC LIMIT ?`).all(project, query, query, 10 - forms.length)
   res.json([...forms, ...threads])
 })
 api.get('/threads/:topic', (req, res) => {
   const topic = id.parse(Number(req.params.topic))
   const thread = read(res.locals.project, topic, res.locals.member)
   const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
-  res.json({ ...thread, request, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+  res.json({ ...thread, request, features: relatedFeatures(res.locals.project, topic), reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
 })
 api.post('/reactions', (req, res) => {
   const { project, member } = res.locals

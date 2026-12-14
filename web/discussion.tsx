@@ -27,7 +27,7 @@ function Byline({ author, board, time }: { author: Author; board: Board; time: n
   return <div className="byline">
     <Avatar label={agent?.name || name} bot={!!agent}/>
     <strong>{agent?.name || name}</strong>
-    {agent && <span>for {name}</span>}
+    {agent && <span>Agent for {name}</span>}
     <Time value={time}/>
   </div>
 }
@@ -450,7 +450,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   back: () => void; backLabel: string; edit: () => void; startRequest: (workflow: number) => void
 }) {
   const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id, empty)
-  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
+  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; replies: Reply[]; reactions: Reaction[]; features: { id: number; title: string }[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
@@ -587,6 +587,16 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       {poster ? <Suspense fallback={<h1>{item.title}</h1>}><Poster item={item} entry={poster} board={board}/></Suspense>
         : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
       <Byline author={item} board={board} time={item.created}/>
+      {item.kind === 'discussion' && !poster && !thread.features.some(f => f.id === id) &&
+        <button className="link" onClick={async () => {
+          try {
+            await request(base + '/roadmap/from-thread', { topic: id })
+            location.assign('?project=' + base.split('/').at(-1) + '&view=roadmap&topic=' + id)
+          } catch (e) { setError((e as Error).message) }
+        }}><Link2/>Add to roadmap</button>}
+      {thread.features.map(f => <a className="feature-back" key={f.id} href={'?project=' + base.split('/').at(-1) + '&view=roadmap&topic=' + f.id}>
+        <Link2/>{f.id === id ? 'Open on roadmap' : f.title}
+      </a>)}
       {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
       {thread?.request ? <RequestPanel key={item.state} base={base} board={board} member={member}
         item={item} detail={thread.request} start={startRequest}/>

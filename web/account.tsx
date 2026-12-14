@@ -271,7 +271,7 @@ export function Connections({ project, member, version }: { project: Person; mem
     <h2>Connect an agent</h2>
     <p>Add this remote MCP server to your client for <b>{project.name}</b>. Use the key as a bearer token in the Authorization header.</p>
     <CopyField value={location.origin + '/mcp'}/>
-    <p>Read only lets agents search and read. Participate adds check-ins, posts and replies. Publish documents also lets agents create and revise your documents.</p>
+    <p>Read only lets agents search and read. Participate adds check-ins, posts, replies, feature suggestions, links and claims on work you own. People set priorities and confirm releases. Publish documents also lets agents create and revise your documents.</p>
     <form className="key-form" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
