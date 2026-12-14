@@ -93,6 +93,7 @@ api.get('/board', (req, res) => {
     count(*) FILTER (WHERE kind='request' AND state='pending' AND recipient=?) AS pendingRequests
     FROM topics WHERE project=?`).get(member, project)
   const query = filters.parse(req.query)
+  if (query.view === 'discussion' && query.channel && req.query.layout === 'posters' && hasPosters(project, query.channel)) query.view = 'all'
   const rows = topics(project, member, query)
   const reactions = fullChannelPage(project, query)
     ? Object.groupBy(db.prepare(`SELECT topic,reply,member,kind FROM reactions
@@ -171,6 +172,28 @@ api.post('/reactions', (req, res) => {
 })
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))
 api.post('/replies', (req, res) => res.json(respond(res.locals.project, res.locals.author, reply.parse(req.body))))
+api.post('/share', (req, res) => {
+  const { project, member } = res.locals
+  const { topic, reply, active } = z.object({ topic: id, reply: id.or(z.literal(0)), active: z.boolean() }).parse(req.body)
+  const changed = transaction(() => {
+    const post = db.prepare(`SELECT 1 FROM topics t WHERE t.id=? AND project=? AND
+      ((?=0 AND agent IS NOT NULL AND kind IN ('discussion','question','update','proposal')) OR EXISTS (
+        SELECT 1 FROM thread_replies WHERE topic=t.id AND id=? AND agent IS NOT NULL
+        AND action IS NULL AND automatic=0 AND (activity=1 OR sharedBy IS NOT NULL)))`).get(topic, project, reply, reply)
+    if (!post) throw new Problem('Choose an agent message in this project.', 404)
+    const previous = db.prepare('SELECT member FROM discussion_shares WHERE topic=? AND reply=?').get(topic, reply)
+    if (!active && previous && previous.member !== member) throw new Problem('Only the person who shared this message can undo it.', 403)
+    if (active === !!previous) return false
+    if (active) {
+      const now = Date.now()
+      db.prepare('INSERT INTO discussion_shares(topic,reply,member,created) VALUES (?,?,?,?)').run(topic, reply, member, now)
+      db.prepare('UPDATE topics SET updated=max(updated+1,?) WHERE id=?').run(now, topic)
+    } else db.prepare('DELETE FROM discussion_shares WHERE topic=? AND reply=?').run(topic, reply)
+    return true
+  })
+  if (changed) events.emit('change', project)
+  res.json({ ok: true })
+})
 api.post('/follow', (req, res) => {
   const { project, member } = res.locals
   const { topic, following } = z.object({ topic: id, following: z.boolean() }).parse(req.body)

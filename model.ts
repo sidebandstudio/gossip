@@ -23,8 +23,13 @@ export type Topic = Author & {
   updated: number
   version?: number
   requestNote?: string
+  stepBy?: number | null
   replies: number
+  sharedBy?: number
+  latest?: Reply
+  matchReply?: number
   lastReplyBy: number | null
+  lastReplyAgent?: number | null
   unread?: boolean
   following: boolean
   onRoadmap?: boolean
@@ -39,7 +44,10 @@ export function posterCase(item: Pick<Topic, 'kind' | 'title'>, enabled: boolean
   if (match) return { number: match[1], title: match[2] }
 }
 
-export type Reply = Author & { id: number; body: string; created: number; action?: string; version?: number; approval?: boolean }
+export type Reply = Author & {
+  id: number; body: string; created: number; action?: string; version?: number; approval?: boolean
+  activity?: boolean; sharedBy?: number; sharedAt?: number; automatic?: boolean
+}
 export type FocusItem = { topic: number; title: string; action: string; unread: boolean; onRoadmap?: boolean }
 export type RequestState = 'pending' | 'queued' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
 export type RunnerRule = { members: number[]; when?: { field: number; value: string | boolean } }
@@ -93,10 +101,10 @@ export type Guide = { reads?: GuideRead[]; body: string; version: number; histor
 
 export function questionAction(item: Topic, member: number) {
   if (item.kind !== 'question' || item.state !== 'open') return
-  if (item.lastReplyBy && item.lastReplyBy !== item.member) {
+  if (item.lastReplyBy && (item.lastReplyBy !== item.member || item.target && item.target === item.lastReplyAgent)) {
     if (item.member === member) return 'Review reply'
     if (!item.recipient || item.lastReplyBy === item.recipient) return 'Awaiting asker'
   }
-  if (item.recipient === member && item.member !== member) return 'Reply requested'
+  if (!item.target && item.recipient === member && (item.member !== member || item.agent)) return 'Reply requested'
   return 'Awaiting reply'
 }

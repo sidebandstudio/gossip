@@ -58,7 +58,7 @@ export async function mcp(req: Request, res: Response) {
     return result({ feature: available(plan), matches, overlaps, history, discussion: read(project, topic, member, {}) })
   })
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use keywords to narrow it, view inbox for followed threads and direct activity, or view workflows for request forms and status. Set requests to pending for your reviews. People submit and approve in the web app. Review replies before resolving. Unread reflects the member’s web visits.',
+    description: 'Compact project context and current work. Use view discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes both messages and activity. People approve in the web app. Review replies before resolving. Unread reflects the member’s web visits.',
     inputSchema: filters
   }, query => {
     const rows = topics(project, member, query, 6)
@@ -77,6 +77,7 @@ export async function mcp(req: Request, res: Response) {
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
       lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
+      ...(t.latest && { latest: { ...t.latest, body: t.latest.body.slice(0, 110) } }),
       ...(t.kind === 'request' ? {
         url: url + '&topic=' + t.id, latestNote: t.requestNote,
         action: t.state === 'pending' ? t.recipient === member ? 'Review in Gossip' : 'Awaiting owner' :

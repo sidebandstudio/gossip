@@ -81,7 +81,7 @@ export function roadmap(project: number, member: number, query: z.infer<typeof r
     CASE w.priority WHEN 'high' THEN 1 WHEN 'normal' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,w.queued,w.updated DESC`
   const rows = db.prepare(`${summary},count(*) OVER () AS total,
       (SELECT ref FROM work_refs WHERE topic=w.topic AND kind='design' ORDER BY rowid LIMIT 1) AS design,
-      (SELECT count(*) FROM replies r LEFT JOIN handoff_events e ON e.reply=r.id WHERE r.topic=w.topic AND e.reply IS NULL) AS replies
+      (SELECT count(*) FROM thread_replies WHERE topic=w.topic AND activity=0) AS replies
     ${where.join(' AND ')} ORDER BY ${order},w.topic DESC LIMIT ? OFFSET ?`)
     .all(...values, limit, offset)
   return rows.map(row => ({ ...row, url: address(project, Number(row.topic)) })) as (Plan & {
