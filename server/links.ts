@@ -1,7 +1,38 @@
-import { db, transaction } from './db.ts'
+import { z } from 'zod'
+import { db, transaction, Problem } from './db.ts'
 
 export const origin = new URL(process.env.GOSSIP_ORIGIN ||
   `http://${process.argv.includes('--dev') ? '127.0.0.1' : process.env.HOST || '127.0.0.1'}:${process.env.PORT || 4310}`)
+
+// A GitHub owner, then a repository name of letters, digits, -, _ and . that is not . or ..
+const segment = '[a-z0-9][a-z0-9-]{0,38}/(?!\\.{1,2}(?![a-z0-9_.-]))[a-z0-9_.-]{1,100}'
+// Nothing may follow the number except a trailing slash, a query and a fragment.
+const github = new RegExp(`^https?://(?:www\\.)?github\\.com/(${segment})/(?:issues|pull)/(\\d{1,9})/?(?:\\?[^#\\s]*)?(?:#\\S*)?$`)
+export const repository = z.string().trim().toLowerCase().max(200)
+  .transform(s => s.replace(/^https?:\/\/(?:www\.)?github\.com\//, '').replace(/(?:\.git)?\/?$/, ''))
+  .pipe(z.string().regex(new RegExp(`^(?:${segment})?$`), 'Use owner/name for the repository, for example acme/app.'))
+
+export function repo(project: number) {
+  return (db.prepare('SELECT repo FROM work_repos WHERE project=?').get(project)?.repo ?? null) as string | null
+}
+
+function canonical(name: string, number: string) {
+  if (!Number(number)) throw new Problem('GitHub issue and pull request numbers start at 1.')
+  return name + '#' + Number(number)
+}
+
+export function parseRef(input: string, project: number) {
+  const text = input.trim().toLowerCase()
+  const short = text.match(/^#(\d{1,9})$/)
+  if (short) {
+    const name = repo(project)
+    if (!name) throw new Problem(`Set the project's GitHub repository before using ${text}, or write it as owner/repo${text}.`)
+    return canonical(name, short[1])
+  }
+  const match = text.match(new RegExp(`^(${segment})#(\\d{1,9})$`)) ?? text.match(github)
+  if (!match) throw new Problem(`"${input.trim().slice(0, 80)}" is not a GitHub reference. Use #123, owner/repo#123 or an issue or pull request URL.`)
+  return canonical(match[1], match[2])
+}
 
 export function indexLinks(project: number, source: number, body: string, reply = 0) {
   if (!reply) db.prepare('DELETE FROM topic_links WHERE source=? AND reply=0').run(source)

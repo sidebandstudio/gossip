@@ -92,7 +92,7 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
   }
 }
 
-const fields = `t.id, t.title, t.kind, t.channel, t.member, t.agent, t.state, t.recipient,
+const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient,
   t.target, t.created, t.updated, t.decidedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   last.member AS lastReplyBy, seen.following,
@@ -123,13 +123,17 @@ export function home(project: number, member: number, query: z.infer<typeof filt
     CASE t.state WHEN 'pending' THEN 'Review request' WHEN 'queued' THEN 'Queued' ELSE 'In progress' END AS action
     FROM topics t ${activity} WHERE t.project=? AND t.kind='request' AND t.recipient=:member
     AND t.state IN ('pending','queued','running') ORDER BY t.state='pending' DESC,t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
-  const assigned = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread, 'Assigned · ' || w.status AS action
-    FROM topics t JOIN work_items w ON w.topic=t.id ${activity}
-    WHERE t.project=? AND w.owner=:member AND w.status!='done' ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
+  const assigned = db.prepare(`SELECT t.id AS topic,w.title, w.stage IS NOT NULL AS onRoadmap, ${unread} AS unread,
+      CASE WHEN w.blocker IS NOT NULL THEN 'Agent blocked' WHEN w.stage='review' THEN 'Confirm release'
+        WHEN w.stage='ready' THEN 'Ready for pickup' ELSE 'Assigned · ' || w.status END AS action
+    FROM topics t JOIN work_state w ON w.topic=t.id ${activity}
+    WHERE t.project=? AND w.owner=:member AND w.status!='done'
+    ORDER BY w.blocker IS NOT NULL DESC,coalesce(w.stage='review',0) DESC,t.updated DESC,t.id DESC LIMIT 3`).all({ member }, project)
   const decisions = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread,'Accepted' AS action
     FROM topics t ${activity} WHERE t.project=? AND t.kind='proposal' AND t.state='accepted'
     ORDER BY t.updated DESC,t.id DESC LIMIT 2`).all({ member }, project)
-  return [...questions, ...requests, ...assigned, ...decisions].map(row => ({ ...row, unread: !!row.unread }))
+  return [...questions, ...requests, ...assigned, ...decisions].map(({ onRoadmap, ...row }) =>
+    ({ ...row, ...(onRoadmap && { onRoadmap: true }), unread: !!row.unread }))
 }
 
 export function unreadInbox(project: number, member: number) {
@@ -170,9 +174,11 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
   for (const word of query.q.split(/\s+/).filter(Boolean).slice(0, 8)) {
     where.push(`(instr(lower(t.title || ' ' || ${content}),lower(?)) OR
+      instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),lower(?)) OR
+      EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),lower(?))) OR
       (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),lower(?)))) OR EXISTS
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),lower(?))))`)
-    values.push(word, word, word)
+    values.push(word, word, word, word, word)
   }
   const order = query.channel && query.view === 'all' && !query.q ? 't.created' : 't.updated'
   if (query.before) {
@@ -180,31 +186,38 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     values.push(...query.before.split(':').map(Number))
   }
   const full = limit === 40 && fullChannelPage(project, query)
-  return db.prepare(`SELECT ${fields}, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${content},1,${full ? 8000 : 240}) END AS body,
+  const title = query.q || query.view === 'inbox' ? 'coalesce(h.title,t.title)' : 't.title'
+  const body = query.q || query.view === 'inbox' ? `coalesce(h.brief,${content})` : content
+  return db.prepare(`SELECT ${fields}, ${title} AS title, ${unread} AS unread, CASE WHEN kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
     CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END AS requestNote
-    FROM topics t ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
+    FROM topics t LEFT JOIN handoffs h ON h.topic=t.id ${activity} WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
     .all({ member }, ...values, limit, query.offset).map(({ requestNote, ...row }) => ({
       ...row, ...(requestNote && { requestNote }), unread: !!row.unread, following: !!row.following, loopIn: JSON.parse(String(row.loopIn))
     }) as Topic)
 }
 
 export function read(project: number, topic: number, member: number, page?: { beforeReply?: number }) {
-  const item = db.prepare(`SELECT ${fields}, ${content} AS body,
+  const item = db.prepare(`SELECT ${fields}, t.title, ${content} AS body,
+    EXISTS (SELECT 1 FROM handoffs WHERE topic=t.id) AS onRoadmap,
     (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t ${activity} WHERE t.project=? AND t.id=?`)
     .get({ member }, project, topic) as Topic | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   const limit = page ? (item.kind === 'document' ? 3 : 20) : -1
-  const replies = db.prepare(`SELECT id, member, agent, created, body FROM replies
-    WHERE topic=? AND id<? ORDER BY id DESC LIMIT ?`)
-    .all(topic, page?.beforeReply ?? Number.MAX_SAFE_INTEGER, page ? limit + 1 : -1) as Reply[]
+  const replies = db.prepare(`SELECT r.id,r.member,r.agent,r.created,r.body,e.action,e.version,e.snapshot IS NOT NULL AS approval FROM replies r
+    LEFT JOIN handoff_events e ON e.reply=r.id WHERE r.topic=? AND r.id<? ORDER BY r.id DESC LIMIT ?`)
+    .all(topic, page?.beforeReply ?? Number.MAX_SAFE_INTEGER, page ? limit + 1 : -1)
+    .map(({ action, version, approval, ...r }) => action ? { ...r, action, version, approval: !!approval } : r) as Reply[]
   const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
   if (nextBeforeReply) replies.pop()
   replies.reverse()
-  const backlinks = db.prepare(`SELECT t.id,t.title,t.channel,t.kind,min(l.reply) AS reply,
-    CASE WHEN t.title='Message' THEN substr(t.body,1,140) END AS excerpt FROM topic_links l
-    JOIN topics t ON t.id=l.source WHERE l.target=? AND t.project=? GROUP BY t.id ORDER BY t.updated DESC,t.id DESC LIMIT ?`)
-    .all(topic, project, page ? 5 : 30)
-  return { backlinks, item: { ...item, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+  const backlinks = db.prepare(`SELECT t.id,coalesce(h.title,t.title) AS title,t.channel,t.kind,h.version IS NOT NULL AS onRoadmap,min(l.reply) AS reply,
+    CASE WHEN t.title='Message' AND h.title IS NULL THEN substr(t.body,1,140) END AS excerpt FROM (
+      SELECT source,reply FROM topic_links WHERE target=?
+      UNION ALL SELECT topic,0 FROM work_refs WHERE kind='topic' AND ref=?
+    ) l JOIN topics t ON t.id=l.source LEFT JOIN handoffs h ON h.topic=t.id
+    WHERE t.project=? GROUP BY t.id ORDER BY t.updated DESC,t.id DESC LIMIT ?`)
+    .all(topic, String(topic), project, page ? 5 : 30)
+  return { backlinks, item: { ...item, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
 function insertTopic(project: number, author: Author, input: z.infer<typeof post>) {

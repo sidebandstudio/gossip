@@ -552,4 +552,191 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await finish(old, 409)
     await finish(current)
   })
+
+  async function tool(key, name, args, fails = false) {
+    const res = await request('/mcp', {
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args }
+    }, { authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream' })
+    const { result, error } = await res.json()
+    const text = error?.message || result.content[0].text
+    assert.equal(!!(error || result.isError), fails, text)
+    return fails ? text : JSON.parse(text)
+  }
+
+  await t.test('handoffs share Board ownership, collision warnings and the existing thread', async () => {
+    const keyFor = async (member, scope) => (await member(project + '/keys', { name: 'Map maker', scope })).key
+    const key = await keyFor(asker, 'participate')
+    const other = await keyFor(recipient, 'participate')
+    const reader = await keyFor(asker, 'read')
+    const register = async (token, name) => (await tool(token, 'check_in', { name, task: 'Maps', quiet: true })).id
+    const agents = [await register(key, 'Atlas'), await register(key, 'Scout')]
+    const foreign = await register(other, 'North')
+    const ref = 'example/maps#34'
+    const draft = { title: 'Offline maps', body: 'Keep the last map.', agent: agents[0], owner: 2,
+      stage: 'ready', links: [{ kind: 'issue', value: ref }] }
+    const idea = await tool(key, 'suggest_feature', draft)
+    const { topic } = idea
+    const path = project + '/work/' + topic
+    const change = (fields, status) => asker(path + '/handoff', fields, status)
+    const detail = () => tool(reader, 'roadmap', { topic })
+    assert.deepEqual([idea.stage, idea.owner, idea.version], ['discuss', 1, 1])
+    await tool(reader, 'suggest_feature', draft, true)
+    await tool(key, 'track', { topic, agent: agents[0], status: 'done' }, true)
+    await asker(path, { status: 'done' }, 409)
+    await recipient(path + '/handoff', { action: 'queue', priority: 'normal', version: 1 }, 403)
+    await change({ action: 'claim', version: 1 }, 400)
+    const queued = await change({ action: 'queue', priority: 'normal', version: 1 })
+    const raised = await change({ action: 'queue', priority: 'high', version: queued.version })
+    assert.equal(raised.queued, queued.queued)
+    assert.equal((await tool(reader, 'roadmap', {}))[0].canClaim, false)
+    assert.equal((await tool(key, 'brief', {})).handoffs[0].canClaim, true)
+    const take = { topic, action: 'claim', version: raised.version }
+    await tool(key, 'handoff', { ...take, version: queued.version, agent: agents[0] }, true)
+    await tool(other, 'handoff', { ...take, agent: foreign }, true)
+    await tool(reader, 'handoff', { ...take, agent: agents[0] }, true)
+    const race = await Promise.all(agents.map(agent => request('/mcp', {
+      jsonrpc: '2.0', id: agent, method: 'tools/call', params: { name: 'handoff', arguments: { ...take, agent } }
+    }, { authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream' }).then(r => r.json())))
+    assert.equal(race.filter(r => r.result && !r.result.isError).length, 1)
+    const { feature } = await detail()
+    const agent = feature.claimant
+    const loser = agents.find(id => id !== agent)
+    const act = (action, version, extra = {}, fails = false) => tool(key, 'handoff', { action, version, topic, agent, ...extra }, fails)
+    await act('block', feature.version, { agent: loser, reason: 'Wrong agent' }, true)
+    const found = (await tool(other, 'board', { ref })).items
+    assert.deepEqual(found.map(r => [r.topic, r.status, r.claimant]), [[topic, 'active', agent]])
+    const warned = await tool(other, 'check_in', { name: 'North', task: 'Picking up ' + ref, agent: foreign, quiet: true })
+    assert.equal(warned.overlaps[0].topic, topic)
+    const tracked = await tool(other, 'track', { title: 'Cache tiles', refs: [ref], agent: foreign })
+    assert.equal(tracked.overlaps[0].topic, topic)
+    assert.equal((await detail()).matches[0].topic, tracked.topic)
+    assert.equal((await asker(project + '/work/' + tracked.topic)).matches[0].topic, topic)
+    const blocked = await act('block', feature.version, { reason: 'Choose a tile budget' })
+    for (let i = 0; i < 6; i++) {
+      const item = await asker(project + '/work', { title: 'Priority ' + i, body: 'Plan', roadmap: true })
+      await asker(project + '/work/' + item.topic + '/handoff', { action: 'queue', version: 1, priority: 'high' })
+    }
+    const brief = await tool(key, 'brief', {})
+    assert.equal(brief.handoffs.length, 5)
+    assert.equal(brief.handoffs[0].blocker, blocked.blocker)
+    assert.equal(brief.home.find(row => row.topic === topic).action, 'Agent blocked')
+    assert.deepEqual(brief.home, (await asker(project + '/board')).home)
+    const active = await act('resume', blocked.version)
+    const returned = await act('release', active.version, { reason: 'Switch machines' })
+    assert.deepEqual([returned.claimant, returned.stage, returned.queued], [null, 'ready', queued.queued])
+    const claimed = await act('claim', returned.version, { agent: loser })
+    await act('review', claimed.version, { pr: ref }, true)
+    const review = await act('review', claimed.version, { agent: loser, result: 'Offline tested on a train' })
+    await act('ship', review.version, { agent: loser, release: 'V1' }, true)
+    await change({ action: 'ship', version: claimed.version, release: 'V1' }, 409)
+    await recipient(path + '/handoff', { action: 'ship', version: review.version, release: 'V1' }, 403)
+    const delivered = await change({ action: 'ship', version: review.version, release: 'V1' })
+    assert.equal(delivered.stage, 'shipped')
+    assert.equal((await asker(path)).status, 'done')
+    const final = await detail()
+    assert.equal(final.history[0].action, 'ship')
+    assert.equal(final.discussion.replies.at(-2).agent, loser)
+    assert.equal(final.discussion.replies.at(-1).agent, null)
+    const reopened = await change({ action: 'recall', version: delivered.version })
+    assert.deepEqual([reopened.stage, reopened.claimant, reopened.result, reopened.release], ['discuss', null, null, null])
+    await act('progress', reopened.version, { agent: loser, message: 'No longer assigned' }, true)
+  })
+
+  await t.test('promotion preserves the original conversation, while search, inbox and references follow the plan', async () => {
+    const { topic } = await recipient(project + '/threads', { kind: 'discussion', title: 'Message', body: 'Save tiles\nFor offline use' })
+    await asker(project + '/replies', { topic, body: 'Keep this reply.' })
+    const path = project + '/work/' + topic
+    await asker('/projects/2/work/' + topic + '/roadmap', {}, 404)
+    await asker(path + '/roadmap', {})
+    await asker(path + '/roadmap', {})
+    const { plan } = await asker(path)
+    assert.equal(plan.title, 'Save tiles')
+    assert.equal(plan.version, 1)
+    const change = (fields, status) => asker(path + '/handoff', fields, status)
+    const title = 'Resumable tiles'
+    const edited = await change({ action: 'edit', version: 1, owner: 1, title, body: 'Add quadtree indexing.' })
+    const { key } = await asker(project + '/keys', { name: 'Reader', scope: 'read' })
+    assert.equal((await tool(key, 'brief', { q: 'quadtree' })).threads[0].title, title)
+    assert.equal((await asker(project + '/board?q=resumable')).topics[0].title, title)
+    assert.equal((await asker(project + '/links?q=resumable'))[0].title, title)
+    assert.equal((await asker(project + '/roadmap?q=quadtree'))[0].title, title)
+    const { item, replies } = await recipient(project + '/threads/' + topic)
+    assert.deepEqual([item.member, item.body, replies[0].body], [2, 'Save tiles\nFor offline use', 'Keep this reply.'])
+    const outside = await recipient('/projects/2/threads', { kind: 'discussion', title: 'Somewhere else' })
+    const resource = { kind: 'design', value: 'https://example.com/mock' }
+    const batch = { action: 'link', version: edited.version, links: [resource, { kind: 'topic', value: outside.topic }] }
+    await change(batch, 400)
+    assert.equal((await asker(path)).plan.links.length, 0)
+    await change({ ...batch, links: [{ kind: 'link', value: 'javascript:void(0)' }] }, 400)
+    const doc = await asker(project + '/threads', { kind: 'document', title: 'Offline notes', body: 'Test before launch' })
+    for (const user of [asker, recipient]) {
+      await user(project + '/follow', { topic, following: true })
+      await user(project + '/seen', { topic, updated: item.updated, reply: replies.at(-1).id })
+    }
+    const linked = await change({ ...batch, links: [resource, { kind: 'topic', value: doc.topic }] })
+    assert.equal((await asker(inbox)).topics.find(t => t.id === topic).unread, false)
+    assert.equal((await recipient(inbox)).topics.find(t => t.id === topic).unread, true)
+    const backlinks = async () => (await asker(project + '/threads/' + doc.topic)).backlinks
+    assert.equal((await backlinks())[0].id, topic)
+    const unlinked = await change({ action: 'unlink', id: linked.links[1].id, version: linked.version })
+    assert.deepEqual(await backlinks(), [])
+    const review = await change({ action: 'review', pr: 'https://github.com/Example/maps/pull/23', version: unlinked.version })
+    assert.equal(review.pr, 'example/maps#23')
+    await change({ action: 'unlink', id: review.links.at(-1).id, version: review.version }, 400)
+  })
+
+  await t.test('Board promotion keeps its owner and references, and approvals survive later edits', async () => {
+    const ref = 'example/park#107'
+    const { topic } = await asker(project + '/work', { title: 'Mobile maps', refs: [ref], owner: 2 })
+    const path = project + '/work/' + topic
+    await asker(path + '/roadmap', {}, 403)
+    await recipient(path + '/roadmap', {})
+    const { plan } = await recipient(path)
+    assert.deepEqual([plan.owner, plan.stage, plan.links[0].value], [2, 'discuss', ref])
+    const handoff = path + '/handoff'
+    const queue = { action: 'queue', priority: 'normal', version: 1 }
+    await recipient(handoff, queue, 400)
+    const edit = { action: 'edit', version: 1, title: 'Large text', body: 'Use platform font sizes.', owner: 1 }
+    await recipient(handoff, edit)
+    await recipient(handoff, { ...queue, version: 2 }, 403)
+    const queued = await asker(handoff, { ...queue, version: 2 })
+    await asker(handoff, { ...edit, version: queued.version }, 400)
+    await asker(handoff, { action: 'recall', version: queued.version })
+    const revised = await asker(handoff, { ...edit, body: 'Use the system settings.', version: 4 })
+    const snapshot = '/work/' + topic + '/approval/' + queued.version
+    await asker('/projects/2' + snapshot, undefined, 404)
+    assert.deepEqual(await recipient(project + snapshot), { title: edit.title, body: edit.body, owner: 1 })
+    const review = await asker(handoff, { action: 'review', version: revised.version, pr: ref })
+    assert.deepEqual(review.links.map(l => [l.kind, l.value]), [['pull', ref]])
+    const rows = (await asker(project + '/work')).items.filter(i => i.id === topic)
+    assert.deepEqual(rows.map(r => [r.owner, r.refs, r.status]), [[1, [ref], 'review']])
+  })
+
+  await t.test('a channel, the roadmap and agents see a single linked conversation', async () => {
+    const channel = 'field-notes'
+    await asker(project + '/channels', { name: channel })
+    const { topic } = await asker(project + '/work', { title: 'Trip notes', channel, body: 'Check the sources.', roadmap: true })
+    const doc = await asker(project + '/threads', { kind: 'document', title: 'Field observations', body: 'Collected in the park.' })
+    const feed = await recipient(project + '/board?channel=' + channel)
+    assert.deepEqual(feed.topics.map(t => [t.id, t.kind]), [[topic, 'discussion']])
+    const { key } = await asker(project + '/keys', { name: 'Team research', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Research', task: 'Sources', quiet: true })
+    const { id: other } = await tool(key, 'check_in', { name: 'Editorial', task: 'Updates', quiet: true })
+    const links = [{ kind: 'issue', value: 'example/park#108', label: 'Field check' }, { kind: 'topic', value: doc.topic }]
+    const first = await tool(key, 'link_feature', { agent, topic, version: 1, links })
+    const remove = { agent, topic, version: first.version, remove: first.links[1].id }
+    await tool(key, 'link_feature', { ...remove, agent: other }, true)
+    assert.equal((await tool(key, 'brief', { q: 'park#108' })).threads[0].topic, topic)
+    assert.equal((await asker(project + '/roadmap?q=observations'))[0].topic, topic)
+    const unlinked = await tool(key, 'link_feature', remove)
+    const approved = await asker(project + '/work/' + topic + '/handoff', { version: unlinked.version, action: 'queue', priority: 'high' })
+    const claimed = await tool(key, 'handoff', { action: 'claim', agent, topic, version: approved.version })
+    await tool(key, 'handoff', { action: 'progress', agent, topic, version: claimed.version,
+      message: 'Checked the [observations](/?project=1&topic=' + doc.topic + ').' })
+    const source = (await recipient(project + '/threads/' + doc.topic)).backlinks[0]
+    const thread = await recipient(project + '/threads/' + topic)
+    assert.deepEqual([source.id, source.reply], [topic, thread.replies.at(-1).id])
+    assert.equal(thread.work.plan.version, claimed.version + 1)
+    assert.equal(thread.work.plan.claimant, agent)
+  })
 })

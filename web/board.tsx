@@ -4,6 +4,7 @@ import type { Board } from '../model.ts'
 import type { Area, Overlap, Status, Work, WorkItem } from '../server/work.ts'
 import { request } from './account.tsx'
 import { Avatar } from './discussion.tsx'
+import { Promote, stages } from './roadmap.tsx'
 
 const columns: [Status, string][] = [['planned', 'Planned'], ['active', 'In progress'], ['review', 'In review'], ['done', 'Done']]
 const splitRefs = (text: string) => text.split(/[\s,]+/).filter(Boolean)
@@ -49,19 +50,20 @@ function Card({ item, work, board, open, refocus, chosen, error, move }: {
     if (refocus.current === item.id && (!document.activeElement || document.activeElement === document.body)) select.current?.focus()
   }, [])
   const owner = board.members.find(m => m.id === item.owner)
-  const agent = board.agents.find(a => a.id === item.agent)
+  const agent = board.agents.find(a => a.id === (item.stage ? item.claimant : item.agent))
   return <li className="card" onClick={e => { if (!(e.target as Element).closest('a, button, select')) open() }}>
     <button className="title" onClick={open}>{item.title}</button>
     <div className="facts">
       {item.area && <span className="area">{item.area}</span>}
       {owner ? <span><Avatar label={owner.name}/>{owner.name}</span> : <span>No owner</span>}
-      {agent && <span title={'Created by ' + agent.name}><Bot aria-hidden/>{agent.name}</span>}
+      {agent && <span title={(item.stage ? 'Claimed by ' : 'Created by ') + agent.name}><Bot aria-hidden/>{agent.name}</span>}
     </div>
     {item.refs.length > 0 && <div className="refs">{item.refs.map(r => <Ref key={r} value={r} repository={work.repository}/>)}</div>}
     <div className="inline">
-      <StatusSelect ref={select} label={'Status of ' + item.title} value={chosen ?? item.status}
+      {item.stage ? <button className="link" onClick={open}>{item.blocker ? 'Blocked' : stages[item.stage]}</button>
+        : <StatusSelect ref={select} label={'Status of ' + item.title} value={chosen ?? item.status}
         onFocus={() => { refocus.current = item.id }} onBlur={e => { if (e.relatedTarget) refocus.current = 0 }}
-        change={move}/>
+        change={move}/>}
       <span className="replies push"><MessageCircle aria-hidden/>{item.replies}
         <span className="sr-only">{item.replies === 1 ? ' reply' : ' replies'}</span></span>
     </div>
@@ -285,12 +287,14 @@ export function Areas({ base, board }: { base: string; board: Board }) {
 }
 
 function describe(o: Overlap) {
-  return 'refs' in o ? <>{o.owner}’s item <a href={'?' + new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(location.search)), topic: String(o.topic) })}>
+  return 'refs' in o ? <>{o.owner}’s item <a href={'?project=' + new URLSearchParams(location.search).get('project') +
+    '&view=' + (o.stage ? 'roadmap' : 'board') + '&topic=' + o.topic}>
     {o.title}</a> ({columns.find(c => c[0] === o.status)?.[1].toLowerCase()}) also references {o.refs.join(', ')}.</>
     : <>{o.owner} owns the {o.area} area.</>
 }
 
-type Detail = { area: string | null; owner: number | null; status: Status; refs: string[]; overlaps: Overlap[]; areas: Area[]; repository: string | null }
+type Detail = { area: string | null; owner: number | null; status: Status; refs: string[]; overlaps: Overlap[]; areas: Area[]; repository: string | null
+  matches: { topic: number; title: string; refs: string[]; stage: string | null }[] }
 type Field = 'status' | 'owner' | 'area'
 type Draft = { text: string; refs: string[]; repository: string | null }
 const valueOf = (d: Detail, field: Field) => field === 'owner' ? String(d.owner ?? '') : field === 'area' ? d.area ?? '' : d.status
@@ -299,7 +303,9 @@ const unchanged = (d: Draft) => d.text === shortRefs(d.refs, d.repository)
 
 // version changes on every project event, so the controls also see repository changes and other items' overlaps.
 // A control the person has focused, or a refs draft they have not saved, is held and never overwritten by a refresh.
-export function WorkControls({ base, board, id, version }: { base: string; board: Board; id: number; version: number }) {
+export function WorkControls({ base, board, id, version, member, openFeature }: {
+  base: string; board: Board; id: number; version: number; member: number; openFeature: (topic: number) => void
+}) {
   const [detail, setDetail] = useState<Detail>()
   const [held, setHeld] = useState<Partial<Record<Field, string>>>({})
   const [draft, setDraft] = useState<Draft>()
@@ -390,9 +396,28 @@ export function WorkControls({ base, board, id, version }: { base: string; board
     <small id="item-refs-help">{moved ? 'The saved refs changed while you were editing. Saving replaces them with this list. ' : ''}
       Separate with spaces or commas. Changes to status, owner and area are recorded in the thread.</small>
     {error && <p className="error" role="alert">{error}</p>}
-    {detail.overlaps.length > 0 && <div className="notice overlaps" role="status">
-      <b><TriangleAlert aria-hidden/>Possible overlap</b>
-      <ul>{detail.overlaps.map(o => <li key={'refs' in o ? o.topic : 'area:' + o.area}>{describe(o)}</li>)}</ul>
-    </div>}
+    {detail.status === 'planned' && (!detail.owner || detail.owner === member) &&
+      <Promote base={base} topic={id} open={openFeature}/>}
+    <RelatedWork base={base} detail={detail}/>
   </section>
+}
+
+export function OverlapNotice({ overlaps }: { overlaps: Overlap[] }) {
+  if (!overlaps.length) return null
+  return <div className="notice overlaps" role="status">
+    <b><TriangleAlert aria-hidden/>Possible overlap</b>
+    <ul>{overlaps.map(o => <li key={'refs' in o ? o.topic : 'area:' + o.area}>{describe(o)}</li>)}</ul>
+  </div>
+}
+
+export function RelatedWork({ base, detail }: { base: string; detail: Pick<Detail, 'overlaps' | 'matches'> }) {
+  const matches = detail.matches.filter(m => !detail.overlaps.some(o => 'topic' in o && o.topic === m.topic))
+  return <>
+    <OverlapNotice overlaps={detail.overlaps}/>
+    {!!matches.length && <details className="backlinks">
+      <summary>Related work · {matches.length}</summary>
+      {matches.map(m => <a key={m.topic} href={'?project=' + base.split('/').at(-1) + '&view=' + (m.stage ? 'roadmap' : 'board') + '&topic=' + m.topic}>
+        {m.title}<small>{m.refs.join(', ')}</small></a>)}
+    </details>}
+  </>
 }

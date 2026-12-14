@@ -1,10 +1,11 @@
-import { indexLinks } from './links.ts'
+import { indexLinks, parseRef, repo, repository } from './links.ts'
 import { Router } from 'express'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { Author, Scope } from '../model.ts'
 import { channel, identify } from './board.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
+import { addToRoadmap, changeHandoff, humanAction, linkList, planDetail, roadmap, roadmapQuery, startPlan, type Stage } from './handoff.ts'
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS areas (
@@ -20,7 +21,35 @@ db.exec(`
     topic INTEGER NOT NULL REFERENCES work_items ON DELETE CASCADE, ref TEXT NOT NULL, PRIMARY KEY(topic, ref)
   );
   CREATE INDEX IF NOT EXISTS refs_by_ref ON work_refs(ref);
+  CREATE TABLE IF NOT EXISTS handoffs (
+    topic INTEGER PRIMARY KEY REFERENCES work_items, version INTEGER NOT NULL, title TEXT, brief TEXT,
+    priority TEXT, queued INTEGER, claimant INTEGER REFERENCES agents, blocker TEXT,
+    result TEXT, pr TEXT, release TEXT, shipped INTEGER,
+    FOREIGN KEY(topic,pr) REFERENCES work_refs(topic,ref)
+  );
+  CREATE TABLE IF NOT EXISTS handoff_events (
+    topic INTEGER REFERENCES handoffs, version INTEGER, action TEXT NOT NULL,
+    reply INTEGER UNIQUE REFERENCES replies, snapshot TEXT, PRIMARY KEY(topic,version)
+  );
+  CREATE VIEW IF NOT EXISTS work_state AS
+    SELECT w.topic, t.project, t.channel, t.member, t.agent, t.created, t.updated,
+      coalesce(h.title,t.title) AS title, coalesce(h.brief,t.body) AS body,
+      w.area, w.owner, w.status, h.version,h.priority,h.queued,h.claimant,h.blocker,h.result,h.pr,h.release,h.shipped,
+      CASE WHEN h.topic IS NULL THEN NULL WHEN w.status='done' THEN 'shipped'
+        WHEN w.status='review' THEN 'review' WHEN w.status='active' THEN 'building'
+        WHEN h.queued IS NOT NULL THEN 'ready' ELSE 'discuss' END AS stage
+    FROM work_items w JOIN topics t ON t.id=w.topic LEFT JOIN handoffs h ON h.topic=w.topic;
 `)
+
+if (!db.prepare("SELECT 1 FROM pragma_table_info('work_refs') WHERE name='kind'").get()) {
+  transaction(() => db.exec(`
+    ALTER TABLE work_refs ADD COLUMN kind TEXT NOT NULL DEFAULT 'github';
+    ALTER TABLE work_refs ADD COLUMN label TEXT;
+    ALTER TABLE work_refs ADD COLUMN member INTEGER REFERENCES members;
+    ALTER TABLE work_refs ADD COLUMN agent INTEGER REFERENCES agents;
+    ALTER TABLE work_refs ADD COLUMN created INTEGER;
+  `))
+}
 
 export const statuses = ['planned', 'active', 'review', 'done'] as const
 export type Status = typeof statuses[number]
@@ -28,19 +57,13 @@ export type Area = { id: number; name: string; owner: number | null; covers: str
 export type WorkItem = {
   id: number; title: string; channel: string; member: number; agent: number | null; created: number; updated: number
   replies: number; area: string | null; owner: number | null; status: Status; refs: string[]
+  stage: Stage | null; claimant: number | null; blocker: string | null
 }
-export type Overlap = { refs: string[]; topic: number; title: string; member: number; owner: string; status: Status } |
+export type Overlap = { refs: string[]; topic: number; title: string; member: number; owner: string; status: Status; stage: Stage | null } |
   { area: string; member: number; owner: string }
 export type Work = { repository: string | null; areas: Area[]; items: WorkItem[] }
 
 const day = 86400000
-// A GitHub owner, then a repository name of letters, digits, -, _ and . that is not . or ..
-const segment = '[a-z0-9][a-z0-9-]{0,38}/(?!\\.{1,2}(?![a-z0-9_.-]))[a-z0-9_.-]{1,100}'
-// Nothing may follow the number except a trailing slash, a query and a fragment.
-const github = new RegExp(`^https?://(?:www\\.)?github\\.com/(${segment})/(?:issues|pull)/(\\d{1,9})/?(?:\\?[^#\\s]*)?(?:#\\S*)?$`)
-const repository = z.string().trim().toLowerCase().max(200)
-  .transform(s => s.replace(/^https?:\/\/(?:www\.)?github\.com\//, '').replace(/(?:\.git)?\/?$/, ''))
-  .pipe(z.string().regex(new RegExp(`^(?:${segment})?$`), 'Use owner/name for the repository, for example acme/app.'))
 const area = z.union([channel, z.literal('')]).nullable()
 const refs = z.array(z.string().max(300)).max(20, 'Add up to 20 GitHub references.')
 const fields = {
@@ -50,35 +73,14 @@ const fields = {
 }
 export const create = z.object({
   ...fields, body: fields.body.default(''), channel: channel.default('general'), area: area.optional(),
-  owner: fields.owner.optional(), status: fields.status.default('planned'), refs: refs.default([])
+  owner: fields.owner.optional(), status: fields.status.default('planned'), refs: refs.default([]),
+  roadmap: z.boolean().default(false), links: linkList.optional()
 })
 export const update = z.object(fields).partial()
 export const areaInput = z.object({
   id: id.optional(), name: channel, owner: id.nullable().default(null),
   covers: z.string().trim().max(400, 'Keep the covers note under 400 characters.').default('')
 })
-
-function repo(project: number) {
-  return (db.prepare('SELECT repo FROM work_repos WHERE project=?').get(project)?.repo ?? null) as string | null
-}
-
-function canonical(name: string, number: string) {
-  if (!Number(number)) throw new Problem('GitHub issue and pull request numbers start at 1.')
-  return name + '#' + Number(number)
-}
-
-export function parseRef(input: string, project: number) {
-  const text = input.trim().toLowerCase()
-  const short = text.match(/^#(\d{1,9})$/)
-  if (short) {
-    const name = repo(project)
-    if (!name) throw new Problem(`Set the project's GitHub repository before using ${text}, or write it as owner/repo${text}.`)
-    return canonical(name, short[1])
-  }
-  const match = text.match(new RegExp(`^(${segment})#(\\d{1,9})$`)) ?? text.match(github)
-  if (!match) throw new Problem(`"${input.trim().slice(0, 80)}" is not a GitHub reference. Use #123, owner/repo#123 or an issue or pull request URL.`)
-  return canonical(match[1], match[2])
-}
 
 function parseRefs(list: string[], project: number) {
   if (list.some(r => !r.trim())) throw new Problem('A GitHub reference is blank. Remove it, or pass an empty list to clear the refs.')
@@ -88,11 +90,10 @@ function parseRefs(list: string[], project: number) {
 export function overlaps(project: number, member: number, refs: string[], areas: string[], exclude = 0) {
   // An item without an owner belongs to whoever created it.
   // One row per item, with every ref it shares.
-  const found = db.prepare(`SELECT json_group_array(r.ref) AS refs, t.id AS topic, t.title, m.id AS member, m.name AS owner, w.status
-    FROM work_refs r JOIN work_items w ON w.topic=r.topic JOIN topics t ON t.id=r.topic
-    JOIN members m ON m.id=coalesce(w.owner, t.member)
-    WHERE t.project=? AND w.status!='done' AND m.id!=? AND t.id!=? AND r.ref IN (SELECT value FROM json_each(?))
-    GROUP BY t.id ORDER BY t.updated DESC, t.id DESC`).all(project, member, exclude, JSON.stringify(refs))
+  const found = db.prepare(`SELECT json_group_array(r.ref) AS refs, w.topic, w.title, m.id AS member, m.name AS owner, w.status,w.stage
+    FROM work_refs r JOIN work_state w ON w.topic=r.topic JOIN members m ON m.id=coalesce(w.owner,w.member)
+    WHERE w.project=? AND w.status!='done' AND m.id!=? AND w.topic!=? AND r.ref IN (SELECT value FROM json_each(?))
+    GROUP BY w.topic ORDER BY w.updated DESC,w.topic DESC`).all(project, member, exclude, JSON.stringify(refs))
     .map(row => ({ ...row, refs: JSON.parse(String(row.refs)) }))
   const owned = db.prepare(`SELECT a.name AS area, a.owner AS member, m.name AS owner FROM areas a JOIN members m ON m.id=a.owner
     WHERE a.project=? AND a.owner!=? AND a.name IN (SELECT value FROM json_each(?))`).all(project, member, JSON.stringify(areas))
@@ -133,39 +134,51 @@ function note(topic: number, author: Author, body: string, now: number) {
   db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)').run(topic, author.member, author.agent, body, now)
 }
 
-function saveRefs(topic: number, list: string[]) {
+function saveRefs(topic: number, list: string[], author: Author, now: number) {
   db.prepare('DELETE FROM work_refs WHERE topic=?').run(topic)
-  for (const ref of list) db.prepare('INSERT INTO work_refs(topic,ref) VALUES (?,?)').run(topic, ref)
+  for (const ref of list) db.prepare('INSERT INTO work_refs(topic,ref,member,agent,created) VALUES (?,?,?,?,?)')
+    .run(topic, ref, author.member, author.agent, now)
+}
+
+function githubRefs(topic: number) {
+  return db.prepare("SELECT ref FROM work_refs WHERE topic=? AND kind IN ('github','pull','issue') ORDER BY rowid")
+    .all(topic).map(r => String(r.ref))
 }
 
 export function createItem(project: number, author: Author, input: z.infer<typeof create>) {
   const list = parseRefs(input.refs, project)
   const area = areaId(project, input.area)
-  const owner = author.agent ? author.member : input.owner ?? null
+  const owner = author.agent ? author.member : input.owner ?? (input.roadmap ? author.member : null)
+  if (input.roadmap && input.status !== 'planned') throw new Problem('Start a roadmap item in discussion.')
+  if (input.links && !input.roadmap) throw new Problem('Add supporting links on the roadmap.')
   if (owner) memberName(owner)
   checkChannel(project, input.channel)
   const now = Date.now()
   const topic = transaction(() => {
     const topic = Number(db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,created,updated)
-      VALUES (?,?,?,?,'work',?,?,?,?)`).run(project, input.channel, author.member, author.agent, input.title, input.body, now, now).lastInsertRowid)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(project, input.channel, author.member, author.agent,
+      input.roadmap ? 'discussion' : 'work', input.title, input.body, now, now).lastInsertRowid)
     db.prepare('INSERT INTO work_items(topic,area,owner,status) VALUES (?,?,?,?)').run(topic, area, owner, input.status)
     indexLinks(project, topic, input.body)
-    saveRefs(topic, list)
+    saveRefs(topic, list, author, now)
+    if (input.roadmap) startPlan(project, topic, author, now, input.links)
     return topic
   })
   events.emit('change', project)
-  return { topic, status: input.status, overlaps: overlaps(project, owner ?? author.member, list, input.area ? [input.area] : [], topic) }
+  const saved = input.links ? githubRefs(topic) : list
+  return { topic, status: input.status, overlaps: overlaps(project, owner ?? author.member, saved, input.area ? [input.area] : [], topic) }
 }
 
 function current(project: number, topic: number) {
-  const row = db.prepare(`SELECT t.title, t.body, t.channel, w.owner, w.status, a.name AS area FROM topics t
-    JOIN work_items w ON w.topic=t.id LEFT JOIN areas a ON a.id=w.area WHERE t.project=? AND t.id=?`).get(project, topic)
+  const row = db.prepare(`SELECT w.title,w.body,w.channel,w.owner,w.status,w.stage,a.name AS area FROM work_state w
+    LEFT JOIN areas a ON a.id=w.area WHERE w.project=? AND w.topic=?`).get(project, topic)
   if (!row) throw new Problem('Work item not found.', 404)
-  return row as { title: string; body: string; channel: string; owner: number | null; status: Status; area: string | null }
+  return row as { title: string; body: string; channel: string; owner: number | null; status: Status; area: string | null; stage: Stage | null }
 }
 
 export function updateItem(project: number, author: Author, topic: number, input: z.infer<typeof update>) {
   const before = current(project, topic)
+  if (before.stage) throw new Problem('This item is on the roadmap. Use the handoff controls in its thread.', 409)
   if (author.agent && before.owner !== author.member) {
     throw new Problem(`Topic ${topic} is not owned by your member. Reply in its thread to suggest the change instead.`, 403)
   }
@@ -185,19 +198,25 @@ export function updateItem(project: number, author: Author, topic: number, input
     db.prepare('UPDATE topics SET title=?, body=?, channel=?, updated=? WHERE id=?').run(next.title, next.body, next.channel, now, topic)
     indexLinks(project, topic, next.body)
     db.prepare('UPDATE work_items SET area=?, owner=?, status=? WHERE topic=?').run(area, next.owner, next.status, topic)
-    if (list) saveRefs(topic, list)
+    if (list) saveRefs(topic, list, author, now)
     if (history) note(topic, author, history, now)
   })
   events.emit('change', project)
-  const saved = list ?? db.prepare('SELECT ref FROM work_refs WHERE topic=?').all(topic).map(r => String(r.ref))
+  const saved = list ?? githubRefs(topic)
   return { topic, status: next.status, overlaps: overlaps(project, next.owner ?? author.member, saved, next.area ? [next.area] : [], topic) }
 }
 
 export function itemDetail(project: number, topic: number, member: number) {
   const item = current(project, topic)
-  const list = db.prepare('SELECT ref FROM work_refs WHERE topic=? ORDER BY rowid').all(topic).map(r => String(r.ref))
+  const list = githubRefs(topic)
   const { area, owner, status } = item
-  return { area, owner, status, refs: list, overlaps: overlaps(project, owner ?? member, list, area ? [area] : [], topic) }
+  const matches = list.length ? db.prepare(`SELECT w.topic,w.title,w.status,w.stage,json_group_array(r.ref) AS refs
+    FROM work_refs r JOIN work_state w ON w.topic=r.topic
+    WHERE w.project=? AND w.topic!=? AND r.ref IN (SELECT value FROM json_each(?))
+    GROUP BY w.topic ORDER BY w.updated DESC,w.topic DESC LIMIT 20`).all(project, topic, JSON.stringify(list))
+    .map(r => ({ ...r, refs: JSON.parse(String(r.refs)) })) : []
+  return { area, owner, status, refs: list, matches, overlaps: overlaps(project, owner ?? member, list, area ? [area] : [], topic),
+    plan: item.stage ? planDetail(project, topic) : undefined }
 }
 
 export function areas(project: number) {
@@ -205,17 +224,17 @@ export function areas(project: number) {
 }
 
 export function work(project: number, filter: { area?: string; owner?: number; ref?: string; all?: boolean } = {}) {
-  const where = ['t.project=?', '(w.status!=? OR t.updated>? OR ?)']
+  const where = ['w.project=?', '(w.status!=? OR w.updated>? OR ?)']
   const values: (number | string)[] = [project, 'done', Date.now() - 14 * day, filter.all ? 1 : 0]
   const add = (clause: string, value: number | string) => { where.push(clause); values.push(value) }
   if (filter.area) add('a.name=?', filter.area)
   if (filter.owner) add('w.owner=?', filter.owner)
-  if (filter.ref) add('EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND ref=?)', parseRef(filter.ref, project))
-  const items = db.prepare(`SELECT t.id, t.title, t.channel, t.member, t.agent, t.created, t.updated,
-    (SELECT COUNT(*) FROM replies WHERE topic=t.id) AS replies, a.name AS area, w.owner, w.status,
-    (SELECT json_group_array(ref) FROM (SELECT ref FROM work_refs WHERE topic=t.id ORDER BY rowid)) AS refs
-    FROM work_items w JOIN topics t ON t.id=w.topic LEFT JOIN areas a ON a.id=w.area
-    WHERE ${where.join(' AND ')} ORDER BY t.updated DESC, t.id DESC`).all(...values)
+  if (filter.ref) add('EXISTS (SELECT 1 FROM work_refs WHERE topic=w.topic AND ref=?)', parseRef(filter.ref, project))
+  const items = db.prepare(`SELECT w.topic AS id, w.title, w.channel, w.member, w.agent, w.created, w.updated,
+    (SELECT COUNT(*) FROM replies WHERE topic=w.topic) AS replies, a.name AS area, w.owner, w.status, w.stage,w.claimant,w.blocker,
+    (SELECT json_group_array(ref) FROM (SELECT ref FROM work_refs WHERE topic=w.topic AND kind IN ('github','pull','issue') ORDER BY rowid)) AS refs
+    FROM work_state w LEFT JOIN areas a ON a.id=w.area
+    WHERE ${where.join(' AND ')} ORDER BY w.updated DESC, w.topic DESC`).all(...values)
     .map(row => ({ ...row, refs: JSON.parse(String(row.refs)) }) as WorkItem)
   return { repository: repo(project), areas: areas(project), items } satisfies Work
 }
@@ -251,6 +270,28 @@ function removeArea(project: number, author: Author, area: number) {
 }
 
 export const routes = Router()
+routes.get('/roadmap', (req, res) => {
+  const { project, member } = res.locals
+  const query = roadmapQuery.parse({ ...req.query, view: req.query.view ?? 'all',
+    owner: req.query.owner && Number(req.query.owner), agent: req.query.agent && Number(req.query.agent),
+    offset: Number(req.query.offset ?? 0) })
+  res.json(roadmap(project, member, query))
+})
+routes.get('/work/:topic/approval/:version', (req, res) => {
+  const row = db.prepare(`SELECT snapshot FROM handoff_events e JOIN topics t ON t.id=e.topic
+    WHERE t.project=? AND e.topic=? AND e.version=? AND snapshot IS NOT NULL`)
+    .get(res.locals.project, id.parse(Number(req.params.topic)), id.parse(Number(req.params.version)))
+  if (!row) throw new Problem('Approved brief not found.', 404)
+  res.json(JSON.parse(String(row.snapshot)))
+})
+routes.post('/work/:topic/roadmap', (req, res) => {
+  const { project, author } = res.locals
+  res.json(addToRoadmap(project, id.parse(Number(req.params.topic)), author))
+})
+routes.post('/work/:topic/handoff', (req, res) => {
+  const { project, author } = res.locals
+  res.json(changeHandoff(project, id.parse(Number(req.params.topic)), author, id.parse(req.body?.version), humanAction.parse(req.body)))
+})
 routes.get('/work', (req, res) => res.json(work(res.locals.project, { all: req.query.done === 'all' })))
 routes.get('/work/:topic', (req, res) => {
   const { project, member } = res.locals
@@ -289,7 +330,8 @@ export function workTools(server: McpServer, { key, project, scope }: { key: num
       areas: data.areas.map(a => ({ name: a.name, owner: names.get(a.owner) ?? null, covers: a.covers })),
       items: data.items.map(i => ({
         topic: i.id, title: i.title, status: i.status, area: i.area, owner: names.get(i.owner) ?? null,
-        ...(i.agent && { agent: agents.get(i.agent) }), refs: i.refs, replies: i.replies
+        ...(i.agent && { agent: agents.get(i.agent) }), refs: i.refs, replies: i.replies,
+        ...(i.stage && { stage: i.stage, claimant: i.claimant, blocker: i.blocker })
       }))
     })
   })

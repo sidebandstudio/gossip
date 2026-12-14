@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic } from '../model.ts'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
 import { formPath, RequestPanel, requestLabels } from './workflows.tsx'
-import { WorkControls } from './board.tsx'
+import { OverlapNotice, RelatedWork, WorkControls } from './board.tsx'
+import { ApprovedBrief, FeatureChat, FeatureDetail, Promote, type Backlink, type PlanWork } from './roadmap.tsx'
 
 const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
 
@@ -104,8 +105,8 @@ export function linkTitle(row: LinkTarget) {
   return row.kind === 'request' ? '#' + row.id + ' · ' + row.title : row.title
 }
 
-function MessageInput({ base, board, member, draft, change, busy, channel }: {
-  base: string; board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string
+function MessageInput({ base, board, member, draft, change, busy, channel, feature }: {
+  base: string; board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string; feature?: boolean
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
@@ -139,7 +140,9 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
     setQuery(undefined)
     change({ ...draft, text: next, mentions })
     el.focus()
-    requestAnimationFrame(() => el.setSelectionRange(start + before.length, start + before.length + value.length))
+    requestAnimationFrame(() => {
+      if (el.value === next) el.setSelectionRange(start + before.length, start + before.length + value.length)
+    })
   }
   const formatting = [
     { name: 'Bold', Icon: Bold, marker: '**', placeholder: 'bold text' },
@@ -148,7 +151,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
   ]
   const match = text.slice(0, cursor).match(/(?:^|\s)@([^@\s]{0,48})$/)
   const choices = match ? board.members.filter(m => m.id !== member && m.name.toLowerCase().startsWith(match[1].toLowerCase())).slice(0, 5) : []
-  const label = channel ? 'Message #' + channel : 'Write a reply…'
+  const label = channel ? 'Message #' + channel : feature ? 'Discuss this feature…' : 'Write a reply…'
   const list = channel ? 'channel-mentions' : 'reply-mentions'
   function mention(person: Person) {
     const el = field.current!
@@ -158,7 +161,9 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
     change({ ...draft, text: next, mentions: [...new Set([...mentions, person.id])] })
     setCursor(0)
     el.focus()
-    requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = start + person.name.length + 1 })
+    requestAnimationFrame(() => {
+      if (el.value === next) el.selectionStart = el.selectionEnd = start + person.name.length + 1
+    })
   }
   return <>
     <div className="entry">
@@ -180,7 +185,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
       </div>
       {query !== undefined && <div className="link-menu" onKeyDown={e => {
         e.stopPropagation()
-        if (e.key === 'Escape') { setQuery(undefined); field.current?.focus() }
+        if (e.key === 'Escape') { e.preventDefault(); setQuery(undefined); field.current?.focus() }
         if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
           e.preventDefault()
           e.currentTarget.querySelector('button')?.click()
@@ -204,7 +209,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
           <Avatar label={m.name}/>{m.name}
         </button>)}
       </div>}
-      <textarea hidden={preview} ref={field} name="body" required rows={channel ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
+      <textarea hidden={preview} ref={field} name="body" required rows={channel || feature ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
         aria-label={label} placeholder={label} aria-autocomplete="list" aria-controls={choices.length ? list : undefined}
         aria-activedescendant={choices[highlight] ? list + choices[highlight].id : undefined}
         onChange={e => {
@@ -222,7 +227,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel }: {
             return
           }
           if (!choices.length || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return
-          if (e.key === 'Escape') setCursor(0)
+          if (e.key === 'Escape') { e.preventDefault(); setCursor(0) }
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
             setHighlight((highlight + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length)
@@ -444,27 +449,36 @@ function QuickReactions({ wall, ...props }: ReactionTarget & { wall: boolean }) 
   </div>
 }
 
-export function Thread({ base, board, id, member, live, back, backLabel, edit, startRequest, inbox, posters, focusReply }: {
+export function Thread({ base, board, id, member, live, back, backLabel, edit, startRequest, inbox, posters, focusReply, planning, openFeature }: {
+  planning: boolean; openFeature: (id: number) => void
   posters: boolean; focusReply: boolean
   base: string; board: Board; id: number; member: number; live: number; inbox: boolean
   back: () => void; backLabel: string; edit: () => void; startRequest: (workflow: number) => void
 }) {
   const [draft, setDraft, clear, busy, setBusy] = useDraft(member + base + '/threads/' + id, empty)
-  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; replies: Reply[]; reactions: Reaction[]; backlinks: (Reference & { reply: number; excerpt?: string })[] }>()
+  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; backlinks: Backlink[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
+  const [anchor, setAnchor] = useState(location.hash)
+  const [activity, setActivity] = useState<boolean>()
+  const [writing, setWriting] = useState(false)
   const loaded = !!thread
   useEffect(() => {
+    function jump() { setAnchor(location.hash); setActivity(undefined) }
+    window.addEventListener('hashchange', jump)
+    return () => window.removeEventListener('hashchange', jump)
+  }, [])
+  useEffect(() => {
     if (!loaded) return
-    const target = document.getElementById(location.hash.slice(1))
+    const target = document.getElementById(anchor.slice(1))
     if (target?.classList.contains('reply')) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'center' })
     } else if (focusReply) {
       composer.current?.querySelector('textarea')?.focus()
     }
-  }, [loaded, focusReply])
+  }, [loaded, focusReply, anchor])
   async function copyLink(reply: number) {
     const link = new URL(location.href)
     link.hash = reply ? 'reply-' + reply : ''
@@ -481,11 +495,12 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       return
     }
     setError('')
+    setActivity(false)
     setDraft({ ...draft, text })
     requestAnimationFrame(() => {
       const field = composer.current?.querySelector('textarea')
       field?.focus()
-      field?.setSelectionRange(text.length, text.length)
+      if (field?.value === text) field.setSelectionRange(text.length, text.length)
       if (field) field.scrollTop = field.scrollHeight
     })
   }
@@ -519,18 +534,33 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   }
   const byReply = Object.groupBy(thread?.reactions ?? [], r => r.reply)
   function reactionBar(reply: number, message: Author & { body: string }) {
-    return <div className="reactions">
+    const bar = <div className="reactions">
       <ReactionButtons base={base} board={board} topic={id} member={member} reply={reply} list={byReply[reply]}
         kinds={!reply && entry ? allReactions : reactions}
         fail={setError} refresh={() => setRetry(r => r + 1)}/>
       {message.body && !(reply === 0 && thread?.item.kind === 'document') && <button type="button" disabled={busy}
-        onClick={() => quote(board.agents.find(a => a.id === message.agent)?.name || board.members.find(m => m.id === message.member)?.name || 'Member', message.body)}>
+        onClick={e => {
+          const menu = e.currentTarget.closest('details')
+          if (menu) menu.open = false
+          quote(board.agents.find(a => a.id === message.agent)?.name || board.members.find(m => m.id === message.member)?.name || 'Member', message.body)
+        }}>
         <Quote/>Quote</button>}
       {!!reply && <button type="button" title="Copy reply link" aria-label={copied === reply ? 'Copied' : 'Copy reply link'}
         onClick={() => void copyLink(reply)}>{copied === reply ? <Check/> : <Link2/>}</button>}
     </div>
+    if (!planning) return bar
+    return <details className="rm-tools">
+      <summary aria-label={reply ? 'Message actions' : 'Feature actions'} title={reply ? 'Message actions' : 'Feature actions'}>
+        {byReply[reply]?.length ? <><SmilePlus/>{byReply[reply].length}</> : <MoreHorizontal/>}
+      </summary>
+      {bar}
+    </details>
   }
   const item = thread?.item
+  const work = thread?.work
+  const plan = work?.plan
+  const original = plan && (plan.body !== item?.body || plan.title !== item?.title && item?.title !== 'Message')
+  const refresh = () => setRetry(r => r + 1)
   const entry = item && posterCase(item, board.posterChannels.includes(item.channel))
   const poster = posters && entry
   const passages = useMemo(() => {
@@ -557,24 +587,57 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     seen()
     return () => document.removeEventListener('visibilitychange', seen)
   }, [base, id, updated, last])
-  return <article className={poster ? 'wall-thread' : undefined}>
-    <div className="back">
-      <button onClick={back} aria-label={backLabel}><ArrowLeft/>Back</button>
-      {item && <button className="push" aria-pressed={item.following} disabled={busy}
-        title={item.following ? 'Stop following this thread' : 'Keep this thread in your inbox without waking agents'}
-        onClick={async () => {
-          setBusy(true)
-          try {
-            await request(base + '/follow', { topic: id, following: !item.following })
-            setRetry(r => r + 1)
-          } catch (e) { setError((e as Error).message) }
-          setBusy(false)
-        }}>{item.following ? <><BellRing/>Following</> : <><Bell/>Follow</>}</button>}
-      <button aria-live="polite" onClick={() => void copyLink(0)}>{copied === 0 ? <Check/> : <Link2/>}{copied === 0 ? 'Copied' : 'Copy link'}</button>
-    </div>
+  const follow = item && <button className="push" aria-label={item.following ? 'Following' : 'Follow'} aria-pressed={item.following} disabled={busy}
+    title={item.following ? 'Stop following this thread' : 'Keep this thread in your inbox without waking agents'}
+    onClick={async () => {
+      setBusy(true)
+      try {
+        await request(base + '/follow', { topic: id, following: !item.following })
+        setRetry(r => r + 1)
+      } catch (e) { setError((e as Error).message) }
+      setBusy(false)
+    }}>{item.following ? <><BellRing/>{!planning && 'Following'}</> : <><Bell/>{!planning && 'Follow'}</>}</button>
+  const replyForm = <form ref={composer} className={planning ? 'rm-compose' + (writing ? ' writing' : '') : 'reply'}
+    onFocus={planning ? () => setWriting(true) : undefined} onKeyDown={sendShortcut} onSubmit={e => {
+    e.preventDefault()
+    if (busy || !draft.text.trim()) return
+    const data = new FormData(e.currentTarget)
+    const loopIn = [...new Set([...draft.mentions, ...data.getAll('loopIn').map(Number)])]
+    void send({ body: draft.text, loopIn }, e.currentTarget)
+  }}>
+    <MessageInput feature={planning} base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy}/>
+    <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => setDraft({ ...draft, copies })}/>
+    <button type="submit" className="primary push" aria-label={planning ? 'Send message' : undefined} title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || !draft.text.trim()}><Send/>{!planning && (busy ? 'Saving…' : 'Reply')}</button>
+  </form>
+  const source = item && original && <details className="plan-original">
+    <summary>Original post</summary>
+    <Byline author={item} board={board} time={item.created}/>
+    {item.title !== 'Message' && <b>{item.title}</b>}
+    <PostBody body={item.body}/>
+  </details>
+  const notices = <>
     {loadError && <p className="error" role="alert">{loadError} <button onClick={() => setRetry(r => r + 1)}>Retry</button></p>}
     {!item && !loadError && <p role="status">Loading discussion…</p>}
     {error && <p className="error">{error}</p>}
+  </>
+  if (planning) return <>
+    {notices}
+    {thread && (work && item ? <FeatureDetail base={base} board={board} member={member} open={openFeature}
+      work={work} backlinks={thread.backlinks} refresh={refresh} warnings={<OverlapNotice overlaps={work.overlaps}/>}
+      follow={<>{follow}{reactionBar(0, item.body ? item : { ...item, body: item.title })}</>}>
+      {source || (item.member !== work.plan.owner && !item.agent &&
+        <small>Discussion started by {board.members.find(m => m.id === item.member)?.name} in #{item.channel}</small>)}
+      <FeatureChat key={anchor} topic={id} base={base} board={board} replies={thread.replies} actions={reactionBar}
+        selected={activity} setActivity={setActivity}>{replyForm}</FeatureChat>
+    </FeatureDetail> : <h2 id="rm-title">Feature unavailable</h2>)}
+  </>
+  return <article className={poster ? 'wall-thread' : undefined}>
+    <div className="back">
+      <button onClick={back} aria-label={backLabel}><ArrowLeft/>Back</button>
+      {follow}
+      <button aria-live="polite" onClick={() => void copyLink(0)}>{copied === 0 ? <Check/> : <Link2/>}{copied === 0 ? 'Copied' : 'Copy link'}</button>
+    </div>
+    {notices}
     {item && <>
       <Meta detail item={item} board={board} member={member}/>
       {inbox && item.loopIn.includes(member) && item.recipient !== member &&
@@ -585,9 +648,16 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
           } catch (e) { setError((e as Error).message) }
         }}>Dismiss inbox copy</button>}
       {poster ? <Suspense fallback={<h1>{item.title}</h1>}><Poster item={item} entry={poster} board={board}/></Suspense>
-        : <h1>{item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title}</h1>}
-      <Byline author={item} board={board} time={item.created}/>
-      {item.kind === 'work' && <WorkControls base={base} board={board} id={id} version={live}/>}
+        : <h1>{plan?.title ?? (item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title)}</h1>}
+      {!original && <Byline author={item} board={board} time={item.created}/>}
+      {work && plan ? <>
+        <button className="feature-back" onClick={() => openFeature(id)}><Link2/>Open on roadmap</button>
+        {plan.body && <PostBody body={plan.body}/>}
+        <small>{plan.ownerName} · {plan.blocker ? 'Blocked · ' + plan.blocker : plan.stage}</small>
+        <RelatedWork base={base} detail={work}/>
+        {source}
+      </> : item.kind === 'work' ? <WorkControls base={base} board={board} id={id} version={live} member={member} openFeature={openFeature}/>
+        : item.kind === 'discussion' && !poster && <Promote base={base} topic={id} open={openFeature}/>}
       {thread?.request ? <RequestPanel key={item.state} base={base} board={board} member={member}
         item={item} detail={thread.request} start={startRequest}/>
         : item.kind === 'document' ? <>
@@ -603,12 +673,12 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         </div>
         <DocumentBody body={item.body} notes={notes}
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
-      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !poster && item.body && <PostBody body={item.body}/>}
+      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body}/>}
       {reactionBar(0, item.body ? item : { ...item, body: item.title })}
       {!!thread?.backlinks.length && <details className="backlinks" open>
         <summary>Linked from · {thread.backlinks.length}</summary>
         {thread.backlinks.map(link => <a key={link.id}
-          href={'?project=' + base.split('/').at(-1) + '&topic=' + link.id + (link.reply ? '#reply-' + link.reply : '')}>
+          href={'?project=' + base.split('/').at(-1) + (link.onRoadmap ? '&view=roadmap' : '') + '&topic=' + link.id + (link.reply ? '#reply-' + link.reply : '')}>
           <Link2/><span>{link.excerpt ? <PostPreview body={link.excerpt}/> : link.title}</span><small>#{link.channel}</small>
         </a>)}
       </details>}
@@ -625,25 +695,17 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       {questionAction(item, member) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
       {thread?.replies.map(r => {
         const passage = byId.get(r.id)
-        return <div className="reply" id={'reply-' + r.id} tabIndex={-1} key={r.id}>
+        return <div className={r.action ? 'reply plan-event' : 'reply'} id={'reply-' + r.id} tabIndex={-1} key={r.id}>
+          {r.action && <small className="plan-version">Handoff · v{r.version}</small>}
           <Byline author={r} board={board} time={r.created}/>
           <PostBody body={r.body}/>
+          {r.approval && <ApprovedBrief path={base + '/work/' + id + '/approval/' + r.version}/>}
           {passage && passage.version !== item.version &&
             <OriginalContext path={base + '/documents/' + id} version={passage.version} line={passage.line}/>}
           {reactionBar(r.id, r)}
         </div>
       })}
-      <form ref={composer} className="reply" onKeyDown={sendShortcut} onSubmit={e => {
-        e.preventDefault()
-        if (busy || !draft.text.trim()) return
-        const data = new FormData(e.currentTarget)
-        const loopIn = [...new Set([...draft.mentions, ...data.getAll('loopIn').map(Number)])]
-        void send({ body: draft.text, loopIn }, e.currentTarget)
-      }}>
-        <MessageInput base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy}/>
-        <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => setDraft({ ...draft, copies })}/>
-        <button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || !draft.text.trim()}><Send/>{busy ? 'Saving…' : 'Reply'}</button>
-      </form>
+      {replyForm}
     </>}
   </article>
 }

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
 import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
@@ -8,6 +8,7 @@ import { RunnerSettings } from './runner.tsx'
 import { Editor } from './documents.tsx'
 import { Avatar, Compose, linkTitle, MessageBox, Row, Thread, type LinkTarget } from './discussion.tsx'
 import { Areas, NewWork, WorkBoard } from './board.tsx'
+import { Roadmap } from './roadmap.tsx'
 import illustration from './conversation.svg'
 import '@fontsource-variable/ibm-plex-sans'
 import './style.css'
@@ -38,6 +39,7 @@ function Modal({ close, children }: { close: () => void; children: ReactNode }) 
 const views = {
   all: { label: 'Home', Icon: House },
   board: { label: 'Board', Icon: SquareKanban },
+  roadmap: { label: 'Roadmap', Icon: MapIcon },
   workflows: { label: 'Workflows', Icon: Flow },
   documents: { label: 'Documents', Icon: FileText },
   inbox: { label: 'Inbox', Icon: Inbox },
@@ -192,7 +194,7 @@ function Workspace({ account }: { account: Account }) {
   useEffect(() => {
     if (expired) return
     let active = true
-    const params = new URLSearchParams({ view: view === 'board' ? 'all' : view, q: search })
+    const params = new URLSearchParams({ view: view === 'board' || view === 'roadmap' ? 'all' : view, q: search })
     if (before) params.set('before', before)
     if (view === 'workflows') params.set('requests', requestFilter)
     if (channel) params.set('channel', channel)
@@ -258,6 +260,12 @@ function Workspace({ account }: { account: Account }) {
     if (id === topic) return
     history.pushState(null, '')
     setReplyTo(reply ? id : 0)
+    setTopic(id)
+  }
+  function openFeature(id: number) {
+    if (!id || planning && topic === -1) return setTopic(id)
+    history.pushState(null, '')
+    if (!planning) navigate('roadmap')
     setTopic(id)
   }
   function changeSearch(value: string) {
@@ -388,14 +396,16 @@ function Workspace({ account }: { account: Account }) {
       setVersion(v => v + 1)
     }}>Reconnect</button>
   </div>
+  const planning = view === 'roadmap' && !search
   const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
+    planning={planning} openFeature={openFeature}
     inbox={view === 'inbox'} key={topic} base={base} id={topic} board={board}
     live={version} member={user.id} edit={() => setDialog('edit')} startRequest={startRequest}
     back={() => setTopic(0)} backLabel={view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
   const forms = view === 'workflows'
-  const split = !!detail && !forms && !posters && view !== 'documents' && view !== 'board' && !search
+  const split = !!detail && !planning && !forms && !posters && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search
-  return <div className={'shell' + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
+  return <div className={'shell' + (planning ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
       <Brand/>
@@ -410,7 +420,7 @@ function Workspace({ account }: { account: Account }) {
           <option value="new">+ New project</option>
         </select>
       </div>
-      {(['all', 'board', 'inbox', 'questions', 'decisions', 'documents', 'workflows'] as const).map(key => {
+      {(['all', 'roadmap', 'board', 'inbox', 'questions', 'decisions', 'documents', 'workflows'] as const).map(key => {
         const { Icon, label } = views[key]
         return <button key={key} className={view === key && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
@@ -485,15 +495,16 @@ function Workspace({ account }: { account: Account }) {
           </div>}
         </div>
         {forms ? <button disabled={!board} className="primary" aria-label="New workflow" onClick={() => editWorkflow()}><Plus/><span>New<span className="flow-wide"> workflow</span></span></button>
+          : planning ? <button disabled={!board} className="primary" onClick={() => openFeature(-1)}><Plus/>New idea</button>
           : work ? <button disabled={!board} className="primary" onClick={() => setDialog('work')}><Plus/>New work item</button>
           : <button disabled={!board} className="primary" onClick={() => compose(newKind)}><Plus/>{view === 'documents' ? 'New document' : 'New post'}</button>}
       </header>
-      {!dialog && !split && sessionNotice}
+      {!dialog && !split && !(planning && topic) && sessionNotice}
       {offline && !expired && <div className="notice">Reconnecting to live updates…</div>}
       {error && !dialog && <div className="error">{error}</div>}
       {loadError && <div className="error" role="alert">{loadError} <button onClick={() => setVersion(v => v + 1)}>Retry</button></div>}
-      {detail && !split ? <div className="content">{detail}</div> : <>
-          <div className="feedtitle">
+      {detail && !split && !planning ? <div className="content">{detail}</div> : <>
+          {!planning && <div className="feedtitle">
             <h1>{search ? 'Search results' : channel ? '# ' + channel : views[view].label}</h1>
             {channel && !search && <div className="inline">
               {wall && <button className="poster-help" aria-label="How to create a poster"
@@ -503,7 +514,7 @@ function Workspace({ account }: { account: Account }) {
             </div>}
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
-          </div>
+          </div>}
           {channel && <div className="tabs">
             {wall && <button aria-pressed={posters} onClick={() => navigate('all', channel)}>Posters</button>}
             <button aria-pressed={view === 'all' && !posters} onClick={() => navigate('all', channel, wall)}>Messages</button>
@@ -518,11 +529,13 @@ function Workspace({ account }: { account: Account }) {
             {loading && !board && <p role="status">Loading workspace…</p>}
             {board && work && <WorkBoard base={base} board={board} version={version} open={openThread}
               create={() => setDialog('work')} manage={() => setDialog('areas')}/>}
+            {board && planning && <Roadmap base={base} board={board} member={user.id} version={version} topic={topic}
+              open={openFeature} notice={sessionNotice}>{detail}</Roadmap>}
             {board && forms && <Workflows base={base} board={board} member={user.id} filter={requestFilter} before={!!before} search={search}
               select={filter => { setPages([]); setRequestFilter(filter) }} create={() => editWorkflow()}
               open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
               start={startRequest}/>}
-            {board && !work && !forms && <>
+            {board && !work && !forms && !planning && <>
               {clean && (!!board.home?.length || !!blocked.length) && <>
                 <details className="focus-list" open>
                   <summary>For you <small>{user.name}</small></summary>
@@ -530,9 +543,10 @@ function Workspace({ account }: { account: Account }) {
                     <Bot className="blocked"/><span>{a.name} · {a.task}</span><small className="blocked">Blocked</small>
                   </button>)}
                   {board.home?.map(row => {
-                    const Icon = row.action === 'Accepted' ? Lightbulb : row.action.startsWith('Assigned') ? SquareKanban :
+                    const Icon = row.onRoadmap ? MapIcon :
+                      row.action === 'Accepted' ? Lightbulb : row.action.startsWith('Assigned') ? SquareKanban :
                       ['Review request', 'Queued', 'In progress'].includes(row.action) ? Flow : CircleHelp
-                    return <button key={row.topic} onClick={() => openThread(row.topic)} aria-current={topic === row.topic || undefined}>
+                    return <button key={row.topic} onClick={() => row.onRoadmap ? openFeature(row.topic) : openThread(row.topic)} aria-current={topic === row.topic || undefined}>
                       <Icon/><span>{row.title}</span>
                       <small>{row.unread && <i aria-label="Unread" role="img"/>}{row.action}</small>
                     </button>
@@ -553,7 +567,7 @@ function Workspace({ account }: { account: Account }) {
                 {!search && !before && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
               </section>}
             </>}
-            {board && !work && !chat && <div className="pager">
+            {board && !work && !chat && !planning && <div className="pager">
                 {before && <button onClick={() => setPages(pages.slice(0, -1))}>Newer</button>}
                 {board.topics.length === 40 && <button className="push" onClick={older}>Older</button>}
             </div>}

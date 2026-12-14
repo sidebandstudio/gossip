@@ -11,7 +11,7 @@ import { guide, guideRevision, history, latest, revise, revision } from './docum
 import { origin } from './links.ts'
 import { mcp } from './mcp.ts'
 import { requestDetail, routes as workflowRoutes, runner, workflows } from './workflows.ts'
-import { routes as work } from './work.ts'
+import { areas, itemDetail, routes as work } from './work.ts'
 
 const port = Number(process.env.PORT || 4310)
 const dev = process.argv.includes('--dev')
@@ -137,15 +137,17 @@ api.get('/links', (req, res) => {
   const forms = req.query.forms === '1' && query ? db.prepare(`SELECT id,name AS title,'workflow' AS kind,channel
     FROM workflows WHERE project=? AND paused=0 AND instr(lower(name),lower(?))
     ORDER BY name=? DESC,name LIMIT 3`).all(project, query, query) : []
-  const threads = db.prepare(`SELECT id,title,kind,channel FROM topics WHERE project=? AND instr(lower(title),lower(?))
-    ORDER BY updated DESC,id DESC LIMIT ?`).all(project, query, 10 - forms.length)
+  const threads = db.prepare(`SELECT t.id,coalesce(h.title,t.title) AS title,t.kind,t.channel FROM topics t
+    LEFT JOIN handoffs h ON h.topic=t.id WHERE t.project=? AND instr(lower(coalesce(h.title,t.title)),lower(?))
+    ORDER BY t.updated DESC,t.id DESC LIMIT ?`).all(project, query, 10 - forms.length)
   res.json([...forms, ...threads])
 })
 api.get('/threads/:topic', (req, res) => {
   const topic = id.parse(Number(req.params.topic))
   const thread = read(res.locals.project, topic, res.locals.member)
   const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
-  res.json({ ...thread, request, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+  const work = thread.item.onRoadmap ? { ...itemDetail(res.locals.project, topic, res.locals.member), areas: areas(res.locals.project) } : undefined
+  res.json({ ...thread, request, work, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
 })
 api.post('/reactions', (req, res) => {
   const { project, member } = res.locals

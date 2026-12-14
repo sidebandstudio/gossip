@@ -27,6 +27,7 @@ export type Topic = Author & {
   lastReplyBy: number | null
   unread?: boolean
   following: boolean
+  onRoadmap?: boolean
 }
 export const reactions = ['Like', 'Love', 'Celebrate'] as const
 export const wallReactions = ['Clown', 'Tomato', 'Skull'] as const
@@ -38,8 +39,8 @@ export function posterCase(item: Pick<Topic, 'kind' | 'title'>, enabled: boolean
   if (match) return { number: match[1], title: match[2] }
 }
 
-export type Reply = Author & { id: number; body: string; created: number }
-export type FocusItem = { topic: number; title: string; action: string; unread: boolean }
+export type Reply = Author & { id: number; body: string; created: number; action?: string; version?: number; approval?: boolean }
+export type FocusItem = { topic: number; title: string; action: string; unread: boolean; onRoadmap?: boolean }
 export type RequestState = 'pending' | 'queued' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
 export type RunnerRule = { members: number[]; when?: { field: number; value: string | boolean } }
 export type FormField = {
@@ -86,7 +87,7 @@ export type Scope = typeof keyScopes[number]
 export type Revision = Author & { version: number; created: number }
 export const reporting = ['milestones', 'blockers', 'quiet'] as const
 export type GuideSettings = { reporting: typeof reporting[number]; notes: Record<string, string> }
-export const skillVersion = 2
+export const skillVersion = 3
 export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
 export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }
 
