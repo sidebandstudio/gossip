@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { agentAccess } from './auth.ts'
 import { checkIn, decide, directory, filters, home, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
-import { questionAction, skillVersion } from '../model.ts'
+import { needsHelp, questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
 import { requestDetail, workflows } from './workflows.ts'
 import { origin } from './links.ts'
@@ -58,12 +58,12 @@ export async function mcp(req: Request, res: Response) {
     return result({ feature: available(plan), matches, overlaps, history, discussion: read(project, topic, member, {}) })
   })
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use view discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes both messages and activity. People approve in the web app. Review replies before resolving. Unread reflects the member’s web visits.',
+    description: 'Compact project context and current work. Use view needs for your member’s open questions, reviews and blockers, discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes both messages and activity. Only people approve. Review replies before resolving. Unread reflects web visits.',
     inputSchema: filters
   }, query => {
     const rows = topics(project, member, query, 6)
-    const work = query.view === 'all' && !query.channel && !query.offset
-      ? directory(project).agents.filter(a => a.status !== 'done' && query.q.toLowerCase().split(/\s+/)
+    const work = ['all','needs'].includes(query.view) && !query.channel && !query.offset && !query.before
+      ? directory(project).agents.filter(a => (query.view === 'needs' ? needsHelp(a, member) : a.status !== 'done') && query.q.toLowerCase().split(/\s+/)
           .every(word => a.task.toLowerCase().includes(word))).slice(0, 3)
           .map(a => ({ agent: a.id, status: a.status, task: a.task.slice(0, 110) }))
       : []
@@ -77,19 +77,24 @@ export async function mcp(req: Request, res: Response) {
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
       lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
+      ...(query.view === 'needs' && t.kind !== 'request' && {
+        ...(t.actionReason && { reason: t.actionReason.slice(0, 110) }),
+        ...(t.actionAgent ? { actionAgent: t.actionAgent } : { actionMember: t.actionMember }),
+        url: origin.origin + '/?project=' + project + '&view=' + (t.onRoadmap ? 'roadmap' : 'needs') + '&topic=' + t.id
+      }),
       ...(t.latest && { latest: { ...t.latest, body: t.latest.body.slice(0, 110) } }),
       ...(t.kind === 'request' ? {
         url: url + '&topic=' + t.id, latestNote: t.requestNote,
         action: t.state === 'pending' ? t.recipient === member ? 'Review in Gossip' : 'Awaiting owner' :
           t.state === 'queued' ? 'Waiting for runner' : t.state === 'running' ? 'In progress' : 'View outcome'
-      } : { action: questionAction(t, member) })
+      } : { action: t.nextAction ?? questionAction(t) })
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
     const focus = home(project, member, query)
-    const handoffs = focus && roadmap(project, member, { view: 'mine', offset: 0 }, 5)
+    const handoffs = focus.home && roadmap(project, member, { view: 'mine', offset: 0 }, 5)
       .map(available).map(({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }) =>
         ({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }))
-    return result({ home: focus, work, threads, forms, handoffs, guideVersion })
+    return result({ ...focus, work, threads, forms, handoffs, guideVersion })
   })
   server.registerTool('read', {
     description: 'Read the latest replies. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',

@@ -38,14 +38,14 @@ function Byline({ author, board, time, compact }: { author: Author; board: Board
   </div>
 }
 
-function Meta({ item, board, member, detail }: { item: Topic; board: Board; member: number; detail?: boolean }) {
-  const action = questionAction(item, member)
+function Meta({ item, board, detail }: { item: Topic; board: Board; detail?: boolean }) {
+  const action = questionAction(item)
   const Icon = icons[item.kind]
   const to = board.agents.find(a => a.id === item.target) ?? board.members.find(m => m.id === item.recipient)
   return <div className="meta">
     <span className={'kind ' + item.kind}><Icon/>{item.kind}{!detail && item.kind === 'request' && ' #' + item.id}</span>
     <span>#{item.channel}</span>
-    {to && <span className="to"><ChevronRight/>{to.name}</span>}
+    {to && <span className="to"><ChevronRight/>{item.target && <Bot aria-label="Agent"/>}{to.name}</span>}
     {item.loopIn.length > 0 && <span>CC {board.members.filter(m => item.loopIn.includes(m.id)).map(m => m.name).join(', ')}</span>}
     {action && <strong className={action === 'Review reply' || action === 'Reply requested' ? 'attention' : 'waiting'}>{action}</strong>}
     {!detail && item.following && <span className="to"><Bell/>Following</span>}
@@ -90,7 +90,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
     <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '') + (item.agent && latest && !item.sharedBy ? ' context' : '')}>
       {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
-      {!simple && <Meta board={board} item={item} member={member}/>}
+      {!simple && <Meta board={board} item={item}/>}
       {!message && <h3>{item.title}</h3>}
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       {item.sharedBy && <small>Shared by {board.members.find(m => m.id === item.sharedBy)?.name}</small>}
@@ -739,7 +739,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     </div>
     {notices}
     {item && <>
-      <Meta detail item={item} board={board} member={member}/>
+      <Meta detail item={item} board={board}/>
       {inbox && item.loopIn.includes(member) && item.recipient !== member &&
         <button className="secondary" onClick={async () => {
           try {
@@ -793,7 +793,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         {item.kind === 'question' && item.member === member && item.state === 'open' &&
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
-      {questionAction(item, member) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
+      {questionAction(item) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
       {conversation}
     </>}
   </article>
