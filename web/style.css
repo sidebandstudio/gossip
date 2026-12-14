@@ -283,6 +283,37 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .tabs button:focus-visible { outline-offset: -2px }
 .tabs svg { width: 16px; height: 16px }
 .tabs button[aria-pressed=true] { color: var(--text); border-color: var(--accent) }
+.news-dot { width: 7px; height: 7px; background: var(--accent); border-radius: 50%; margin-left: 2px }
+.news { max-width: 860px; margin: 11px auto; container-type: inline-size }
+.news-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 21px }
+.news-head .search { width: min(40%,220px); margin: 0; background: var(--panel) }
+.news button { padding: 6px 0; font-size: 13px; gap: 5px; color: #ffae8a }
+.news button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px }
+.news button svg { width: 15px; height: 15px }
+.news-head button { color: var(--muted) }
+.news .secondary { padding: 9px 14px; color: var(--text) }
+.news h3 { display: flex; align-items: center; gap: 10px; margin: 16px 0 }
+.news h3::after { content: ''; height: 1px; flex: 1; background: var(--line) }
+.news time { font-size: 14px; font-weight: 560; color: #d6dad6; letter-spacing: 0 }
+.news h3 small { color: #ffb79b; background: #ff693d1a; border-radius: 5px; padding: 2px 6px; font-weight: 540; letter-spacing: 0 }
+.news .empty h3 { display: block }
+.news-item { display: grid; grid-template-columns: 34px 1fr; gap: 14px; padding: 9px 0 15px; position: relative }
+.news-item:not(:last-child)::before { content: ''; position: absolute; left: 16px; top: 48px; bottom: -3px; width: 1px; background: var(--line) }
+.news-item > svg { background: var(--control); color: #c1cbc3; border-radius: 10px; width: 34px; height: 34px; padding: 8px }
+.news-item:has(img) > svg { color: #ffae8a; background: #ff693d21 }
+.news-item h4 { font-size: 17px; font-weight: 600; letter-spacing: -.02em; margin: 4px 0 5px }
+.news-item p { max-width: 73ch; color: #bec4bf; line-height: 1.5 }
+.news-item img { float: right; width: 23%; margin: 0 2% 4px 16px }
+@container (max-width: 540px) {
+  .news-head { flex-direction: column; align-items: stretch; gap: 6px }
+  .news-head .search { width: 100% }
+  .news-item { gap: 10px }
+  .news-item img { display: none }
+  .news button { min-height: 39px }
+}
+@container (min-width: 330px) and (max-width: 540px) {
+  .news-head > div { padding-right: 90px; background: url('./conversation.svg') no-repeat right center / 80px }
+}
 .download { display: inline-flex; align-items: center; gap: 8px; font-weight: 550; width: fit-content }
 .download, .markdown a { color: #89cafa }
 .edit { margin: 14px 0 }
