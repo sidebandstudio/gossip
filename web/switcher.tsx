@@ -60,7 +60,8 @@ export function Switcher({ shortcut, base, search, change, board, member, channe
   }, [])
 
   useEffect(() => {
-    if (!active || filter || !board) return setResult(undefined)
+    if (!active) return setResult(undefined)
+    if (filter || !board) return
     let current = true
     const timer = setTimeout(() => {
       request<LinkTarget[]>(base + '/links?forms=1&q=' + encodeURIComponent(text.slice(0, 140))).then(items => {
