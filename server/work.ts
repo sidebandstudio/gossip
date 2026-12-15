@@ -37,7 +37,7 @@ db.exec(`
         WHEN r.agent IS NULL OR s.member IS NOT NULL THEN 0
         WHEN t.kind='question' AND t.agent IS NULL AND t.target=r.agent THEN 0 ELSE 1 END AS activity,
       CASE WHEN t.kind='question' AND t.agent IS NOT NULL AND r.agent!=t.agent AND e.action IS NULL AND NOT r.automatic
-        AND (r.agent=t.target OR (t.target IS NULL AND r.member=t.recipient AND t.member!=t.recipient))
+        AND r.agent=t.target
         THEN 1 ELSE 0 END AS agentResponse
     FROM replies r JOIN topics t ON t.id=r.topic
     LEFT JOIN handoff_events e ON e.reply=r.id

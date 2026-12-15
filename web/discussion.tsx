@@ -112,10 +112,11 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       {item.matchStep ? <div className="latest-reply matched"><span className="hit"><History/>Activity</span><span>{item.matchStep.note}</span></div>
         : item.requestNote && item.state !== 'running' && <span className="flow-update">{item.requestNote}</span>}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}>
-        {item.match || item.matchStep ? <>View match<ChevronRight/></> : item.agentReply ? <><Bot/>View agent reply</> : <>
+        {item.match || item.matchStep ? <>View match<ChevronRight/></> : <>
           {review ? <><Workflow/>Review request</> : <MessageCircle/>}
           {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
-          {item.replies > 0 && <Time value={item.updated}/>}
+          {item.replies > 0 && <>{item.lastReplyAgent ? <><Bot aria-label="Agent"/>{board.agents.find(a => a.id === item.lastReplyAgent)?.name}</>
+            : board.members.find(m => m.id === item.lastReplyBy)?.name}<Time value={item.updated}/></>}
         </>}
         <span className="sr-only"> Open thread: {subject}{author && ' by ' + author.name}</span>
       </button>
