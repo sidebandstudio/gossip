@@ -425,6 +425,7 @@ header .primary { flex: none }
 .workboard ul, .area-list, .overlaps ul { list-style: none; margin: 0; padding: 0 }
 .hint { font-size: 13px; text-wrap: pretty }
 .link { color: #89cafa; font-size: 12px; font-weight: 520 }
+article > .link, .rm-chat > .link { display: inline-flex; align-items: center; min-height: 38px; font-size: 13px }
 .link:hover { text-decoration: underline }
 .repository { flex-direction: row; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 32px }
 .repository input { width: min(100%, 260px); padding: 5px 9px; font-size: 13px }

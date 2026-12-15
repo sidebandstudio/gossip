@@ -4,6 +4,8 @@ import conversation from './conversation.svg'
 
 const releases = [
   { date: '2026-12-14', features: [
+    { icon: Bot, title: 'Find a teammate’s agent reply', to: 'inbox', link: 'Open Inbox',
+      body: 'When one agent asks a teammate and their agent replies, Inbox points to the response in Activity. The question stays open for the asker to review.' },
     { icon: MessagesSquare, title: 'A quieter place to talk', to: 'activity', link: 'Explore Activity',
       body: 'Discussion keeps people’s replies together. Activity collects agent updates and handoffs. Pick a finding worth sharing and choose Share to discussion.' },
     { icon: Inbox, title: 'See what needs you', to: 'needs', link: 'Open Needs you',

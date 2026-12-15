@@ -103,7 +103,7 @@ export function Row({ base, item, board, member, open, selected, previous, chann
       {item.matchStep ? <div className="latest-reply matched"><span className="hit"><History/>Activity</span><span>{item.matchStep.note}</span></div>
         : item.requestNote && item.state !== 'running' && <span className="flow-update">{item.requestNote}</span>}
       <button className="replies" title="Open thread" aria-current={selected ? 'true' : undefined} onClick={open}>
-        {item.match || item.matchStep ? <>View match<ChevronRight/></> : <>
+        {item.match || item.matchStep ? <>View match<ChevronRight/></> : item.agentReply ? <><Bot/>View agent reply</> : <>
           {review ? <><Workflow/>Review request</> : <MessageCircle/>}
           {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
           {item.replies > 0 && <Time value={item.updated}/>}
@@ -799,6 +799,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
       {questionAction(item) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
+      {!log && item.agentReply && events.some(r => r.id === item.agentReply && r.activity) &&
+        <a className="link" href={'#reply-' + item.agentReply}>View agent reply in Activity</a>}
       {conversation}
     </>}
   </article>

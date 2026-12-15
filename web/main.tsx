@@ -282,7 +282,8 @@ function Workspace({ account }: { account: Account }) {
   }
   function openThread(id: number, reply = false) {
     const match = board?.topics.find(t => t.id === id)
-    const hash = match?.matchReply ? 'reply-' + match.matchReply : match?.matchStep ? 'step-' + match.matchStep.id : ''
+    const hash = match?.matchReply ? 'reply-' + match.matchReply : match?.matchStep ? 'step-' + match.matchStep.id
+      : match?.agentReply && view !== 'activity' ? 'reply-' + match.agentReply : ''
     if (id === topic) {
       if (hash) location.hash = hash
       return
