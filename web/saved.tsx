@@ -109,7 +109,7 @@ export function Saved({ board, base, due, toggle, open, first, search }: {
             <strong>{authorLabel(board, item)}</strong> {item.reply ? 'replied in' : 'in'} #{item.channel}
           </span>
           {!message && <b>{item.title}</b>}
-          {item.body && <span className="catch-preview"><PostPreview body={item.body}/></span>}
+          {item.body && <span className="catch-preview"><PostPreview body={item.body} agent={item.agent}/></span>}
           {item.image !== null && <small>Screenshot{item.image && ' · ' + item.image}</small>}
         </button>
         <div className="saved-tools">

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
-import { Download, History } from 'lucide-react'
-import { authorLabel, skillVersion, type Guide, type GuideSettings, type LinkPreviews, type Person } from '../model.ts'
+import { ChevronRight, Download, History } from 'lucide-react'
+import { agentLead, authorLabel, skillVersion, type Guide, type GuideSettings, type LinkPreviews, type Person } from '../model.ts'
 import skill from '../skills/gossip/SKILL.md?raw'
 import type { Reader } from './markdown.tsx'
 import { useDraft } from './draft.ts'
@@ -20,12 +20,21 @@ export function DocumentBody(props: Reader) {
   return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown {...props}/></Suspense>
 }
 
-export function PostBody(props: Content) {
-  return <Suspense fallback={loading}><Post {...props}/></Suspense>
+export function PostBody({ agent, body, previews }: Content & { agent?: number | null }) {
+  const lead = agent && agentLead(body)
+  if (!lead) return <Suspense fallback={loading}><Post body={body} previews={previews}/></Suspense>
+  const rest = body.slice(lead.line.length).trimStart()
+  const first = <span className={lead.person ? 'ask-line' : 'fyi-line'}>{lead.line}</span>
+  if (!rest) return first
+  return <details className="agent-context">
+    <summary><ChevronRight/>{first}</summary>
+    <Suspense fallback={loading}><Post body={rest} previews={previews}/></Suspense>
+  </details>
 }
 
-export function PostPreview({ body }: { body: string }) {
-  return <Suspense fallback={loading}><Preview body={body}/></Suspense>
+export function PostPreview({ body, agent }: { body: string; agent?: number | null }) {
+  const line = agent ? agentLead(body)?.line : undefined
+  return <Suspense fallback={loading}><Preview body={line ?? body}/></Suspense>
 }
 
 type Edit = { version: number; base: number; body: string; settings?: GuideSettings }

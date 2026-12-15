@@ -65,7 +65,7 @@ export function Poster({ item, entry, board, children }: {
           </>}
           <h3>{item.title}</h3>
           <small>Posted by {author}</small>
-          <PostBody body={item.body}/>
+          <PostBody body={item.body} agent={item.agent}/>
         </>}
       </div>
     </div>

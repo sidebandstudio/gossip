@@ -1,7 +1,7 @@
 import { indexLinks } from './links.ts'
 import { guide, latest, markdown } from './documents.ts'
 import { z } from 'zod'
-import { homeLimit, idleAfter, kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
+import { agentLead, fyi, homeLimit, idleAfter, kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
 import { attach, images, pin, screenshots } from './screenshots.ts'
 
@@ -20,7 +20,7 @@ export const post = z.object({
 })
 export const reply = z.object({ topic: id, body: message, loopIn })
 export const webPost = post.extend({ images })
-type Publication = z.infer<typeof webPost> & { report?: Topic['report'] }
+type Publication = z.infer<typeof webPost> & { report?: Topic['report']; fyi?: boolean }
 export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin, answer: z.boolean().optional() })
   .refine(r => !!r.body || (!r.pin && !!r.images?.length), 'Write a reply or attach a screenshot. Pins need a comment.')
 export const status = z.enum(['working', 'blocked', 'done'])
@@ -104,10 +104,11 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
 
 // A person's agents and other participants cannot take their turn.
 const answered = `(turn.id IS NOT NULL AND (turn.agent IS NOT NULL OR turn.member=t.recipient OR turn.member!=t.member))`
-const direct = `(t.state='open' AND t.target IS NULL AND (
+const direct = `(NOT t.fyi AND t.state='open' AND t.target IS NULL AND (
   (t.kind='question' AND t.recipient=:member AND (t.member!=:member OR t.agent IS NOT NULL) AND NOT ${answered})
   OR (t.kind='proposal' AND (t.recipient=:member OR (t.recipient IS NULL AND cc.topic IS NOT NULL)))))`
 const nextAction = `CASE
+  WHEN t.fyi THEN NULL
   WHEN w.owner=:member AND h.blocker IS NOT NULL THEN 'Agent blocked'
   WHEN w.owner=:member AND w.status='review' THEN CASE WHEN h.topic IS NOT NULL THEN 'Confirm release' ELSE 'Review work' END
   WHEN t.kind='request' AND t.state='pending' AND t.recipient=:member THEN 'Review request'
@@ -158,7 +159,7 @@ const inbox = `(seen.following=1 OR (t.decisionReply IS NOT NULL AND t.member=:m
 const changed = `max(t.created,coalesce(last.created,0),coalesce(shared.created,0),coalesce(step.created,0),
   coalesce(doc.created,0),coalesce(t.decidedAt,0))`
 type Reader = { client: number; reader: number }
-const unread = `((seen.updated IS NULL OR seen.updated<${changed} OR seen.reply<last.id) AND
+const unread = `(NOT t.fyi AND (seen.updated IS NULL OR seen.updated<${changed} OR seen.reply<last.id) AND
   (:client IS NULL OR NOT EXISTS(SELECT 1 FROM mcp_reads mr WHERE mr.topic=t.id AND mr.key=:client AND mr.agent=:reader
     AND mr.updated>=${changed} AND mr.reply>=coalesce(last.id,0))) AND
   CASE WHEN t.target IS NOT NULL AND t.recipient=:member AND t.member!=:member AND cc.topic IS NULL AND seen.following IS NOT 1 THEN 0
@@ -370,9 +371,9 @@ export function read(project: number, topic: number, member: number, page?: { be
 function insertTopic(project: number, author: Author, input: Publication) {
   const { channel, kind, title, body, recipient, target } = input
   const now = Date.now()
-  const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
-      kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
+  const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated,fyi)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
+      kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now, Number(!!input.fyi))
   const id = Number(result.lastInsertRowid)
   if (input.options || input.recommendation) {
     if (kind !== 'question' && kind !== 'proposal') throw new Problem('Add choices to a question or decision.')
@@ -394,9 +395,9 @@ function insertTopic(project: number, author: Author, input: Publication) {
 }
 
 export function publish(project: number, author: Author, input: Publication) {
-  const { title, kind, channel, target } = input
+  const { title, channel, target } = input
+  let { recipient, kind } = input
   const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
-  let { recipient } = input
   if (input.images?.length && (kind === 'document' || kind === 'transcript'))
     throw new Problem('Share screenshots in a discussion or a reply.')
   if (target && (recipient || kind !== 'question')) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
@@ -430,12 +431,26 @@ export function publish(project: number, author: Author, input: Publication) {
     if (!agent) throw new Problem('Unknown agent.')
     recipient = Number(agent.member)
   }
+  const conversation = author.agent && kind !== 'document' && !input.report
+  if (conversation) {
+    const lead = agentLead(input.body)
+    if (!lead) throw new Problem(`Start the body with "Needs <person>: <the ask>" or "${fyi}". Put context on the next line.`)
+    if (lead.person === null) {
+      if (recipient || kind === 'proposal' || kind === 'question') throw new Problem('Use Needs for a request. Send an FYI as an update or discussion without a recipient.')
+    } else {
+      const person = db.prepare('SELECT id FROM members WHERE name=?').get(lead.person)
+      if (!person || (recipient && person.id !== recipient)) throw new Problem('Use the recipient’s exact name from directory after Needs.')
+      recipient = Number(person.id)
+      if (kind !== 'proposal') kind = 'question'
+    }
+  }
   if (recipient && (!['question', 'proposal'].includes(kind) || !db.prepare('SELECT 1 FROM members WHERE id=?').get(recipient))) {
     throw new Problem('Choose a valid recipient.')
   }
-  const topic = transaction(() => insertTopic(project, author, { ...input, body, recipient }))
+  const quiet = !!conversation && !recipient
+  const topic = transaction(() => insertTopic(project, author, { ...input, kind, body, recipient, fyi: quiet }))
   events.emit('change', project)
-  if (!input.report) events.emit('channel', project, channel, author.member, topic)
+  if (!input.report && !quiet) events.emit('channel', project, channel, author.member, topic)
   if (kind === 'question' && recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
   return kind === 'document' ? { topic, version: 1 } : { topic }
 }

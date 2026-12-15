@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, GitMerge, History, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
-import { authorLabel, homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
+import { agentLead, authorLabel, homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import { Avatar, Time } from './discussion.tsx'
 import illustration from './conversation.svg'
@@ -43,17 +43,18 @@ export function NeedsYou({ board, base, open, selected, first, refresh }: {
       const choices = proposal ? ['Accept', 'Reject'] : item.choices?.options
       const label = authorLabel(board, item)
       const pick = item.choices?.recommendation
+      const ask = item.agent && agentLead(item.body)?.ask || item.title
       return <div className="direct-item" key={item.id} data-agent={item.agent || undefined}>
         <div className="direct-by">
           <Avatar label={label} bot={!!item.agent}/><b>{label}</b>
           <span>#{item.channel}</span><Time value={item.created}/>
           {proposal ? <span className="proposal"><Lightbulb/>Decision</span> : <span className="question"><CircleHelp/>Question</span>}
         </div>
-        <button className="direct-title" title={item.title} aria-current={item.id === selected || undefined} onClick={() => open(item.id)}>
-          <span>{item.title}</span><ChevronRight/>
+        <button className="direct-title" title={ask} aria-current={item.id === selected || undefined} onClick={() => open(item.id)}>
+          <span>{ask}</span><ChevronRight/>
         </button>
         {pick && <p><Bot/>{board.agents.find(a => a.id === item.agent)?.name} recommends <strong>{pick}</strong></p>}
-        <div className="direct-actions" role="group" aria-label={item.title}>
+        <div className="direct-actions" role="group" aria-label={ask}>
           {choices ? choices.map(choice => <button key={choice} disabled={!!sending} className="secondary"
             onClick={() => answer(item.id, choice)}>{choice}</button>) :
             <button className="secondary" onClick={() => open(item.id)}><MessageCircle/>Write a reply</button>}
@@ -142,8 +143,8 @@ export function CatchUp({ base, board, selected, first, open, refresh, needs }: 
           <Avatar label={name} bot={!!agent}/>
           <span className="catch-meta"><strong>{name}</strong>{action}
             <span>#{t.channel}</span><Time value={t.updated}/></span>
-          <b>{message ? <PostPreview body={title}/> : title}</b>
-          {(body || t.imageCount) && <span className="catch-preview">{body ? <PostPreview body={body}/> : 'Shared a screenshot'}</span>}
+          <b>{message ? <PostPreview body={title} agent={t.agent}/> : title}</b>
+          {(body || t.imageCount) && <span className="catch-preview">{body ? <PostPreview body={body} agent={change.body ? change.agent : t.agent}/> : 'Shared a screenshot'}</span>}
           {t.nextAction && <span className="need-action">{t.nextAction}</span>}
         </button>
         <button title="Mark as read" aria-label={'Mark as read: ' + title.slice(0, 100)} disabled={busy} onClick={() => mark([t])}><Check/></button>
@@ -188,7 +189,7 @@ export function Attention({ board, member, selected, all, first, open, feature, 
             {(agent || person || row.reason) && <small>
               {agent && <span className="need-agent"><Bot/>{authorLabel(board, { member: agent.member, agent: agent.id })}</span>}
               {person && <span><UserRound/>{person}</span>}
-              {row.reason && <span><PostPreview body={row.reason}/></span>}
+              {row.reason && <span><PostPreview body={row.reason} agent={row.actionAgent}/></span>}
             </small>}
           </span>
           <span className="need-action">{row.action}</span><ChevronRight/>

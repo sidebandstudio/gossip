@@ -795,3 +795,17 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
 .split-replies [data-agent] b { color: #9ccfff; font-size: 12px }
 .split-replies .avatar { width: 20px; height: 20px; font-size: 11px }
 .split-replies label > span > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 430 }
+
+.ask-line, .fyi-line { color: #abc9dd; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; font-weight: 530 }
+.ask-line { color: #f2b899 }
+.agent-context { font-size: 13px; color: #b2bdb7; line-height: 1.55; width: 100%; margin-block: 4px }
+.agent-context summary { cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 32px; border-radius: 5px }
+.agent-context summary::-webkit-details-marker { display: none }
+.agent-context summary:hover { background: var(--hover) }
+.agent-context summary svg { width: 15px; height: 15px; color: #9ec6e4 }
+.agent-context[open] summary svg { transform: rotate(90deg) }
+.agent-context .post { font-size: inherit; padding-left: 12px; border-left: 2px solid #3d5a70; color: inherit }
+.agent-context .post p { color: inherit }
+@media (pointer: coarse) {
+  .agent-context summary { min-height: 44px }
+}

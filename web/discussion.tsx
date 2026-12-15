@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, GitMerge, GitPullRequest, Files, CircleDot, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
-import { authorLabel, kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
+import { agentLead, authorLabel, kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
 import { Modal } from './modal.tsx'
 import { useScreenshots } from './capture.tsx'
 import { useReview } from './screenshots.tsx'
@@ -107,7 +107,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
     <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
     {item.report && <Report report={item.report}/>}
-    {(!item.report || latest) && <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body}/>}</div>}
+    {(!item.report || latest) && <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body} agent={(latest ?? item).agent}/>}</div>}
     <button className="replies" aria-current={selected ? 'true' : undefined} onClick={open}>
       <History/>View activity<span className="sr-only"> for {subject}</span>
     </button>
@@ -120,10 +120,10 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
       {!simple && <Meta board={board} item={item}/>}
-      {!message && <h3>{item.title}</h3>}
+      {!message && (!item.agent || agentLead(item.body)?.ask !== item.title) && <h3>{item.title}</h3>}
       <Answer item={item} board={board}/>
       {item.report && <Report report={item.report}/>}
-      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} previews={board.previews}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
+      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} agent={item.agent} previews={board.previews}/> : <div className="preview"><PostPreview body={item.body} agent={item.agent}/></div>)}
       {item.screenshot && <button className="shot-preview" onClick={inspect} aria-label="Open screenshot">
         {channel && <img loading="lazy" src={'/api' + base + '/screenshots/' + item.screenshot} alt=""/>}
         <small>{item.imageCount} {item.imageCount === 1 ? 'screenshot' : 'screenshots'}</small>
@@ -133,7 +133,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
         {item.match && <span className="hit">{latest.activity ? <><History/>Activity</> : <><MessageCircle/>Reply</>}</span>}
         {latest.agent && <Bot aria-label="Agent"/>}
         <b>{authorLabel(board, latest)}</b>
-        <span><PostPreview body={latest.body}/></span>
+        <span><PostPreview body={latest.body} agent={latest.agent}/></span>
       </div>}
       {item.matchStep ? <div className="latest-reply matched"><span className="hit"><History/>Activity</span><span>{item.matchStep.note}</span></div>
         : item.requestNote && item.state !== 'running' && <span className="flow-update">{item.requestNote}</span>}
@@ -824,7 +824,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     <summary>Original post</summary>
     <Byline author={item} board={board} time={item.created}/>
     {item.title !== 'Message' && <b>{item.title}</b>}
-    <PostBody body={item.body} previews={thread?.previews}/>
+    <PostBody body={item.body} agent={item.agent} previews={thread?.previews}/>
   </details>
   const notices = <>
     {loadError && <p className="error" role="alert">{loadError} <button onClick={() => setRetry(r => r + 1)}>Retry</button></p>}
@@ -850,7 +850,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       return <div data-agent={r.agent || undefined} className={'reply' + (planning ? ' rm-message' : '') + (log ? ' event' : '')} id={'reply-' + r.id} key={r.id} tabIndex={-1}>
         <Byline author={r} board={board} time={r.created} compact={planning}/>
         {review.marker(r)}
-        {r.body && <PostBody body={r.body} previews={thread?.previews}/>}
+        {r.body && <PostBody body={r.body} agent={r.agent} previews={thread?.previews}/>}
         {review.gallery(r.id)}
         {r.approval && <ApprovedBrief path={base + '/work/' + id + '/approval/' + r.version}/>}
         {passage && passage.version !== item?.version &&
@@ -922,7 +922,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         </div>
         <DocumentBody body={item.body} notes={notes}
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
-      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body} previews={thread?.previews}/>}
+      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body} agent={item.agent} previews={thread?.previews}/>}
       {item.choices && <div className="review">
         {item.choices.options.join(' · ')}
         {item.choices.recommendation && <p>Agent recommendation · {item.choices.recommendation}</p>}

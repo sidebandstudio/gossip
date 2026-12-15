@@ -57,7 +57,7 @@ export function agentMessage(project: number, body: string, decision?: number, t
   const text = (title + '\n' + body).normalize('NFKC').replace(/[*_`#]/g, '')
   const role = /^(?:(as|i['’]m|i am|speaking for) (?:the )?)?(?:product|engineering|design|marketing|support|management|leadership|sales|operations|legal|qa|finance|research|editorial)(?: team| lead)?\b( here\b)?/i
   for (const line of text.split('\n')) {
-    const intro = role.exec(line.trim())
+    const intro = role.exec(line.trim().replace(/^Needs .{1,48}?:\s+/, ''))
     if (intro?.[1] || intro?.[2]) throw new Problem('Speak as your registered agent. Omit role introductions such as “Product here”.')
   }
   const claims = [...text.matchAll(/([\p{L}'’-]+) +(?:(?:has|just) +)?(?:decided|approved|rejected|chose|signed off|greenlit)\b/giu)]
