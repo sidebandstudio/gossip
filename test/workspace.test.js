@@ -580,6 +580,63 @@ test('a private workspace', { timeout: 20000 }, async t => {
     return fails ? text : JSON.parse(text)
   }
 
+  await t.test('screenshots stay in the project and pins follow the original reply into a handoff', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const file = { alt: 'Winter trailhead',
+      png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAADnRFWHRBdXRob3IARXhhbXBsZU/rMKoAAAALSURBVHjaY2T4DwABBQEBJxjjZgAAAABJRU5ErkJggg==' }
+    const post = { kind: 'discussion', title: 'Message', body: 'Check the **label**.' }
+    for (const images of [[{ png: 'PHN2Zy8+' }], [{ png: png.slice(0, -4) }], Array(5).fill(file)]) {
+      await asker(project + '/threads', { ...post, images }, 400)
+    }
+    const { topic } = await asker(project + '/threads', { ...post, images: [file] })
+    const read = () => recipient(project + '/threads/' + topic)
+    const { screenshots: [shot] } = await read()
+    const image = shot.id
+    const path = '/screenshots/' + image
+    await request('/api' + project + path, undefined, {}, 401)
+    await recipient('/projects/2' + path, undefined, 404)
+    const login = await request('/api/login', { name: 'Sam', password: 'example-password' })
+    const res = await request('/api' + project + path, undefined, { cookie: login.headers.get('set-cookie').split(';')[0] })
+    assert.match(res.headers.get('content-type'), /^image\/png/)
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString('base64'), png)
+    const pin = { image, x: 0, y: 0.8 }
+    const reply = { topic, pin, body: 'Increase the contrast.', images: [file] }
+    const other = await asker(project + '/threads', post)
+    await recipient(project + '/replies', { ...reply, topic: other.topic }, 404)
+    const unchanged = await asker(project + '/threads/' + other.topic)
+    assert.equal(unchanged.item.replies, 0)
+    assert.equal(unchanged.screenshots, undefined)
+    await recipient(project + '/replies', { ...reply, pin: { ...pin, x: 1.2 } }, 400)
+    await recipient(project + '/replies', { ...reply, body: ' ' }, 400)
+    await recipient(project + '/replies', reply)
+    await recipient(project + '/replies', { topic, images: [file] })
+    const { screenshots, replies } = await read()
+    assert.deepEqual(replies[0].pin, pin)
+    assert.equal(screenshots[0].pins, 1)
+    assert.deepEqual(screenshots.map(s => s.reply), [null, replies[0].id, replies[1].id])
+    const [row] = (await asker(project + '/board?q=trailhead')).topics
+    assert.deepEqual([row.screenshot, row.imageCount], [image, 3])
+    await asker(project + '/work/' + topic + '/roadmap', {})
+    const { key } = await asker(project + '/keys', { name: 'Proofreader', scope: 'read' })
+    const outside = await asker('/projects/2/keys', { name: 'Outside', scope: 'read' })
+    await tool(outside.key, 'screenshot', { image }, true)
+    const { discussion, feature } = await tool(key, 'roadmap', { topic })
+    assert.equal(feature.stage, 'discuss')
+    assert.equal(feature.title, file.alt)
+    assert.equal(discussion.item.body, post.body)
+    assert.deepEqual(discussion.screenshots, screenshots)
+    assert.ok(!JSON.stringify(discussion).includes(png))
+    const inspected = await request('/mcp', {
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'screenshot', arguments: { image } }
+    }, { authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream' })
+    const [context, pixels] = (await inspected.json()).result.content
+    assert.equal(JSON.parse(context.text).pins[0].reply, replies[0].id)
+    assert.deepEqual(pixels, { type: 'image', mimeType: 'image/png', data: png })
+    const later = await tool(key, 'screenshot', { image, offset: 1 })
+    assert.deepEqual(later.pins, [])
+  })
+
   await t.test('handoffs share Board ownership, collision warnings and the existing thread', async () => {
     const keyFor = async (member, scope) => (await member(project + '/keys', { name: 'Map maker', scope })).key
     const key = await keyFor(asker, 'participate')

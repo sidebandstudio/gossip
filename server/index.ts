@@ -5,7 +5,8 @@ import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
 import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, post, publish, read, reply, respond, topics, unreadInbox } from './board.ts'
+import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, topics, unreadInbox } from './board.ts'
+import { screenshot } from './screenshots.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { origin } from './links.ts'
@@ -55,7 +56,7 @@ api.use((req, res, next) => {
   res.locals.author = { member: res.locals.member, agent: null }
   next()
 })
-api.post(['/threads', '/documents/:topic'], documentBody)
+api.post(['/threads', '/replies', '/documents/:topic'], documentBody)
 api.use(express.json())
 api.use(work)
 api.use(workflowRoutes)
@@ -170,8 +171,12 @@ api.post('/reactions', (req, res) => {
   }
   res.json({ ok: true })
 })
-api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, post.parse(req.body))))
-api.post('/replies', (req, res) => res.json(respond(res.locals.project, res.locals.author, reply.parse(req.body))))
+api.get('/screenshots/:image', (req, res) => {
+  const { png } = screenshot(res.locals.project, id.parse(Number(req.params.image)))
+  res.set('Cross-Origin-Resource-Policy', 'same-origin').type('image/png').send(png)
+})
+api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, webPost.parse(req.body))))
+api.post('/replies', (req, res) => res.json(respond(res.locals.project, res.locals.author, webReply.parse(req.body))))
 api.post('/share', (req, res) => {
   const { project, member } = res.locals
   const { topic, reply, active } = z.object({ topic: id, reply: id.or(z.literal(0)), active: z.boolean() }).parse(req.body)
