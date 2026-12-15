@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { Root } from 'hast'
+import { ArrowUpRight, CircleDot, FileText, GitPullRequest, Globe, MessageCircle, SquareKanban } from 'lucide-react'
+import type { Root, Element as HtmlElement } from 'hast'
+import type { LinkPreviews } from '../model.ts'
 import Markdown, { type Components } from 'react-markdown'
 import { unified } from 'unified'
 import parse from 'remark-parse'
@@ -7,9 +9,7 @@ import gfm from 'remark-gfm'
 
 const components: Components = {
   img: ({ alt }) => <span>{alt}</span>,
-  a: ({ href, children }) => href && /^\/\?project=\d+&(?:topic=\d+(?:#reply-\d+)?|view=workflows&form=\d+)$/.test(href)
-    ? <a href={href}>{children}</a> : href && /^https?:\/\//i.test(href)
-    ? <a href={href} rel="noreferrer" target="_blank">{children}</a> : <span>{children}</span>
+  a: Link
 }
 
 type Node = { type: string; value?: string; children?: Node[] }
@@ -27,9 +27,63 @@ function lineBreaks() {
   }
 }
 
-export const Post = memo(function Post({ body }: { body: string }) {
+// Keep inline references inline. Only an isolated link on its own line gets a card.
+function standaloneLinks() {
+  return (tree: Root) => {
+    let remaining = 3
+    for (const paragraph of tree.children) {
+      if (paragraph.type !== 'element' || paragraph.tagName !== 'p') continue
+      const parts = paragraph.children.filter(part => part.type !== 'text' || part.value.trim())
+      const boundary = (part?: HtmlElement['children'][number]) => !part || part.type === 'element' && part.tagName === 'br'
+      for (const [i, part] of parts.entries()) {
+        if (part.type === 'element' && part.tagName === 'a' && boundary(parts[i - 1]) && boundary(parts[i + 1])) {
+          part.properties['data-preview'] = 'true'
+          if (!--remaining) return
+        }
+      }
+    }
+  }
+}
+
+const projectLink = /^\/\?project=\d+&(?:topic=\d+(?:#(?:reply|screenshot)-\d+)?|view=workflows&form=\d+)$/
+
+function Link({ node, href, children, previews }: React.ComponentProps<'a'> & { node?: HtmlElement; previews?: LinkPreviews }) {
+  if (!href || !(projectLink.test(href) || /^https?:\/\//i.test(href))) return <span>{children}</span>
+  let url: URL
+  try { url = new URL(href, location.origin) } catch { return <span>{children}</span> }
+  if (url.username || url.password) return <span>{children}</span>
+  const local = url.origin === location.origin
+  const target = local ? {} : { target: '_blank', rel: 'noreferrer' }
+  const params = url.searchParams
+  const topic = previews?.[Number(params.get('topic'))]
+  const linked = local && url.pathname === '/' && topic && params.get('project') === String(topic.project) ? topic : undefined
+  if (!node?.properties['data-preview'] || (local && !linked)) return <a href={href} {...target}>{children}</a>
+  const ref = /^(www\.)?github\.com$/.test(url.hostname) && url.pathname.match(/^\/([^/]+)\/([^/]+)\/(pull|issues)\/(\d+)\/?$/)
+  const pull = ref && ref[3] === 'pull'
+  const Icon = linked ? linked.stage ? SquareKanban : linked.kind === 'document' ? FileText : MessageCircle :
+    ref ? pull ? GitPullRequest : CircleDot : Globe
+  const source = linked ? '#' + linked.channel + ' · ' + (linked.stage ? 'Roadmap' : linked.kind)
+    : ref ? ref[1] + '/' + ref[2] : url.host
+  const label = typeof children === 'string' && (children === href || 'https://' + children === href || 'http://' + children === href)
+    ? null : children
+  const message = linked?.title === 'Message' && linked.kind === 'discussion'
+  return <a className={'link-card' + (linked ? ' local' : ref ? ' repo' : '')} href={href} {...target}>
+    <Icon/><span>
+      <small>{source}
+        {linked && (linked.stage || linked.state !== 'open') && <em>{linked.stage || linked.state}</em>}
+        {ref && label && <em>{pull ? 'Pull request' : 'Issue'} #{ref[4]}</em>}
+      </small>
+      <b>{message ? <Preview body={linked.excerpt}/> : linked?.title || label ||
+        (ref ? (pull ? 'Pull request' : 'Issue') + ' #' + ref[4] : url.pathname === '/' ? 'Visit ' + url.host : url.pathname)}</b>
+      {!message && linked?.excerpt && <span><Preview body={linked.excerpt}/></span>}
+    </span><ArrowUpRight/>
+  </a>
+}
+
+export const Post = memo(function Post({ body, previews }: { body: string; previews?: LinkPreviews }) {
   return <div className="markdown post">
-    <Markdown skipHtml remarkPlugins={[gfm, lineBreaks]} components={components}>{body}</Markdown>
+    <Markdown skipHtml remarkPlugins={[gfm, lineBreaks]} rehypePlugins={[standaloneLinks]}
+      components={{ ...components, a: props => <Link {...props} previews={previews}/> }}>{body}</Markdown>
   </div>
 })
 

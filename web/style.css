@@ -332,6 +332,31 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .post :is(h1, h2) { font-size: 17px; letter-spacing: -.02em }
 .post :is(h3, h4, h5, h6) { font-size: 15px }
 article p.pending { margin: 8px 0 }
+.copy-loading { display: inline-block; width: min(22ch, 80%); height: .85em; background: var(--line); border-radius: 4px }
+.row .post:has(.link-card) { width: 100% }
+.post .link-card {
+  --tint: #9acbf2; display: grid; width: min(100%, 440px); box-sizing: border-box;
+  grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: 12px;
+  padding: 13px; margin-block: 7px; text-decoration: none; border-radius: 10px;
+  border: 1px solid var(--line); background: #ffffff05; color: var(--text); line-height: 1.45; overflow-wrap: anywhere;
+}
+.post .link-card.local { --tint: #ffad86 }
+.post .link-card.repo { --tint: #cab0ff }
+.post .link-card:hover { background: #ffffff0a; border-color: var(--border) }
+.link-card > svg:first-child { padding: 7px; width: 32px; height: 32px; border-radius: 8px; color: var(--tint); background: color-mix(in srgb, var(--tint) 12%, transparent) }
+.link-card > svg:last-child { color: var(--muted) }
+.link-card:hover > svg:last-child { color: var(--text) }
+.link-card small { color: var(--tint); display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: baseline; font-weight: 520 }
+.link-card em { font-style: normal; font-weight: 450; font-size: 11px; color: var(--text); padding-inline: 6px; background: var(--hover); border-radius: 4px }
+.link-card.local em { text-transform: capitalize }
+.link-card b, .link-card > span > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px }
+.link-card b { color: var(--text); font-weight: 595 }
+.link-card > span > span { font-size: 13px; color: #bbc2bd; white-space: normal }
+.post .link-card + br, .post br:has(+ .link-card) { display: none }
+@media (max-width: 480px) {
+  .post .link-card { padding: 11px 9px; gap: 9px }
+  .link-card > svg:first-child { width: 27px; height: 27px; padding: 5px }
+}
 .count { margin-left: auto; background: var(--accent); color: var(--canvas); padding: 1px 7px; border-radius: 12px; font-size: 12px; font-weight: 650 }
 .unread { position: absolute; left: 1px; top: 28px; background: var(--accent); width: 7px; height: 7px; border-radius: 50% }
 .meta .attention { color: #ffad79 }

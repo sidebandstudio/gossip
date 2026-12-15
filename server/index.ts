@@ -10,7 +10,7 @@ import { screenshot } from './screenshots.ts'
 import { reminders, savedMessages, saveMessage } from './saved.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
-import { origin } from './links.ts'
+import { origin, previews } from './links.ts'
 import { mcp } from './mcp.ts'
 import { requestDetail, routes as workflowRoutes, runner, workflows } from './workflows.ts'
 import { areas, itemDetail, routes as work } from './work.ts'
@@ -111,6 +111,7 @@ api.get('/board', (req, res) => {
   const savedTopics = reactions && db.prepare(`SELECT topic FROM bookmarks WHERE member=? AND reply=0
     AND topic IN (SELECT value FROM json_each(?))`).all(member, JSON.stringify(rows.map(t => t.id))).map(r => r.topic)
   res.json({ ...sidebar, reactions, savedTopics, hasWorkflows,
+    previews: reactions && previews(project, rows.map(t => t.id)),
     workflows: query.view === 'workflows' ? workflows(project, member, query.channel) : undefined,
     ...home(project, member, query), topics: rows })
 })
@@ -159,7 +160,8 @@ api.get('/threads/:topic', (req, res) => {
   const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
   const work = thread.item.onRoadmap ? { ...itemDetail(res.locals.project, topic, res.locals.member), areas: areas(res.locals.project) } : undefined
   const bookmarks = db.prepare('SELECT reply,remindAt FROM bookmarks WHERE topic=? AND member=?').all(topic, res.locals.member)
-  res.json({ ...thread, request, work, bookmarks, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+  res.json({ ...thread, request, work, bookmarks, previews: previews(res.locals.project, [topic], true),
+    reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
 })
 api.post('/saved', (req, res) => {
   saveMessage(res.locals.project, res.locals.member, req.body)

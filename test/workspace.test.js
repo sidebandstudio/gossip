@@ -210,6 +210,18 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(reference.reply, replies[0].id)
     assert.equal((await recipient(project + '/links?q=Standards'))[0].id, doc.topic)
     assert.deepEqual(await recipient('/projects/2/links?q=Standards'), [])
+    const share = await recipient(project + '/threads', { kind: 'discussion', title: 'See also',
+      body: '[Standards](/?project=1&topic=' + doc.topic + ')\n' + origin + link })
+    const channel = () => asker(project + '/board?view=discussion&channel=general')
+    const { previews } = await channel()
+    assert.equal(previews[doc.topic].excerpt, 'Replaced')
+    assert.equal(previews[topic].state, 'open')
+    await asker(project + '/documents/' + doc.topic, { version: 2, body: 'Updated text' })
+    await asker(project + '/decide', { topic, state: 'accepted' })
+    const current = (await recipient(project + '/threads/' + share.topic)).previews
+    assert.equal(current[doc.topic].excerpt, 'Updated text')
+    assert.equal(current[topic].state, 'accepted')
+    assert.equal((await asker('/projects/2/board?view=discussion&channel=general')).previews, undefined)
   })
   const workflows = project + '/workflows'
   const form = {

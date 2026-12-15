@@ -34,6 +34,16 @@ export function parseRef(input: string, project: number) {
   return canonical(match[1], match[2])
 }
 
+export function previews(project: number, sources: number[], replies = false) {
+  const rows = db.prepare(`SELECT t.id,t.project,t.channel,t.kind,t.state,w.stage,coalesce(w.title,t.title) AS title,
+    substr(CASE WHEN t.kind='document' THEN (SELECT body FROM revisions WHERE project=t.project AND topic=t.id
+      ORDER BY version DESC LIMIT 1) WHEN t.kind='transcript' THEN '' ELSE coalesce(w.body,t.body) END,1,200) AS excerpt
+    FROM topics t LEFT JOIN work_state w ON w.topic=t.id WHERE t.project=? AND t.id IN (
+      SELECT DISTINCT target FROM topic_links WHERE source IN (SELECT value FROM json_each(?))
+      ${replies ? '' : 'AND reply=0'} LIMIT 80)`).all(project, JSON.stringify(sources))
+  return rows.length ? Object.fromEntries(rows.map(({ id, ...data }) => [String(id), data])) : undefined
+}
+
 export function indexLinks(project: number, source: number, body: string, reply = 0) {
   if (!reply) db.prepare('DELETE FROM topic_links WHERE source=? AND reply=0').run(source)
   if (!body.includes('topic=')) return

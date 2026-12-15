@@ -75,16 +75,17 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
     previous.agent === item.agent && item.created - previous.created < 300000 && !previous.loopIn.length
   const author = grouped && (board.agents.find(a => a.id === item.agent) ?? board.members.find(m => m.id === item.member))
   const message = item.kind === 'discussion' && item.title === 'Message' && item.body
+  const subject = message ? <PostPreview body={message.split('\n', 1)[0].slice(0, 240)}/> : linkTitle(item)
   const review = item.kind === 'request' && item.state === 'pending' && item.recipient === member
   const latest = item.match ?? item.latest
   const step = item.kind === 'request' && (!latest || latest.created < item.updated)
   if (timeline) return <div className="row activity-row">
     {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
       : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
-    <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{message || linkTitle(item)}</b></>}</div>
+    <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
     <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body}/>}</div>
     <button className="replies" aria-current={selected ? 'true' : undefined} onClick={open}>
-      <History/>View activity<span className="sr-only"> for {(message || linkTitle(item)).slice(0, 100)}</span>
+      <History/>View activity<span className="sr-only"> for {subject}</span>
     </button>
   </div>
   return <>
@@ -96,7 +97,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
       {!simple && <Meta board={board} item={item}/>}
       {!message && <h3>{item.title}</h3>}
-      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
+      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} previews={board.previews}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       {item.screenshot && <button className="shot-preview" onClick={inspect} aria-label="Open screenshot">
         {channel && <img loading="lazy" src={'/api' + base + '/screenshots/' + item.screenshot} alt=""/>}
         <small>{item.imageCount} {item.imageCount === 1 ? 'screenshot' : 'screenshots'}</small>
@@ -116,7 +117,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
           {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
           {item.replies > 0 && <Time value={item.updated}/>}
         </>}
-        <span className="sr-only"> Open thread: {(message || linkTitle(item)).slice(0, 100)}{author && ' by ' + author.name}</span>
+        <span className="sr-only"> Open thread: {subject}{author && ' by ' + author.name}</span>
       </button>
       {channel && <QuickReactions base={base} board={board} member={member} topic={item.id} wall={!!entry}/>}
     </div>
@@ -509,7 +510,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const path = member + base + '/threads/' + id
   const [draft, setDraft, clear, busy, setBusy, temporary] = useDraft(path, empty)
   const shots = useScreenshots(path, busy)
-  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; bookmarks: Bookmark[]; backlinks: Backlink[]; screenshots?: Screenshot[] }>()
+  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; bookmarks: Bookmark[]; backlinks: Backlink[]; screenshots?: Screenshot[]; previews?: Board['previews'] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
@@ -743,7 +744,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     <summary>Original post</summary>
     <Byline author={item} board={board} time={item.created}/>
     {item.title !== 'Message' && <b>{item.title}</b>}
-    <PostBody body={item.body}/>
+    <PostBody body={item.body} previews={thread?.previews}/>
   </details>
   const notices = <>
     {loadError && <p className="error" role="alert">{loadError} <button onClick={() => setRetry(r => r + 1)}>Retry</button></p>}
@@ -769,7 +770,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       return <div className={'reply' + (planning ? ' rm-message' : '') + (log ? ' event' : '')} id={'reply-' + r.id} key={r.id} tabIndex={-1}>
         <Byline author={r} board={board} time={r.created} compact={planning}/>
         {review.marker(r)}
-        {r.body && <PostBody body={r.body}/>}
+        {r.body && <PostBody body={r.body} previews={thread?.previews}/>}
         {review.gallery(r.id)}
         {r.approval && <ApprovedBrief path={base + '/work/' + id + '/approval/' + r.version}/>}
         {passage && passage.version !== item?.version &&
@@ -815,7 +816,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       {!original && <Byline author={item} board={board} time={item.created}/>}
       {work && plan ? <>
         <button className="feature-back" onClick={() => openFeature(id)}><Link2/>Open on roadmap</button>
-        {plan.body && <PostBody body={plan.body}/>}
+        {plan.body && <PostBody body={plan.body} previews={thread?.previews}/>}
         <small>{plan.ownerName} · {plan.blocker ? 'Blocked · ' + plan.blocker : plan.stage}</small>
         <RelatedWork base={base} detail={work}/>
         {source}
@@ -836,7 +837,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         </div>
         <DocumentBody body={item.body} notes={notes}
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
-      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body}/>}
+      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body} previews={thread?.previews}/>}
       {review.gallery()}
       {reactionBar(0, item.body ? item : { ...item, body: item.title })}
       {item.agent && ['discussion','update','question','proposal'].includes(item.kind) && share(0, item.sharedBy)}
