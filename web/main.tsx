@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowRight, Bell, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
 import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
+import { Switcher, type Shortcut } from './switcher.tsx'
 import { Saved, useReminders } from './saved.tsx'
 import { AlertSettings, useAlert } from './alerts.tsx'
 import { Attention, CatchUp } from './home.tsx'
@@ -11,7 +12,7 @@ import { Brand, Connections, Invite, Login, request, StarterChannels } from './a
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
 import { RunnerSettings } from './runner.tsx'
 import { Editor } from './documents.tsx'
-import { Avatar, Compose, linkTitle, MessageBox, Row, Thread, type LinkTarget } from './discussion.tsx'
+import { Avatar, Compose, MessageBox, Row, Thread, type LinkTarget } from './discussion.tsx'
 import { Areas, NewWork, WorkBoard } from './board.tsx'
 import { Roadmap, type RoadmapTab } from './roadmap.tsx'
 import illustration from './conversation.svg'
@@ -30,8 +31,8 @@ const views = {
   documents: { label: 'Documents', Icon: FileText },
   inbox: { label: 'Inbox', Icon: Inbox },
   catchup: { label: 'Catch up', Icon: Inbox },
-  saved: { label: 'Saved', Icon: Inbox },
-  reminders: { label: 'Reminders', Icon: Inbox },
+  saved: { label: 'Saved', Icon: Bookmark },
+  reminders: { label: 'Reminders', Icon: AlarmClock },
   needs: { label: 'Needs you', Icon: Inbox },
   questions: { label: 'Questions', Icon: CircleHelp },
   decisions: { label: 'Decisions', Icon: Lightbulb },
@@ -39,6 +40,8 @@ const views = {
   pending: { label: 'Pending decisions', Icon: Lightbulb }
 }
 type View = keyof typeof views
+const quickPages: View[] = ['catchup', 'needs', 'saved']
+const destinations = [...quickPages, ...(Object.keys(views) as View[]).filter(key => !quickPages.includes(key))]
 type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request' | 'runner'
 
 const initial = new URLSearchParams(location.search)
@@ -124,15 +127,12 @@ function Workspace({ account }: { account: Account }) {
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1)
   const [collapsed, setCollapsed] = useState(preferences.has('collapsed'))
-  const [recent, setRecent] = useState<LinkTarget[]>([])
-  const [suggesting, setSuggesting] = useState(false)
-  const [highlight, setHighlight] = useState(0)
   const [menu, setMenu] = useState(false)
   const [kind, setKind] = useState<Kind>('discussion')
   const [to, setTo] = useState('')
   const [topic, setTopic] = useState(Number(initial.get('topic')) || 0)
   const [replyTo, setReplyTo] = useState(0)
-  const input = useRef<HTMLInputElement>(null)
+  const shortcut = useRef<HTMLButtonElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [behind, setBehind] = useState<number>()
@@ -195,14 +195,7 @@ function Workspace({ account }: { account: Account }) {
 
   useEffect(() => {
     const focus = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
-        e.preventDefault()
-        if (!input.current?.getClientRects().length) setTopic(0)
-        setMenu(false)
-        requestAnimationFrame(() => input.current?.select())
-        setSuggesting(true)
-        setHighlight(0)
-      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') setMenu(false)
       if (e.key === 'Escape') setMenu(false)
     }
     window.addEventListener('keydown', focus)
@@ -268,7 +261,6 @@ function Workspace({ account }: { account: Account }) {
 
   function navigate(next: View, room = '', showMessages = false) {
     if (feed !== boardFeed(next) || channel !== room || messages !== showMessages) setBoard(undefined)
-    setSuggesting(false)
     setChannel(room)
     setMessages(showMessages)
     setView(next)
@@ -304,12 +296,13 @@ function Workspace({ account }: { account: Account }) {
     if (!planning) navigate('roadmap')
     setTopic(id)
   }
-  function changeSearch(value: string) {
+  function changeSearch(value: string, projectWide = false) {
+    if (projectWide) {
+      history.pushState(null, '')
+      navigate('all')
+    }
     setTopic(0)
     setPages([])
-    setHighlight(0)
-    setSuggesting(true)
-    setRecent([])
     setSearch(value)
   }
   function older() {
@@ -378,29 +371,12 @@ function Workspace({ account }: { account: Account }) {
       setPreferences(next)
     } catch { setError('Allow site storage in this browser to save favorites.') }
   }
-  useEffect(() => {
-    if (!suggesting || search.trim().startsWith('#') || expired) return
-    let active = true
-    const timer = setTimeout(() => {
-      request<LinkTarget[]>(base + '/links?forms=1&q=' + encodeURIComponent(search.trim().slice(0, 140))).then(items => {
-        if (active) setRecent(items)
-      }).catch(() => { if (active) setRecent([]) })
-    }, search ? 160 : 0)
-    return () => { active = false; clearTimeout(timer) }
-  }, [suggesting, search, base, expired])
-  const matches = suggesting ? [
-    ...channels.filter(c => c.includes(search.trim().replace(/^#/, '').toLowerCase())).slice(0, 5),
-    ...recent.filter(item => item.kind === 'workflow' || item.title !== 'Message' && item.id !== topic).slice(0, 5)
-  ] : []
-  function jump(item: typeof matches[number]) {
-    input.current?.blur()
-    if (typeof item === 'string') navigate('all', item)
-    else if (item.kind === 'workflow') startRequest(item.id)
-    else {
-      history.pushState(null, '')
-      navigate(item.kind === 'document' ? 'documents' : item.kind === 'work' ? 'board' : item.kind === 'request' ? 'workflows' : 'all')
-      setTopic(item.id)
-    }
+  function jump(item: LinkTarget | string) {
+    if (typeof item !== 'string' && item.kind === 'workflow') return startRequest(item.id)
+    history.pushState(null, '')
+    if (typeof item === 'string') return navigate('all', item)
+    navigate(item.kind === 'document' ? 'documents' : item.kind === 'work' ? 'board' : item.kind === 'request' ? 'workflows' : 'all')
+    setTopic(item.id)
   }
   const [selectedAgent, setSelectedAgent] = useState<number>()
   const [showTasks, setShowTasks] = useState(false)
@@ -420,6 +396,25 @@ function Workspace({ account }: { account: Account }) {
   const news = home && view === 'whats-new' && !search
   const clean = !search && !before && !channel && view === 'all'
   const newKind = view === 'documents' ? 'document' : view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
+  const commands: Shortcut[] = [
+    { Icon: Plus, label: 'New post', run: () => compose('discussion') },
+    { Icon: CircleHelp, label: 'Ask a question', run: () => compose('question') },
+    { Icon: FileText, label: 'New document', run: () => compose('document') },
+    { Icon: Lightbulb, label: 'Propose a decision', run: () => compose('proposal') },
+    { Icon: MapIcon, label: 'New idea on Roadmap', run: () => openFeature(-1) },
+    { Icon: SquareKanban, label: 'New work item', run: () => setDialog('work') },
+    { Icon: Flow, label: 'New workflow', run: () => editWorkflow() },
+    { Icon: Hash, label: 'New channel', run: () => setDialog('channel') },
+    { Icon: UserPlus, label: 'Invite teammate', run: () => setDialog('invite') },
+    { Icon: Bot, label: 'Connect agent', run: () => setDialog('agent') },
+    { Icon: BookOpen, label: 'Agent guide', run: () => setDialog('guide') },
+    { Icon: Settings, label: 'Preferences and browser alerts', run: () => setDialog('preferences') }
+  ]
+  const pagesToOpen: Shortcut[] = destinations.map(key => ({
+    ...views[key], detail: key === 'catchup' && board?.unreadInbox ? board.unreadInbox + ' unread'
+      : key === 'saved' && board?.due ? board.due + ' due' : undefined,
+    run: () => { history.pushState(null, ''); navigate(key) }
+  }))
   const people = board?.members.map(m =>
     <button className="person" key={m.id} disabled={m.id === user.id} title={'Ask ' + m.name} onClick={() => compose('question', 'recipient:' + m.id)}>
       <Avatar label={m.name}/><b>{m.name}</b>{m.id === user.id ? <small>You</small> : <CircleHelp/>}
@@ -506,43 +501,9 @@ function Workspace({ account }: { account: Account }) {
       <header>
         <button className="mobile" aria-label="Open menu" onClick={() => setMenu(true)}><Menu/></button>
         <button className="collapse" aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><PanelLeft/></button>
-        <div className="search" onBlur={e => {
-          if (!e.currentTarget.contains(e.relatedTarget)) setSuggesting(false)
-        }}><Search/>
-          <input ref={input} value={search} maxLength={160} aria-label="Search or jump to a channel, thread, document or form"
-            placeholder="Search or jump…" role="combobox" aria-expanded={!!matches.length}
-            aria-controls={matches.length ? 'channel-list' : undefined} aria-autocomplete="list"
-            aria-activedescendant={matches[highlight] ? 'jump-' + highlight : undefined}
-            onFocus={() => setSuggesting(true)} onChange={e => changeSearch(e.target.value)}
-            onKeyDown={e => {
-              if (e.nativeEvent.isComposing) return
-              if (e.key === 'Escape') setSuggesting(false)
-              if (!matches.length) return
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault()
-                const next = (highlight + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length
-                setHighlight(next)
-                document.getElementById('jump-' + next)?.scrollIntoView({ block: 'nearest' })
-              }
-              if (e.key === 'Enter' && matches[highlight]) {
-                e.preventDefault()
-                jump(matches[highlight])
-              }
-            }}/>
-          {search ? <button aria-label="Clear search" onClick={() => { changeSearch(''); input.current?.focus() }}><X/></button> : <kbd>⌘ K</kbd>}
-          {!!matches.length && <div className="suggestions switcher" id="channel-list" role="listbox" aria-label="Jump to">
-            <small>{search ? 'Jump to' : 'Channels and recent activity'}</small>
-            {matches.map((entry, i) => {
-              const room = typeof entry === 'string'
-              const Icon = room ? (favorites.includes(entry) ? Star : Hash) : entry.kind === 'workflow' || entry.kind === 'request' ? Flow : entry.kind === 'document' ? FileText :
-                entry.kind === 'work' ? SquareKanban : entry.kind === 'proposal' ? Lightbulb : entry.kind === 'question' ? CircleHelp : History
-              return <button key={room ? entry : entry.kind + ':' + entry.id} id={'jump-' + i} role="option" tabIndex={-1} aria-selected={highlight === i}
-                onMouseDown={e => e.preventDefault()} onClick={() => jump(entry)}>
-                <Icon/><span>{room ? entry : linkTitle(entry)}</span>{!room && <small>{entry.kind === 'workflow' && 'Form · '}#{entry.channel}</small>}
-              </button>
-            })}
-          </div>}
-        </div>
+        <Switcher shortcut={shortcut} base={base} board={expired ? undefined : board} member={user.id} channels={channels}
+          favorites={favorites} search={search} change={changeSearch} jump={jump} ask={target => compose('question', target)}
+          commands={commands} pages={pagesToOpen}/>
         {forms ? <button disabled={!board} className="primary" aria-label="New workflow" onClick={() => editWorkflow()}><Plus/><span>New<span className="flow-wide"> workflow</span></span></button>
           : planning ? <button disabled={!board} className="primary" onClick={() => openFeature(-1)}><Plus/>New idea</button>
           : work ? <button disabled={!board} className="primary" onClick={() => setDialog('work')}><Plus/>New work item</button>
@@ -600,7 +561,7 @@ function Workspace({ account }: { account: Account }) {
               open={openThread} edit={editWorkflow} configure={item => { setWorkflow(item); setDialog('runner') }}
               start={startRequest}/>}
             {current && news && <WhatsNew open={(target, query) => {
-              if (target === 'search') return input.current?.focus()
+              if (target === 'search') return shortcut.current?.click()
               if (target === 'compose') return compose('discussion')
               if (target === 'agent' || target === 'preferences' || target === 'invite' || target === 'guide') return setDialog(target)
               history.replaceState({ ...history.state, fromNews: { target, query, top: column.current?.scrollTop } }, '')
