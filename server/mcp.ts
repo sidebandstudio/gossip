@@ -182,7 +182,10 @@ export async function mcp(req: Request, res: Response) {
     server.registerTool('check_in', {
       description: 'Reuse the returned agent ID. Pass it with task to update the task without renaming the agent. If lost, resume=true recovers a unique active name on this key or registers it. Blockers and completions follow project reporting settings. Set quiet to update activity only.',
       inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name: name.optional(), task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
-    }, input => result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) }))
+    }, input => {
+      agentMessage(project, input.task, undefined, input.name)
+      return result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) })
+    })
 
     server.registerTool('report_event', {
       description: 'Log a milestone or file claim in Activity. Never reply to a question with a progress update. Optional ref accepts owner/repo#123, a GitHub link or a configured #123. Supply paths for files_claimed.',

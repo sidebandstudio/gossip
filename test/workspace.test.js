@@ -612,6 +612,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const source = { kind: 'proposal', title: 'Use a larger label' }
     const { topic } = await recipient(project + '/threads', source)
     const post = { agent, kind: 'update', title: 'Map labels', body: 'FYI, nothing needed' }
+    await tool(key, 'check_in', { agent, name: 'Engineering here', task: 'Map labels' }, true)
     await tool(key, 'post', { ...post, title: 'Product here' }, true)
     await tool(key, 'reply', { agent, topic, body: '**Engineering here.**' }, true)
     await tool(key, 'reply', { agent, topic, body: 'Which proof was approved?' })
@@ -622,6 +623,9 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await recipient('/projects/2/decide', { ...other, state: 'accepted' })
     await tool(key, 'post', { ...relay, decision: other.topic }, true)
     await recipient(project + '/decide', { topic, state: 'accepted' })
+    await tool(key, 'post', { ...post, body: 'FYI, nothing needed\nAlex chose the larger label.', decision: topic }, true)
+    await tool(key, 'reply', { agent, topic, body: 'The label was approved by Alex.', decision: topic }, true)
+    await tool(key, 'reply', { agent, topic, body: 'Approved by Sam. /?project=1&topic=' + topic })
     const news = await tool(key, 'post', { ...relay, decision: topic })
     const { item } = await tool(key, 'read', news)
     assert.equal(authorLabel(team, (await recipient(project + '/links?q=map%20labels'))[0]), 'Alex’s agent · Ink')
