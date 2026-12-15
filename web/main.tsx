@@ -133,6 +133,7 @@ function Workspace({ account }: { account: Account }) {
   const [topic, setTopic] = useState(Number(initial.get('topic')) || 0)
   const [replyTo, setReplyTo] = useState(0)
   const shortcut = useRef<HTMLButtonElement>(null)
+  const pushNext = useRef(false)
   const column = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [behind, setBehind] = useState<number>()
@@ -150,15 +151,27 @@ function Workspace({ account }: { account: Account }) {
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
     if (dialog === 'request' && workflow) params.set('form', String(workflow.id))
-    const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#(reply|step|screenshot)-\d+$/.test(location.hash) ? location.hash : ''
-    const fromAttention = view === 'roadmap' && topic > 0 && history.state?.fromAttention
-    const fromNews = view === 'whats-new' && history.state?.fromNews
-    history.replaceState({ channel, view, topic, search, pages, messages, requestFilter, roadmapTab, fromAttention, fromNews }, '', '?' + params + hash)
-  }, [project.id, channel, view, topic, dialog, search, pages, messages, workflow, requestFilter, roadmapTab])
+    const push = pushNext.current
+    pushNext.current = false
+    const hash = !push && topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#(reply|step|screenshot)-\d+$/.test(location.hash) ? location.hash : ''
+    const url = '?' + params + hash
+    const current = push ? null : history.state
+    // WebKit limits history writes, so save the query once its results arrive.
+    if (current?.view && url === location.search + location.hash) {
+      if (search && search !== resultQuery) return
+      if (current.search === search && current.pages?.at(-1) === before) return
+    }
+    const fromAttention = view === 'roadmap' && topic > 0 && current?.fromAttention
+    const fromNews = view === 'whats-new' && current?.fromNews
+    const state = { channel, view, topic, search, pages, messages, requestFilter, roadmapTab, fromAttention, fromNews }
+    if (push) history.pushState(state, '', url)
+    else history.replaceState(state, '', url)
+  }, [project.id, channel, view, topic, dialog, search, resultQuery, pages, before, messages, workflow, requestFilter, roadmapTab])
 
   useEffect(() => {
     const restore = ({ state }: PopStateEvent) => {
       if (!state) return
+      pushNext.current = false
       if (boardFeed(state.view) !== feed || state.channel !== channel) setBoard(undefined)
       setChannel(state.channel)
       setMessages(!!state.messages)
@@ -243,7 +256,7 @@ function Workspace({ account }: { account: Account }) {
   }, [board])
   useEffect(() => {
     follow.current = true
-    setBehind(undefined)
+    if (behind !== undefined) setBehind(undefined)
     column.current?.scrollTo(0, 0)
   }, [view, channel, search, before, posters])
   useEffect(() => {
@@ -298,11 +311,11 @@ function Workspace({ account }: { account: Account }) {
   }
   function changeSearch(value: string, projectWide = false) {
     if (projectWide) {
-      history.pushState(null, '')
+      pushNext.current = true
       navigate('all')
     }
     setTopic(0)
-    setPages([])
+    if (pages.length) setPages([])
     setSearch(value)
   }
   function older() {
@@ -323,7 +336,7 @@ function Workspace({ account }: { account: Account }) {
     const item = board?.workflows?.find(w => w.id === id)
     if (!item) {
       sharedForm.current = id
-      history.pushState(null, '')
+      pushNext.current = true
       navigate('workflows')
       return
     }
@@ -373,7 +386,7 @@ function Workspace({ account }: { account: Account }) {
   }
   function jump(item: LinkTarget | string) {
     if (typeof item !== 'string' && item.kind === 'workflow') return startRequest(item.id)
-    history.pushState(null, '')
+    pushNext.current = true
     if (typeof item === 'string') return navigate('all', item)
     navigate(item.kind === 'document' ? 'documents' : item.kind === 'work' ? 'board' : item.kind === 'request' ? 'workflows' : 'all')
     setTopic(item.id)
@@ -413,7 +426,7 @@ function Workspace({ account }: { account: Account }) {
   const pagesToOpen: Shortcut[] = destinations.map(key => ({
     ...views[key], detail: key === 'catchup' && board?.unreadInbox ? board.unreadInbox + ' unread'
       : key === 'saved' && board?.due ? board.due + ' due' : undefined,
-    run: () => { history.pushState(null, ''); navigate(key) }
+    run: () => { pushNext.current = true; navigate(key) }
   }))
   const people = board?.members.map(m =>
     <button className="person" key={m.id} disabled={m.id === user.id} title={'Ask ' + m.name} onClick={() => compose('question', 'recipient:' + m.id)}>
@@ -565,7 +578,7 @@ function Workspace({ account }: { account: Account }) {
               if (target === 'compose') return compose('discussion')
               if (target === 'agent' || target === 'preferences' || target === 'invite' || target === 'guide') return setDialog(target)
               history.replaceState({ ...history.state, fromNews: { target, query, top: column.current?.scrollTop } }, '')
-              history.pushState(null, '')
+              pushNext.current = true
               navigate(target === 'shipped' ? 'roadmap' : target)
               if (target === 'shipped') setRoadmapTab('shipped')
             }}/>}
