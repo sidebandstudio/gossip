@@ -56,11 +56,17 @@ export function useAlert(board: Board | undefined, key: string, mode: string, vi
         }
       } catch { /* Some browsers expose permission but require a service worker to display alerts. */ }
     }
-    // Give a focused tab the first chance to consume this event without interrupting the reader.
+    // A focused tab can consume the event immediately. Other tabs may see stale storage
+    // even after a lock changes hands, so skip contenders while the write propagates.
+    const settle = 350
     const timer = setTimeout(() => {
-      if (navigator.locks) void navigator.locks.request(tag, deliver).catch(() => {})
-      else deliver()
-    }, document.hidden || !document.hasFocus() ? 350 : 0)
+      if (!navigator.locks) return deliver()
+      void navigator.locks.request(tag + ':' + time, { ifAvailable: true }, async lock => {
+        if (!lock) return
+        deliver()
+        await new Promise(resolve => setTimeout(resolve, settle))
+      }).catch(() => {})
+    }, document.hidden || !document.hasFocus() ? settle : 0)
     return () => {
       cancelled = true
       clearTimeout(timer)
