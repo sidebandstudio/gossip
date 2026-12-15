@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
-export function Modal({ close, children }: { close: () => void; children: ReactNode }) {
+export function Modal({ close, children }: { close?: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
@@ -14,10 +14,10 @@ export function Modal({ close, children }: { close: () => void; children: ReactN
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.stopPropagation(); close() }}
-    onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
+  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.stopPropagation(); if (close) close(); else e.preventDefault() }}
+    onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === e.currentTarget) close?.() }}>
     <div className="modal">
-      <button className="close" aria-label="Close" onClick={close}><X/></button>
+      <button className="close" aria-label="Close" disabled={!close} onClick={close}><X/></button>
       {children}
     </div>
   </dialog>
