@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, UserRound, X } from 'lucide-react'
-import { kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot } from '../model.ts'
+import { kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
 import { useScreenshots } from './capture.tsx'
 import { useReview } from './screenshots.tsx'
+import { SaveButtons } from './saved.tsx'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
@@ -493,6 +494,7 @@ function QuickReactions({ wall, ...props }: ReactionTarget & { wall: boolean }) 
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setExpanded(false) }}
     onKeyDown={e => { if (e.key === 'Escape') { e.currentTarget.querySelector('button')?.focus(); setExpanded(false) } }}>
     <button title="React" aria-label="React" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><SmilePlus/></button>
+    <SaveButtons quick base={props.base} topic={props.topic} time={props.board.savedTopics?.includes(props.topic) ? null : undefined}/>
     <ReactionButtons {...props} reply={0} kinds={wall ? allReactions : reactions} list={list} fail={setError} refresh={() => setError('')}/>
     {error && <small role="alert" className="error">{error}</small>}
   </div>
@@ -507,7 +509,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const path = member + base + '/threads/' + id
   const [draft, setDraft, clear, busy, setBusy, temporary] = useDraft(path, empty)
   const shots = useScreenshots(path, busy)
-  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; backlinks: Backlink[]; screenshots?: Screenshot[] }>()
+  const [thread, setThread] = useState<{ item: Topic; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; bookmarks: Bookmark[]; backlinks: Backlink[]; screenshots?: Screenshot[] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
@@ -632,6 +634,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     setBusy(false)
   }
   const byReply = Object.groupBy(thread?.reactions ?? [], r => r.reply)
+  const bookmarks = new Map(thread?.bookmarks.map(b => [b.reply, b.remindAt]))
   function reactionBar(reply: number, message: Author & { body: string }) {
     const bar = <div className="reactions">
       <ReactionButtons base={base} board={board} topic={id} member={member} reply={reply} list={byReply[reply]}
@@ -646,6 +649,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         <Quote/>Quote</button>}
       {!!reply && <button type="button" title="Copy reply link" aria-label={copied === reply ? 'Copied' : 'Copy reply link'}
         onClick={() => void copyLink(reply)}>{copied === reply ? <Check/> : <Link2/>}</button>}
+      <SaveButtons base={base} topic={id} reply={reply} time={bookmarks.get(reply)}/>
     </div>
     if (!planning && !(log && reply)) return bar
     return <details className="rm-tools" name="message-actions" onKeyDown={e => {

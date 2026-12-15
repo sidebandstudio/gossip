@@ -1,7 +1,9 @@
 import { createRoot } from 'react-dom/client'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
 import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
+import { Modal } from './modal.tsx'
+import { Saved, useReminders } from './saved.tsx'
 import { Attention, CatchUp } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
@@ -17,27 +19,6 @@ import './style.css'
 
 const PosterHelp = lazy(() => import('./wall.tsx').then(module => ({ default: module.PosterHelp })))
 
-function Modal({ close, children }: { close: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    const heading = dialog.querySelector('h2')!
-    heading.id = 'dialog-title'
-    heading.tabIndex = -1
-    const field = dialog.querySelector(':is(input, textarea, label > select):enabled:not([readonly], details:not([open]) *)')
-      ?? dialog.querySelector(':is(select, button):enabled:not(.close, details:not([open]) *)') ?? heading
-    field.setAttribute('autofocus', '')
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
-    <div className="modal">
-      <button className="close" aria-label="Close" onClick={close}><X/></button>
-      {children}
-    </div>
-  </dialog>
-}
-
 const views = {
   all: { label: 'Home', Icon: House },
   activity: { label: 'Activity', Icon: History },
@@ -48,6 +29,8 @@ const views = {
   documents: { label: 'Documents', Icon: FileText },
   inbox: { label: 'Inbox', Icon: Inbox },
   catchup: { label: 'Catch up', Icon: Inbox },
+  saved: { label: 'Saved', Icon: Inbox },
+  reminders: { label: 'Reminders', Icon: Inbox },
   needs: { label: 'Needs you', Icon: Inbox },
   questions: { label: 'Questions', Icon: CircleHelp },
   decisions: { label: 'Decisions', Icon: Lightbulb },
@@ -101,6 +84,8 @@ function Workspace({ account }: { account: Account }) {
   const base = '/projects/' + project.id
   const [board, setBoard] = useState<Board>()
   const [version, setVersion] = useState(0)
+  const refresh = useCallback(() => setVersion(v => v + 1), [])
+  useReminders(board, refresh)
   const [expired, setExpired] = useState(false)
   const [offline, setOffline] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -281,21 +266,22 @@ function Workspace({ account }: { account: Account }) {
     setMenu(false)
     setError('')
   }
-  function openThread(id: number, reply = false, image?: number) {
+  function openThread(id: number, { compose, image, reply }: { compose?: boolean; image?: number; reply?: number } = {}) {
     const match = board?.topics.find(t => t.id === id)
     const change = !search && match?.change
-    const jump = match?.matchReply || (change && change.reply) || (!change && view !== 'activity' && match?.agentReply)
+    const jump = reply ?? (match?.matchReply || (change && change.reply) || (!change && view !== 'activity' && match?.agentReply))
     const step = match?.matchStep?.id || (change && change.step)
     const hash = image ? 'screenshot-' + image : jump ? 'reply-' + jump : step ? 'step-' + step : ''
     if (id === topic) {
-      if (hash) location.hash = hash
+      if (hash || reply === 0) location.hash = hash
+      if (reply === 0) document.querySelector('.thread')?.scrollTo(0, 0)
       return
     }
     const url = new URL(location.href)
     url.searchParams.set('topic', String(id))
     url.hash = hash
     history.pushState(null, '', url)
-    setReplyTo(reply ? id : 0)
+    setReplyTo(compose ? id : 0)
     setTopic(id)
   }
   function openFeature(id: number) {
@@ -314,6 +300,8 @@ function Workspace({ account }: { account: Account }) {
     setSearch(value)
   }
   function older() {
+    const bookmark = board?.saved?.at(-1)
+    if (bookmark) return setPages([...pages, bookmark.saved + ':' + bookmark.id])
     const last = board?.topics.at(-1)
     if (!last) return
     const time = channel && view === 'all' && !search.trim() ? last.created : last.updated
@@ -413,7 +401,8 @@ function Workspace({ account }: { account: Account }) {
     ? board?.agents.filter(a => Date.now() - a.seen < 86400000).slice(0, 3) : undefined
   const needs = view === 'needs' && !search
   const catching = view === 'catchup' && !search
-  const inbox = !search && (view === 'inbox' || needs || catching)
+  const saved = view === 'saved' || view === 'reminders'
+  const inbox = !search && (view === 'inbox' || needs || catching || saved)
   const home = !channel && (view === 'all' || view === 'activity' || view === 'whats-new')
   const news = home && view === 'whats-new' && !search
   const clean = !search && !before && !channel && view === 'all'
@@ -471,6 +460,7 @@ function Workspace({ account }: { account: Account }) {
         return <button key={key} className={(view === key || home && key === 'all' || inbox && key === 'inbox') && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
           {key === 'inbox' && !!board?.unreadInbox && <b className="count" aria-label={board.unreadInbox + ' unread'}>{board.unreadInbox}</b>}
+          {key === 'inbox' && !!board?.due && <span className="due-dot" role="img" aria-label="Reminders due"/>}
           {key === 'workflows' && !!board?.pendingRequests &&
             <b className="count" aria-label={board.pendingRequests + ' awaiting your review'}>{board.pendingRequests}</b>}
         </button>
@@ -568,10 +558,11 @@ function Workspace({ account }: { account: Account }) {
             <button aria-pressed={view === 'activity'} onClick={() => navigate('activity')}><Bot/>Activity</button>
             <WhatsNewTab member={user.id} active={news && !!current} open={() => navigate('whats-new')}/>
           </div>}
-          {inbox && <div className="tabs">
+          {inbox && <div className="tabs inbox-tabs">
             <button aria-pressed={view === 'inbox'} onClick={() => navigate('inbox')}>Messages</button>
             <button aria-pressed={catching} onClick={() => navigate('catchup')}>Catch up</button>
             <button aria-pressed={needs} onClick={() => navigate('needs')}>Needs you</button>
+            <button aria-pressed={saved} onClick={() => navigate('saved')}>Saved{!!board?.due && <span className="due-dot" role="img" aria-label="Reminders due"/>}</button>
           </div>}
           {channel && <div className="tabs">
             {wall && <button aria-pressed={posters} onClick={() => navigate('all', channel)}>Posters</button>}
@@ -603,7 +594,11 @@ function Workspace({ account }: { account: Account }) {
               navigate(target === 'shipped' ? 'roadmap' : target)
               if (target === 'shipped') setRoadmapTab('shipped')
             }}/>}
-            {current && !news && !work && !forms && !planning && <>
+            {current && saved && <Saved base={base} board={board} due={view === 'reminders'} first={!before} search={search}
+              toggle={() => navigate(view === 'saved' ? 'reminders' : 'saved')} open={(id, reply) => openThread(id, { reply })}/>}
+            {current && !news && !work && !forms && !planning && !saved && <>
+              {(clean || inbox) && !!board.due && <button className="due-banner" onClick={() => navigate('reminders')}>
+                <span className="due-dot"/>{board.due === 1 ? '1 reminder due' : board.due + ' reminders due'}<ArrowRight/></button>}
               {!!checkIns?.length && <>
                 <details className="focus-list check-ins" open>
                   <summary>Agent check-ins <small>Last 24 hours</small></summary>
@@ -618,13 +613,13 @@ function Workspace({ account }: { account: Account }) {
                 open={openThread} feature={openFeature} timeline={timeline} more={() => navigate('needs')}/>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
               {catching && <CatchUp board={board} base={base} first={!before} open={openThread} selected={topic}
-                refresh={() => setVersion(v => v + 1)} needs={() => navigate('needs')}/>}
+                refresh={refresh} needs={() => navigate('needs')}/>}
               {!needs && !catching && (chat ? board.topics.toReversed() : board.topics).map((item, index, items) =>
                 clean && item.nextAction && board.home?.some(row => row.topic === item.id) ? null : <Row base={base} timeline={view === 'activity' && !search}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
-                open={() => openThread(item.id, posters && !item.replies)}
-                inspect={() => openThread(item.id, false, item.screenshot)} key={item.id}/>)}
+                open={() => openThread(item.id, { compose: posters && !item.replies })}
+                inspect={() => openThread(item.id, { image: item.screenshot })} key={item.id}/>)}
               {!needs && !catching && !board.topics.length && !checkIns?.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : view === 'activity' ? 'No activity yet' : 'Nothing here yet'}</h2>
@@ -636,7 +631,7 @@ function Workspace({ account }: { account: Account }) {
             </>}
             {current && !news && !work && !chat && !planning && <div className="pager">
                 {before && <button onClick={() => setPages(pages.slice(0, -1))}>Newer</button>}
-                {board.topics.length === 40 && <button className="push" onClick={older}>Older</button>}
+                {(board.saved ?? board.topics).length === 40 && <button className="push" onClick={older}>Older</button>}
             </div>}
           </div>
           {chat && behind && <div className="jump-latest"><button onClick={() => {
