@@ -21,6 +21,10 @@ export type SavedMessage = Author & {
   title: string; kind: Kind; channel: string; body: string; image: string | null
 }
 export type Bookmark = Pick<SavedMessage, 'reply' | 'remindAt'>
+export type LinkPreview = {
+  project: number; title: string; channel: string; kind: Kind; state: string; stage: string | null; excerpt: string
+}
+export type LinkPreviews = Record<number, LinkPreview>
 export type Change = {
   kind: 'post' | 'reply' | 'revision' | 'decision' | 'share' | 'step'
   member: number | null; agent?: number; reply?: number; step?: number; body?: string; version?: number
@@ -102,6 +106,7 @@ export type RequestDetail = {
   steps: { id: number; state: RequestState; note: string; url: string; member: number | null; created: number }[]
 }
 export type Board = {
+  previews?: LinkPreviews
   due: number
   asOf: number
   nextReminder: number | null
