@@ -16,6 +16,11 @@ export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096,
 export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
 export type Pin = { image: number; x: number; y: number }
 export type Receipt = { topic: number; updated: number; reply: number }
+export type SavedMessage = Author & {
+  id: number; topic: number; reply: number; saved: number; remindAt: number | null
+  title: string; kind: Kind; channel: string; body: string; image: string | null
+}
+export type Bookmark = Pick<SavedMessage, 'reply' | 'remindAt'>
 export type Change = {
   kind: 'post' | 'reply' | 'revision' | 'decision' | 'share' | 'step'
   member: number | null; agent?: number; reply?: number; step?: number; body?: string; version?: number
@@ -97,6 +102,11 @@ export type RequestDetail = {
   steps: { id: number; state: RequestState; note: string; url: string; member: number | null; created: number }[]
 }
 export type Board = {
+  due: number
+  asOf: number
+  nextReminder: number | null
+  saved?: SavedMessage[]
+  savedTopics?: number[]
   hasWorkflows?: boolean
   workflows?: Workflow[]
   pendingRequests: number

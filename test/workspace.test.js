@@ -981,6 +981,56 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual((await asker('/projects/2/board?view=needs')).topics, [])
   })
 
+  await t.test('saves and reminders belong to the reader, even on the same message', async () => {
+    const { topic } = await recipient(project + '/threads', { kind: 'question', title: 'Choose a trail', recipient: 1 })
+    await recipient(project + '/replies', { topic, body: 'Birch loop' })
+    await recipient(project + '/replies', { topic, body: 'Oak valley' })
+    const read = () => asker(project + '/threads/' + topic)
+    const { replies } = await read()
+    const root = { topic, active: true, reply: 0 }
+    const message = { ...root, reply: replies[0].id }
+    const newer = { ...root, reply: replies[1].id }
+    const saved = project + '/board?view=saved'
+    const path = project + '/saved'
+    await asker('/projects/2/saved', message, 404)
+    await asker(path, { ...message, reply: replies[1].id + 1 }, 404)
+    const other = await recipient(project + '/threads', { kind: 'discussion', title: 'Another post' })
+    await asker(path, { ...message, ...other }, 404)
+    await asker(path, { ...message, remindAt: Date.now() - 1 }, 400)
+    await asker(path, { ...root, member: 1 })
+    await asker(path, message)
+    await asker(path, newer)
+    const list = (await asker(saved)).saved
+    assert.deepEqual(list.map(i => i.reply), [newer.reply, message.reply, 0])
+    const page = await asker(saved + '&before=' + list[0].saved + ':' + list[0].id)
+    assert.deepEqual(page.saved, list.slice(1))
+    assert.deepEqual((await asker(saved + '&q=birch')).saved, [list[1]])
+    assert.deepEqual((await recipient(saved)).saved, [])
+    assert.deepEqual((await asker('/projects/2/board?view=saved')).saved, [])
+    const { key } = await asker(project + '/keys', { name: 'Reader', scope: 'read' })
+    assert.equal((await tool(key, 'read', { topic })).bookmarks, undefined)
+    await tool(key, 'brief', { view: 'saved' }, true)
+    const remindAt = Date.now() + 250
+    await asker(path, { ...newer, remindAt })
+    await asker(path, newer)
+    assert.equal((await asker(saved)).nextReminder, remindAt)
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, remindAt - Date.now() + 1)))
+    const due = await asker(project + '/board?view=reminders')
+    assert.equal(due.due, 1)
+    assert.deepEqual(due.saved.map(t => t.reply), [newer.reply])
+    assert.equal((await recipient(saved)).due, 0)
+    await asker(path, { ...newer, remindAt: null })
+    const thread = await read()
+    assert.equal(thread.item.unread, true)
+    assert.equal(thread.item.nextAction, 'Reply requested')
+    assert.equal(thread.item.following, false)
+    assert.equal(thread.bookmarks.length, 3)
+    assert.equal((await asker(saved)).due, 0)
+    await asker(path, { ...newer, active: false })
+    await asker(path, { ...newer, remindAt: null })
+    assert.equal((await read()).bookmarks.length, 2)
+  })
+
   await t.test('needs you stays paged when Home only has space for a few actions', async () => {
     await recipient(project + '/channels', { name: 'intake' })
     const route = project + '/board?view=needs&channel=intake'
