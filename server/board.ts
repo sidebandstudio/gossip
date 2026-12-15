@@ -159,7 +159,7 @@ const unread = `((seen.updated IS NULL OR seen.updated<${changed} OR seen.reply<
 const change = `CASE
   WHEN shared.created=${changed} THEN json_object('kind','share','member',shared.member,'reply',shared.reply,
     'body',(SELECT substr(body,1,240) FROM replies WHERE id=shared.reply))
-  WHEN step.created=${changed} THEN json_object('kind','step','member',step.member,'step',step.id,'body',substr(step.note,1,240))
+  WHEN step.created=${changed} THEN json_object('kind','step','member',step.member,'agent',step.agent,'step',step.id,'body',substr(step.note,1,240))
   WHEN doc.created=${changed} THEN json_object('kind','revision','member',doc.member,'agent',doc.agent,'version',doc.version)
   WHEN last.created=${changed} THEN json_object('kind','reply','member',last.member,'agent',last.agent,'reply',last.id,'body',substr(last.body,1,240))
   WHEN t.decidedBy IS NOT NULL THEN json_object('kind','decision','member',t.decidedBy)
@@ -289,7 +289,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     ${query.q ? `CASE WHEN hit.id IS NOT NULL THEN json_object('id',hit.id,'note',${snippet('hit.note')}) END AS matchStep,` : ''}
     ${title} AS title, ${bump} AS updated, ${preview} AS preview, ${target} AS matchReply, ${unread} AS unread,
     CASE WHEN t.kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
-    ${timeline ? 'progress.member AS stepBy, substr(progress.note,1,160)' :
+    ${timeline ? 'progress.member AS stepBy, progress.agent AS stepAgent, substr(progress.note,1,160)' :
       "CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END"} AS requestNote
     FROM topics t ${work} ${activity} ${recent} ${request}
     WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)

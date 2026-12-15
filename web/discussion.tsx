@@ -81,7 +81,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
   const step = item.kind === 'request' && (!latest || latest.created < item.updated)
   if (timeline) return <div className="row activity-row">
     {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
-      : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
+      : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: item.stepAgent ?? null } : latest ?? item} board={board} time={item.updated}/>}
     <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
     <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body}/>}</div>
     <button className="replies" aria-current={selected ? 'true' : undefined} onClick={open}>

@@ -46,6 +46,7 @@ export type Topic = Author & {
   version?: number
   requestNote?: string
   stepBy?: number | null
+  stepAgent?: number | null
   replies: number
   sharedBy?: number
   latest?: Reply
@@ -86,7 +87,7 @@ export type FocusItem = {
   topic: number; title: string; action: string; unread: boolean; onRoadmap?: boolean; reason?: string; actionAgent?: number; actionMember?: number
 }
 export type RequestState = 'pending' | 'queued' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
-export type RunnerRule = { members: number[]; when?: { field: number; value: string | boolean } }
+export type RunnerRule = { members: number[]; agents?: boolean; when?: { field: number; value: string | boolean } }
 export type FormField = {
   label: string; type: 'text' | 'paragraph' | 'choice' | 'checkbox'; required: boolean; hint: string; choices: string[]
 }
@@ -103,7 +104,7 @@ export type RequestDetail = {
   workflow: number; name: string; version: number; paused: boolean; predatesRunner: boolean
   runner?: { online: boolean; version: number }
   inputs: { label: string; type: FormField['type']; value: string | boolean }[]
-  steps: { id: number; state: RequestState; note: string; url: string; member: number | null; created: number }[]
+  steps: { id: number; state: RequestState; note: string; url: string; member: number | null; agent: number | null; created: number }[]
 }
 export type Board = {
   previews?: LinkPreviews
