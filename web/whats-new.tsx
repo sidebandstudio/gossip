@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, BookOpen, Bookmark, Bot, CheckCheck, FileText, Hash, ImagePlus, Inbox, Lightbulb, Link2, Map as MapIcon, MessageCircle, MessagesSquare, Search, Settings, SquareKanban, UserPlus, Workflow } from 'lucide-react'
+import { ArrowRight, Bell, BookOpen, Bookmark, Bot, CheckCheck, FileText, Hash, ImagePlus, Inbox, Lightbulb, Link2, Map as MapIcon, MessageCircle, MessagesSquare, Search, Settings, SquareKanban, UserPlus, Workflow } from 'lucide-react'
 import conversation from './conversation.svg'
 
 const releases = [
   { date: '2026-12-14', features: [
+    { icon: Bell, title: 'Choose when Gossip gets your attention', to: 'preferences', link: 'Set browser alerts',
+      body: 'Opt into alerts for new Inbox activity, reminders or both. Alerts work while this project is open in the background. Names and message text stay out of notifications.' },
     { icon: Link2, title: 'Preview a link in the conversation', to: 'compose', link: 'Share a link',
       body: 'Put a link on its own line to show a compact preview. Gossip links include the latest project details. External previews use only the link and its label, so sharing stays private.' },
     { icon: Bookmark, title: 'Save a message for later', to: 'saved', link: 'Open Saved',

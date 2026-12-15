@@ -191,8 +191,8 @@ export function home(project: number, member: number, query: z.infer<typeof filt
 }
 
 export function unreadInbox(project: number, member: number) {
-  return db.prepare(`SELECT count(*) AS total FROM topics t ${activity}
-    WHERE t.project=? AND ${inbox} AND ${unread}`).get({ member }, project)?.total
+  return db.prepare(`SELECT count(*) AS unreadInbox,max(${changed}) AS latestUnread FROM topics t ${activity}
+    WHERE t.project=? AND ${inbox} AND ${unread}`).get({ member }, project)
 }
 
 const content = `CASE WHEN t.kind='document' THEN (SELECT body FROM revisions
