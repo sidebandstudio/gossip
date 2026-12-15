@@ -5,7 +5,7 @@ import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
 import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, splitTopic, topics, unreadInbox } from './board.ts'
+import { channel, decide, digest, digestOffsets, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, splitTopic, topics, unreadInbox } from './board.ts'
 import { screenshot } from './screenshots.ts'
 import { reminders, savedMessages, saveMessage } from './saved.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
@@ -96,6 +96,9 @@ api.get('/board', (req, res) => {
     FROM topics WHERE project=?`).get(member, project)
   const personal = reminders(project, member)
   const sidebar = { ...directory(project), ...counts, ...personal, ...unreadInbox(project, member) }
+  if (req.query.view === 'digest') {
+    return res.json({ ...sidebar, topics: [], digest: digest(project, member, personal.asOf, digestOffsets.parse(req.query)) })
+  }
   if (req.query.view === 'saved' || req.query.view === 'reminders') {
     const saved = savedMessages(project, member, req.query, req.query.view === 'reminders' ? personal.asOf : undefined)
     return res.json({ ...sidebar, saved, topics: [] })

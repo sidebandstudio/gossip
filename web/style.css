@@ -809,3 +809,51 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
 @media (pointer: coarse) {
   .agent-context summary { min-height: 44px }
 }
+
+.digest { width: min(900px,100%); margin: 0 auto; container-type: inline-size; padding-block: 6px 16px }
+.digest header, .digest header span, .digest-item small { display: flex; align-items: center; gap: 8px }
+.digest > header { padding: 0; border: none; gap: 4px; flex-wrap: wrap; margin-bottom: 18px }
+.digest header h2 { font-size: 21px; letter-spacing: -.025em }
+.digest time { font-size: 13px }
+.digest section { margin-block: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
+.digest section header { justify-content: flex-start; border: none; padding: 6px 16px; min-height: 48px }
+.digest section header > small { margin-left: 3px }
+.digest header h3 { font-size: 15px; letter-spacing: -.01em }
+.digest header b { background: var(--hover); font-size: 12px; padding: 2px 7px; border-radius: 10px; font-weight: 550 }
+.digest header .waiting { color: #ffb08d }
+.digest header .merged { color: #cbb0ff }
+.digest header button { padding: 6px; margin-inline: -3px }
+.digest header button:enabled:hover { background: var(--hover) }
+.digest header .push small { white-space: nowrap }
+.digest-item, .digest section p { padding: 10px 16px; min-height: 48px; border-top: 1px solid var(--line); font-size: 14px }
+.digest-item { width: 100%; border-radius: 0; display: grid; grid-template-columns: minmax(0,1.9fr) minmax(0,1.1fr) minmax(0,1fr) 16px; gap: 10px }
+.digest-item:last-child { border-radius: 0 0 11px 11px }
+.digest-item:hover, .digest-item[aria-current] { background: var(--hover) }
+.digest-item .avatar { width: 21px; height: 21px; font-size: 11px; border-radius: 6px }
+.digest-item .avatar svg, .digest-item > svg { width: 14px }
+.digest-item > svg { color: var(--muted) }
+.digest-item span, .digest-item small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.digest-item small { gap: 6px; font-size: 12px }
+.digest-item .digest-detail { display: block; text-align: right }
+.digest-item[data-agent] > span { font-size: 13px; color: #c2cec8; font-weight: 490 }
+.digest-item[data-agent] small:first-of-type { color: #9ec6e4 }
+@container (max-width: 730px) {
+  .digest > header { margin-bottom: 10px }
+  .digest section { margin-block: 9px }
+  .digest section header { padding: 4px 10px; min-height: 40px; gap: 6px }
+  .digest-item { grid-template-columns: minmax(0,1fr) auto 12px; padding: 7px 10px; gap: 3px 6px }
+  .digest-item > span { grid-column: 1 / 3 }
+  .digest-item > svg { grid-column: 3; grid-row: 1 / 3 }
+  .digest-item .digest-detail { max-width: 38cqw }
+  .digest-item.with-reason .digest-detail { grid-column: 1 / 3; max-width: 100%; text-align: left; color: #ffb7aa }
+  .digest-item .avatar { width: 17px; height: 17px; font-size: 10px }
+}
+@media (max-width: 480px) {
+  .home-tabs { gap: 12px }
+  .home-tabs button { font-size: 13px }
+  .home-tabs button svg { display: none }
+}
+@media (max-width: 360px) {
+  .home-tabs { gap: 8px }
+  .home-tabs button { font-size: 12px }
+}

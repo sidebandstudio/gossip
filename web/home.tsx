@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, GitMerge, History, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
-import { agentLead, authorLabel, homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
+import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, GitMerge, History, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
+import { agentLead, authorLabel, digestSize, homeLimit, needsHelp, type Board, type Digest, type FocusItem, type Topic } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import { Avatar, Time } from './discussion.tsx'
 import illustration from './conversation.svg'
@@ -63,6 +63,51 @@ export function NeedsYou({ board, base, open, selected, first, refresh }: {
       </div>
     })}
   </section>
+}
+
+const sections = {
+  waiting: [CircleHelp, 'Waiting for you', 'No decisions waiting'],
+  merged: [GitMerge, 'Merged', 'No merges reported in the last 24 hours'],
+  blocked: [TriangleAlert, 'Blocked', 'No current blockers']
+} as const
+
+export function DailyDigest({ board, data, pages, selected, page, open, feature, timeline }: {
+  board: Board; data: Digest; pages: Partial<Record<keyof Digest, number>>; selected: number
+  page: (key: keyof Digest, start: number) => void; open: (id: number) => void; feature: (id: number) => void; timeline: (id: number) => void
+}) {
+  return <div className="digest">
+    <header><h2>Daily digest</h2><time>{new Date(board.asOf).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</time></header>
+    {(['waiting','merged','blocked'] as const).map(key => {
+      const [Icon, label, empty] = sections[key]
+      const rows = data[key]
+      const total = rows[0]?.total ?? 0
+      const start = pages[key] ?? 0
+      return <section key={key} aria-label={label}>
+        <header>
+          <Icon className={key}/><h3>{label}</h3><b>{total}</b>
+          {key === 'merged' && <small>Last 24 hours</small>}
+          {total > digestSize && <span className="push">
+            <small aria-live="polite">{start + 1}–{start + rows.length}</small>
+            <button aria-label={'Previous · ' + label} disabled={!start} onClick={() => page(key, start - digestSize)}><ChevronLeft/></button>
+            <button aria-label={'Next · ' + label} disabled={start + rows.length >= total} onClick={() => page(key, start + digestSize)}><ChevronRight/></button>
+          </span>}
+        </header>
+        {!rows.length && <p>{empty}</p>}
+        {rows.map(row => {
+          const by = authorLabel(board, row)
+          return <button className={'digest-item' + (key === 'blocked' && row.topic ? ' with-reason' : '')}
+            key={row.topic || 'agent-' + row.agent} data-agent={row.agent || undefined}
+            aria-current={selected === row.topic || undefined} onClick={() => row.topic ?
+              key === 'blocked' ? feature(row.topic) : open(row.topic) : timeline(row.agent!)}>
+            <span title={row.title}>{row.title}</span>
+            <small><Avatar label={by} bot={!!row.agent}/><span title={by}>{by}</span></small>
+            <small className="digest-detail" title={row.detail ?? undefined}>{row.detail || <Time value={row.created}/>}</small>
+            <ChevronRight/>
+          </button>
+        })}
+      </section>
+    })}
+  </div>
 }
 
 export function Activity({ board, checkIns, timeline, team, render }: {

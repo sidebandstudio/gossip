@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { agentAccess } from './auth.ts'
-import { checkIn, decide, directory, filters, home, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
+import { checkIn, decide, digest, directory, filters, home, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
 import { eventKinds, fyi, needsHelp, questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
@@ -64,10 +64,15 @@ export async function mcp(req: Request, res: Response) {
     return { client: key, reader: agent ?? 0 }
   }
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use view needs for questions, reviews and blockers, catchup for unread inbox changes without marking them read, discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes messages and activity. Only people approve. Review replies before resolving.',
+    description: 'Use digest for your pending decisions, project merges in the last 24 hours and current blockers. It returns three rows per section. Use offset to page. Use needs for questions, reviews and blockers, catchup for unread inbox changes, discussion for conversations, activity for agent and workflow updates, inbox for direct activity, or workflows for requests. Only people approve.',
     inputSchema: filters.extend({ agent: id.optional().describe('Use this agent’s read history instead of the shared key.') })
   }, query => {
     const client = reader(query.agent)
+    if (query.view === 'digest') {
+      const { offset } = query
+      const asOf = Date.now()
+      return result({ asOf, ...digest(project, member, asOf, { waiting: offset, merged: offset, blocked: offset }) })
+    }
     const rows = topics(project, member, query, 6, client)
     const work = ['all','needs'].includes(query.view) && !query.channel && !query.offset && !query.before
       ? directory(project).agents.filter(a => (query.view === 'needs' ? needsHelp(a, member) : a.status !== 'done' && a.status !== 'idle') && query.q.toLowerCase().split(/\s+/)
