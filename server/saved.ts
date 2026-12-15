@@ -31,10 +31,11 @@ export function saveMessage(project: number, member: number, body: unknown) {
 
 export function reminders(project: number, member: number) {
   const now = Date.now()
-  const row = db.prepare(`SELECT count(*) FILTER(WHERE remindAt<=?) AS due, min(remindAt) FILTER(WHERE remindAt>?) AS next
+  const row = db.prepare(`SELECT count(*) FILTER(WHERE remindAt<=:now) AS due, max(remindAt) FILTER(WHERE remindAt<=:now) AS latestDue,
+      min(remindAt) FILTER(WHERE remindAt>:now) AS nextReminder
     FROM bookmarks b JOIN topics t ON t.id=b.topic WHERE b.member=? AND t.project=? AND remindAt IS NOT NULL`)
-    .get(now, now, member, project)!
-  return { due: Number(row.due), nextReminder: row.next && Number(row.next), asOf: now }
+    .get({ now }, member, project)
+  return { ...row, asOf: now }
 }
 
 const search = filters.pick({ before: true, q: true })

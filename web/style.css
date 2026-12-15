@@ -242,6 +242,10 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .modal { padding: 30px; display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; overflow-wrap: anywhere }
 .modal h2 { margin-right: 32px }
 .modal h3 { margin-top: 10px }
+.alert-settings { display: grid; gap: 10px; padding: 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas) }
+.alert-settings b { display: flex; align-items: center; gap: 8px }
+.alert-settings b svg { color: var(--accent) }
+.alert-settings p { font-size: 13px; line-height: 1.45 }
 .close { position: absolute; top: 20px; right: 20px }
 .copy { gap: 4px; border: 1px solid var(--border); background: var(--control); color: var(--text); border-radius: 7px; padding-right: 6px }
 .copy input { border: none; font-family: monospace; font-size: 13px }

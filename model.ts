@@ -108,6 +108,8 @@ export type RequestDetail = {
 export type Board = {
   previews?: LinkPreviews
   due: number
+  latestDue: number | null
+  latestUnread: number | null
   asOf: number
   nextReminder: number | null
   saved?: SavedMessage[]

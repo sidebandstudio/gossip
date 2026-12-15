@@ -1,9 +1,10 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, Bell, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
 import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
 import { Saved, useReminders } from './saved.tsx'
+import { AlertSettings, useAlert } from './alerts.tsx'
 import { Attention, CatchUp } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
@@ -87,6 +88,18 @@ function Workspace({ account }: { account: Account }) {
   const refresh = useCallback(() => setVersion(v => v + 1), [])
   useReminders(board, refresh)
   const [expired, setExpired] = useState(false)
+  const alertKey = 'alerts-' + project.id
+  const alerts = preferences.get(alertKey) || ''
+  const alertScope = 'gossip:alerts:' + user.id + ':' + project.id
+  useAlert(board, alertScope, expired ? '' : alerts, 'catchup', navigate)
+  useAlert(board, alertScope, expired ? '' : alerts, 'reminders', navigate)
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === preferenceKey || event.key === null) setPreferences(new URLSearchParams(event.newValue || ''))
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [preferenceKey])
   const [offline, setOffline] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -542,6 +555,7 @@ function Workspace({ account }: { account: Account }) {
       {detail && !split && !planning ? <div className="content">{detail}</div> : <>
           {!planning && <div className="feedtitle">
             <h1>{search ? 'Search results' : channel ? '# ' + channel : home ? 'Home' : inbox ? 'Inbox' : views[view].label}</h1>
+            {inbox && !search && <button className="channel-settings" title="Browser alerts" aria-label="Browser alerts" onClick={() => setDialog('preferences')}><Bell/></button>}
             {clean && !!board?.unreadInbox && <button className="catch-link" onClick={() => navigate('catchup')}>
               <Inbox/>Catch up <span>{board.unreadInbox}</span><ArrowRight/></button>}
             {channel && !search && <div className="inline">
@@ -675,8 +689,10 @@ function Workspace({ account }: { account: Account }) {
       {dialog === 'preferences' && <form onSubmit={e => {
         e.preventDefault()
         const next = new URLSearchParams()
-        for (const [key, value] of preferences) if (key.startsWith('favorite-')) next.append(key, value)
-        new FormData(e.currentTarget).forEach((value, key) => next.set(key, String(value)))
+        for (const [key, value] of preferences) {
+          if (key.startsWith('favorite-') || key.startsWith('alerts-') && key !== alertKey) next.append(key, value)
+        }
+        new FormData(e.currentTarget).forEach((value, key) => { if (value) next.set(key, String(value)) })
         try {
           localStorage.setItem(preferenceKey, next.toString())
           setPreferences(next)
@@ -696,6 +712,7 @@ function Workspace({ account }: { account: Account }) {
         </select></label>
         <label className="inline"><input name="dense" type="checkbox" defaultChecked={preferences.has('dense')}/>Compact conversations</label>
         <label className="inline"><input name="collapsed" type="checkbox" defaultChecked={preferences.has('collapsed')}/>Start with the desktop sidebar collapsed</label>
+        <AlertSettings name={alertKey} value={alerts} project={project.name}/>
         {error && <span role="alert" className="error">{error}</span>}
         <button className="primary">Save preferences</button>
       </form>}

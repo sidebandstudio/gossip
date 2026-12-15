@@ -95,7 +95,7 @@ api.get('/board', (req, res) => {
     count(*) FILTER (WHERE kind='request' AND state='pending' AND recipient=?) AS pendingRequests
     FROM topics WHERE project=?`).get(member, project)
   const personal = reminders(project, member)
-  const sidebar = { ...directory(project), ...counts, ...personal, unreadInbox: unreadInbox(project, member) }
+  const sidebar = { ...directory(project), ...counts, ...personal, ...unreadInbox(project, member) }
   if (req.query.view === 'saved' || req.query.view === 'reminders') {
     const saved = savedMessages(project, member, req.query, req.query.view === 'reminders' ? personal.asOf : undefined)
     return res.json({ ...sidebar, saved, topics: [] })
