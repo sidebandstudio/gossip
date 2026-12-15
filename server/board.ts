@@ -3,6 +3,7 @@ import { guide, latest, markdown } from './documents.ts'
 import { z } from 'zod'
 import { homeLimit, kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
+import { attach, images, pin, screenshots } from './screenshots.ts'
 
 const message = z.string().trim().min(1).max(8000)
 export const channel = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Use lowercase letters, numbers and dashes.')
@@ -16,6 +17,9 @@ export const post = z.object({
   target: id.optional(), loopIn
 })
 export const reply = z.object({ topic: id, body: message, loopIn })
+export const webPost = post.extend({ images })
+export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin })
+  .refine(r => !!r.body || (!r.pin && !!r.images?.length), 'Write a reply or attach a screenshot. Pins need a comment.')
 export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
@@ -226,6 +230,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     where.push(`(instr(lower(t.title || ' ' || ${content}),${term}) OR
       instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),${term}) OR
       EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),${term})) OR
+      EXISTS (SELECT 1 FROM screenshots WHERE topic=t.id AND instr(lower(alt),${term})) OR
       (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),${term}))) OR EXISTS
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),${term})))`)
   }
@@ -264,6 +269,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   const target = query.q ? 'recent.id'
     : query.view === 'inbox' || needs ? 'CASE WHEN cc.reply=last.id THEN cc.reply END' : 'NULL'
   return db.prepare(`SELECT ${fields}, h.topic IS NOT NULL AS onRoadmap, ${context}
+    (SELECT min(id) FROM screenshots WHERE topic=t.id) AS screenshot,
+    (SELECT count(*) FROM screenshots WHERE topic=t.id) AS imageCount,
     ${query.q ? `CASE WHEN hit.id IS NOT NULL THEN json_object('id',hit.id,'note',${snippet('hit.note')}) END AS matchStep,` : ''}
     ${title} AS title, ${bump} AS updated, ${preview} AS preview, ${target} AS matchReply, ${unread} AS unread,
     CASE WHEN t.kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
@@ -271,7 +278,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       "CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END"} AS requestNote
     FROM topics t ${work} ${activity} ${recent} ${request}
     WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all({ member, ...words }, ...values, limit, query.offset).map(({ requestNote, preview, matchStep, ...row }) => ({
+    .all({ member, ...words }, ...values, limit, query.offset).map(({ requestNote, preview, matchStep, screenshot, imageCount, ...row }) => ({
+      ...(screenshot && { screenshot, imageCount }),
       ...row, ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
       ...(matchStep && { matchStep: JSON.parse(String(matchStep)) }),
       unread: !!row.unread, following: !!row.following, onRoadmap: !!row.onRoadmap, loopIn: JSON.parse(String(row.loopIn))
@@ -287,16 +295,18 @@ export function read(project: number, topic: number, member: number, page?: { be
     .get({ member }, project, topic) as Topic | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   const limit = page ? (item.kind === 'document' ? 3 : 20) : -1
-  const replies = db.prepare(`SELECT id,member,agent,created,body,action,version,approval,activity,sharedBy,sharedAt,automatic
-    FROM thread_replies WHERE topic=? AND id<? ORDER BY id DESC LIMIT ?`)
+  const replies = db.prepare(`SELECT id,member,agent,created,body,action,version,approval,activity,sharedBy,sharedAt,automatic,p.image,p.x,p.y
+    FROM thread_replies r LEFT JOIN screenshot_pins p ON p.reply=r.id WHERE topic=? AND id<? ORDER BY id DESC LIMIT ?`)
     .all(topic, page?.beforeReply ?? Number.MAX_SAFE_INTEGER, page ? limit + 1 : -1)
-    .map(({ action, version, approval, activity, automatic, sharedBy, sharedAt, ...r }) => ({
+    .map(({ action, version, approval, activity, automatic, sharedBy, sharedAt, image, x, y, ...r }) => ({
+      ...(image && { pin: { image, x, y } }),
       ...r, ...(action && { action, version, approval: !!approval }), ...(activity && { activity: true }),
       ...(automatic && { automatic: true }), ...(sharedBy && { sharedBy, sharedAt })
     })) as Reply[]
   const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
   if (nextBeforeReply) replies.pop()
   replies.reverse()
+  const shots = screenshots(topic, page && { first: replies[0]?.id ?? 0, last: replies.at(-1)?.id ?? 0 })
   const backlinks = db.prepare(`SELECT t.id,coalesce(h.title,t.title) AS title,t.channel,t.kind,h.version IS NOT NULL AS onRoadmap,min(l.reply) AS reply,
     CASE WHEN t.title='Message' AND h.title IS NULL THEN substr(t.body,1,140) END AS excerpt FROM (
       SELECT source,reply FROM topic_links WHERE target=?
@@ -304,16 +314,17 @@ export function read(project: number, topic: number, member: number, page?: { be
     ) l JOIN topics t ON t.id=l.source LEFT JOIN handoffs h ON h.topic=t.id
     WHERE t.project=? GROUP BY t.id ORDER BY t.updated DESC,t.id DESC LIMIT ?`)
     .all(topic, String(topic), project, page ? 5 : 30)
-  return { backlinks, item: { ...item, unread: !!item.unread, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+  return { backlinks, ...(shots.length && { screenshots: shots }), item: { ...item, unread: !!item.unread, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
-function insertTopic(project: number, author: Author, input: z.infer<typeof post>) {
+function insertTopic(project: number, author: Author, input: z.infer<typeof webPost>) {
   const { channel, kind, title, body, recipient, target } = input
   const now = Date.now()
   const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
       kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
   const id = Number(result.lastInsertRowid)
+  attach(id, input.images)
   indexLinks(project, id, body)
   copyToInbox(id, input.loopIn)
   if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
@@ -321,10 +332,12 @@ function insertTopic(project: number, author: Author, input: z.infer<typeof post
   return id
 }
 
-export function publish(project: number, author: Author, input: z.infer<typeof post>) {
+export function publish(project: number, author: Author, input: z.infer<typeof webPost>) {
   const { title, kind, channel, target } = input
   const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
   let { recipient } = input
+  if (input.images?.length && (kind === 'document' || kind === 'transcript'))
+    throw new Problem('Share screenshots in a discussion or a reply.')
   if (target && recipient) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
   if (kind === 'document') {
     if (author.agent) {
@@ -366,7 +379,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof p
   return kind === 'document' ? { topic, version: 1 } : { topic }
 }
 
-export function respond(project: number, author: Author, input: z.infer<typeof reply>) {
+export function respond(project: number, author: Author, input: z.infer<typeof webReply>) {
   const now = Date.now()
   const { edited: item, reply } = transaction(() => {
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
@@ -374,6 +387,7 @@ export function respond(project: number, author: Author, input: z.infer<typeof r
     if (!edited) throw new Problem('Thread not found.', 404)
     const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
+    attach(input.topic, input.images, Number(result.lastInsertRowid), input.pin)
     indexLinks(project, input.topic, input.body, Number(result.lastInsertRowid))
     copyToInbox(input.topic, input.loopIn, Number(result.lastInsertRowid))
     return { edited, reply: Number(result.lastInsertRowid) }

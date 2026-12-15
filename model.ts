@@ -12,6 +12,9 @@ export function needsHelp(agent: Agent, member: number) {
   return agent.member === member && agent.status === 'blocked' && !agent.blockedOnRoadmap && Date.now() - agent.seen < 86400000
 }
 export type Author = { member: number; agent: number | null }
+export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096, pixels: 12_000_000, alt: 240 }
+export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
+export type Pin = { image: number; x: number; y: number }
 export const homeLimit = 4
 export type Topic = Author & {
   id: number
@@ -32,6 +35,8 @@ export type Topic = Author & {
   replies: number
   sharedBy?: number
   latest?: Reply
+  screenshot?: number
+  imageCount?: number
   matchReply?: number
   agentReply?: number | null
   matchStep?: { id: number; note: string }
@@ -57,6 +62,7 @@ export function posterCase(item: Pick<Topic, 'kind' | 'title'>, enabled: boolean
 }
 
 export type Reply = Author & {
+  pin?: Pin
   id: number; body: string; created: number; action?: string; version?: number; approval?: boolean
   activity?: boolean; sharedBy?: number; sharedAt?: number; automatic?: boolean
 }
