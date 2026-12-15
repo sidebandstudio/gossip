@@ -210,18 +210,20 @@ api.post('/follow', (req, res) => {
   events.emit('change', project, member)
   res.json({ following })
 })
+const receipt = z.object({ topic: id, updated: id, reply: id.or(z.literal(0)) })
 api.post('/seen', (req, res) => {
   const { project, member } = res.locals
-  const { topic, updated, reply } = z.object({ topic: id, updated: id, reply: id.or(z.literal(0)) }).parse(req.body)
+  const rows = z.array(receipt).min(1).max(40).or(receipt.transform(row => [row])).parse(req.body)
   // A reply may have arrived while the reader was opening this thread.
-  const result = db.prepare(`INSERT INTO thread_reads(topic,member,updated,reply)
+  const seen = db.prepare(`INSERT INTO thread_reads(topic,member,updated,reply)
     SELECT id,?,updated,? FROM topics WHERE project=? AND id=? AND updated=?
       AND coalesce((SELECT max(id) FROM replies WHERE topic=topics.id),0)=?
     ON CONFLICT(topic,member) DO UPDATE SET updated=excluded.updated, reply=excluded.reply
     WHERE updated IS NOT excluded.updated OR reply IS NOT excluded.reply`)
-    .run(member, reply, project, topic, updated, reply)
-  if (result.changes) events.emit('change', project, member)
-  res.json({ ok: !!result.changes })
+  const count = transaction(() => rows.reduce((n, { topic, updated, reply }) =>
+    n + Number(seen.run(member, reply, project, topic, updated, reply).changes), 0))
+  if (count) events.emit('change', project, member)
+  res.json({ ok: !!count })
 })
 api.post('/dismiss', (req, res) => {
   const { project, member } = res.locals

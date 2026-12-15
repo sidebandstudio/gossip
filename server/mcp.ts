@@ -59,7 +59,7 @@ export async function mcp(req: Request, res: Response) {
     return result({ feature: available(plan), matches, overlaps, history, discussion: read(project, topic, member, {}) })
   })
   server.registerTool('brief', {
-    description: 'Compact project context and current work. Use view needs for your member’s open questions, reviews and blockers, discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes both messages and activity. Only people approve. Review replies before resolving. Unread reflects web visits.',
+    description: 'Compact project context and current work. Use view needs for questions, reviews and blockers, catchup for unread inbox changes without marking them read, discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes messages and activity. Only people approve. Review replies before resolving.',
     inputSchema: filters
   }, query => {
     const rows = topics(project, member, query, 6)
@@ -92,14 +92,20 @@ export async function mcp(req: Request, res: Response) {
         url: url + '&topic=' + t.id, latestNote: t.requestNote,
         action: t.state === 'pending' ? t.recipient === member ? 'Review in Gossip' : 'Awaiting owner' :
           t.state === 'queued' ? 'Waiting for runner' : t.state === 'running' ? 'In progress' : 'View outcome'
-      } : { action: t.nextAction ?? questionAction(t) })
+      } : { action: t.nextAction ?? questionAction(t) }),
+      ...(t.change && {
+        change: { ...t.change, body: t.change.body?.slice(0, 110) },
+        url: origin.origin + '/?project=' + project + '&view=catchup&topic=' + t.id +
+          (t.change.reply ? '#reply-' + t.change.reply : t.change.step ? '#step-' + t.change.step : '')
+      })
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
     const focus = home(project, member, query)
     const handoffs = focus.home && roadmap(project, member, { view: 'mine', offset: 0 }, 5)
       .map(available).map(({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }) =>
         ({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }))
-    return result({ ...focus, work, threads, forms, handoffs, guideVersion })
+    return result({ ...focus, work, threads, forms, handoffs, guideVersion,
+      ...(query.view === 'catchup' && rows.length === 6 && { nextBefore: rows[5].updated + ':' + rows[5].id }) })
   })
   server.registerTool('read', {
     description: 'Read the latest replies and screenshot IDs. Use screenshot only when the image is relevant. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',

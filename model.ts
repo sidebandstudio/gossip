@@ -15,6 +15,11 @@ export type Author = { member: number; agent: number | null }
 export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096, pixels: 12_000_000, alt: 240 }
 export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
 export type Pin = { image: number; x: number; y: number }
+export type Receipt = { topic: number; updated: number; reply: number }
+export type Change = {
+  kind: 'post' | 'reply' | 'revision' | 'decision' | 'share' | 'step'
+  member: number | null; agent?: number; reply?: number; step?: number; body?: string; version?: number
+}
 export const homeLimit = 4
 export type Topic = Author & {
   id: number
@@ -37,6 +42,8 @@ export type Topic = Author & {
   latest?: Reply
   screenshot?: number
   imageCount?: number
+  change?: Change
+  receipt?: Receipt
   matchReply?: number
   agentReply?: number | null
   matchStep?: { id: number; note: string }
