@@ -130,7 +130,9 @@ export function useScreenshots(path: string, disabled: boolean) {
             onClick={() => {
               if (draft.length === 1) clear()
               else { change(draft.toSpliced(i, 1)); setError('') }
-              if (i === draft.length - 1) requestAnimationFrame(() => attach.current?.focus())
+              if (i === draft.length - 1) requestAnimationFrame(() => {
+                if (document.activeElement === document.body) attach.current?.focus()
+              })
             }}><X/></button>
         </div>)}
       </div>}
