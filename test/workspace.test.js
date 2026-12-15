@@ -292,7 +292,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await recipient(project + '/board?view=workflows&requests=review')).topics.length, 1)
     const links = '/links?forms=1&q=prepare%20preview'
     const match = { id, title: form.name, kind: 'workflow', channel: form.channel }
-    const thread = { ...match, kind: 'request', id: topic }
+    const thread = { ...match, kind: 'request', id: topic, member: 1, agent: null }
     assert.deepEqual(await recipient(project + links), [match, thread])
     assert.deepEqual(await asker(project + '/links?q=prepare%20preview'), [thread])
     assert.deepEqual(await asker('/projects/2' + links), [])
@@ -624,6 +624,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await recipient(project + '/decide', { topic, state: 'accepted' })
     const news = await tool(key, 'post', { ...relay, decision: topic })
     const { item } = await tool(key, 'read', news)
+    assert.equal(authorLabel(team, (await recipient(project + '/links?q=map%20labels'))[0]), 'Alex’s agent · Ink')
     assert.ok(item.body.includes('/?project=1&topic=' + topic))
     assert.equal((await tool(key, 'read', { topic })).backlinks[0].id, news.topic)
   })
