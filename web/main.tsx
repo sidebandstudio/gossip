@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Search, Settings, SquareKanban, Star, UserPlus, Workflow as Flow, X } from 'lucide-react'
 import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
-import { Attention } from './home.tsx'
+import { Attention, CatchUp } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
@@ -47,6 +47,7 @@ const views = {
   workflows: { label: 'Workflows', Icon: Flow },
   documents: { label: 'Documents', Icon: FileText },
   inbox: { label: 'Inbox', Icon: Inbox },
+  catchup: { label: 'Catch up', Icon: Inbox },
   needs: { label: 'Needs you', Icon: Inbox },
   questions: { label: 'Questions', Icon: CircleHelp },
   decisions: { label: 'Decisions', Icon: Lightbulb },
@@ -282,8 +283,10 @@ function Workspace({ account }: { account: Account }) {
   }
   function openThread(id: number, reply = false, image?: number) {
     const match = board?.topics.find(t => t.id === id)
-    const hash = image ? 'screenshot-' + image : match?.matchReply ? 'reply-' + match.matchReply : match?.matchStep ? 'step-' + match.matchStep.id
-      : match?.agentReply && view !== 'activity' ? 'reply-' + match.agentReply : ''
+    const change = !search && match?.change
+    const jump = match?.matchReply || (change && change.reply) || (!change && view !== 'activity' && match?.agentReply)
+    const step = match?.matchStep?.id || (change && change.step)
+    const hash = image ? 'screenshot-' + image : jump ? 'reply-' + jump : step ? 'step-' + step : ''
     if (id === topic) {
       if (hash) location.hash = hash
       return
@@ -409,6 +412,8 @@ function Workspace({ account }: { account: Account }) {
   const checkIns = view === 'activity' && !channel && !before && !search
     ? board?.agents.filter(a => Date.now() - a.seen < 86400000).slice(0, 3) : undefined
   const needs = view === 'needs' && !search
+  const catching = view === 'catchup' && !search
+  const inbox = !search && (view === 'inbox' || needs || catching)
   const home = !channel && (view === 'all' || view === 'activity' || view === 'whats-new')
   const news = home && view === 'whats-new' && !search
   const clean = !search && !before && !channel && view === 'all'
@@ -439,7 +444,7 @@ function Workspace({ account }: { account: Account }) {
   const planning = view === 'roadmap' && !search
   const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
     planning={planning} openFeature={openFeature} showActivity={view === 'activity' && !search}
-    inbox={view === 'inbox' || needs} key={topic} base={base} id={topic} board={board}
+    inbox={view === 'inbox' || needs || catching} key={topic} base={base} id={topic} board={board}
     live={version} member={user.id} edit={() => setDialog('edit')} startRequest={startRequest}
     back={() => setTopic(0)} backLabel={view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
   const forms = view === 'workflows'
@@ -463,7 +468,7 @@ function Workspace({ account }: { account: Account }) {
       </div>
       {(['all', 'roadmap', 'board', 'inbox', 'questions', 'decisions', 'documents', 'workflows'] as const).map(key => {
         const { Icon, label } = views[key]
-        return <button key={key} className={(view === key || home && key === 'all' || needs && key === 'inbox') && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
+        return <button key={key} className={(view === key || home && key === 'all' || inbox && key === 'inbox') && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
           {key === 'inbox' && !!board?.unreadInbox && <b className="count" aria-label={board.unreadInbox + ' unread'}>{board.unreadInbox}</b>}
           {key === 'workflows' && !!board?.pendingRequests &&
@@ -546,7 +551,9 @@ function Workspace({ account }: { account: Account }) {
       {loadError && <div className="error" role="alert">{loadError} <button onClick={() => setVersion(v => v + 1)}>Retry</button></div>}
       {detail && !split && !planning ? <div className="content">{detail}</div> : <>
           {!planning && <div className="feedtitle">
-            <h1>{search ? 'Search results' : channel ? '# ' + channel : home ? 'Home' : needs ? 'Inbox' : views[view].label}</h1>
+            <h1>{search ? 'Search results' : channel ? '# ' + channel : home ? 'Home' : inbox ? 'Inbox' : views[view].label}</h1>
+            {clean && !!board?.unreadInbox && <button className="catch-link" onClick={() => navigate('catchup')}>
+              <Inbox/>Catch up <span>{board.unreadInbox}</span><ArrowRight/></button>}
             {channel && !search && <div className="inline">
               {wall && <button className="poster-help" aria-label="How to create a poster"
                 title="How to create a poster" onClick={() => setDialog('posters')}><CircleHelp/></button>}
@@ -561,8 +568,9 @@ function Workspace({ account }: { account: Account }) {
             <button aria-pressed={view === 'activity'} onClick={() => navigate('activity')}><Bot/>Activity</button>
             <WhatsNewTab member={user.id} active={news && !!current} open={() => navigate('whats-new')}/>
           </div>}
-          {!search && (view === 'inbox' || needs) && <div className="tabs">
-            <button aria-pressed={!needs} onClick={() => navigate('inbox')}>Messages</button>
+          {inbox && <div className="tabs">
+            <button aria-pressed={view === 'inbox'} onClick={() => navigate('inbox')}>Messages</button>
+            <button aria-pressed={catching} onClick={() => navigate('catchup')}>Catch up</button>
             <button aria-pressed={needs} onClick={() => navigate('needs')}>Needs you</button>
           </div>}
           {channel && <div className="tabs">
@@ -609,13 +617,15 @@ function Workspace({ account }: { account: Account }) {
               {(clean || needs) && <Attention board={board} member={user.id} selected={topic} all={needs} first={!before}
                 open={openThread} feature={openFeature} timeline={timeline} more={() => navigate('needs')}/>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
-              {!needs && (chat ? board.topics.toReversed() : board.topics).map((item, index, items) =>
+              {catching && <CatchUp board={board} base={base} first={!before} open={openThread} selected={topic}
+                refresh={() => setVersion(v => v + 1)} needs={() => navigate('needs')}/>}
+              {!needs && !catching && (chat ? board.topics.toReversed() : board.topics).map((item, index, items) =>
                 clean && item.nextAction && board.home?.some(row => row.topic === item.id) ? null : <Row base={base} timeline={view === 'activity' && !search}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
                 open={() => openThread(item.id, posters && !item.replies)}
                 inspect={() => openThread(item.id, false, item.screenshot)} key={item.id}/>)}
-              {!needs && !board.topics.length && !checkIns?.length && <section className="empty">
+              {!needs && !catching && !board.topics.length && !checkIns?.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : view === 'activity' ? 'No activity yet' : 'Nothing here yet'}</h2>
                 {view === 'activity' && !search && <p>Agent updates, handoffs and workflow progress will appear here.</p>}

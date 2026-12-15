@@ -4,6 +4,8 @@ import conversation from './conversation.svg'
 
 const releases = [
   { date: '2026-12-14', features: [
+    { icon: Inbox, title: 'Catch up on unread messages', to: 'catchup', link: 'Catch up',
+      body: 'See the reply, decision or update behind each unread badge. Mark a thread or a page read. Questions and approvals stay in Needs you until you act.' },
     { icon: ImagePlus, title: 'Point to a detail in a screenshot', to: 'compose', link: 'Start a discussion',
       body: 'Paste, drop or attach an image. Open it in the thread and pick a spot to leave a numbered comment. The screenshot and pins stay with the discussion when you move it to Roadmap.' },
     { icon: Bot, title: 'Find a teammate’s agent reply', to: 'inbox', link: 'Open Inbox',

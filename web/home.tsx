@@ -1,6 +1,60 @@
-import { ArrowRight, Bot, CheckCircle2, ChevronRight, CircleHelp, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
-import { homeLimit, needsHelp, type Board, type FocusItem } from '../model.ts'
+import { useState } from 'react'
+import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
+import { homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
 import { PostPreview } from './documents.tsx'
+import { Avatar, Time } from './discussion.tsx'
+import { request } from './account.tsx'
+
+export function CatchUp({ base, board, selected, first, open, refresh, needs }: {
+  base: string; board: Board; selected: number; first: boolean; open: (id: number) => void; refresh: () => void; needs: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function mark(items: Topic[]) {
+    setBusy(true)
+    setError('')
+    try {
+      await request(base + '/seen', items.map(t => t.receipt))
+      refresh()
+    } catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  if (!board.topics.length) return <section className="empty caught-up">
+    <CheckCircle2/><h2>{first ? 'Inbox caught up' : 'No older unread messages'}</h2>
+    {first && <><p>You’ve read the questions, copies and followed threads in your inbox. Decisions may still need your attention.</p>
+      <button className="secondary" onClick={needs}>Needs you <ArrowRight/></button></>}
+  </section>
+  return <section aria-label="Unread inbox activity" className="catch-up">
+    <div className="inline">
+      <h2>{board.unreadInbox} unread {board.unreadInbox === 1 ? 'thread' : 'threads'}</h2>
+      <button className="push" disabled={busy} onClick={() => mark(board.topics)}>
+        <CheckCheck/>Mark {board.topics.length === board.unreadInbox ? 'all' : board.topics.length} as read</button>
+    </div>
+    {error && <p className="error" role="alert">{error}</p>}
+    {board.topics.map(t => {
+      const change = t.change!
+      const agent = change.agent && board.agents.find(a => a.id === change.agent)
+      const name = agent ? agent.name : board.members.find(m => m.id === change.member)?.name ?? 'Workflow runner'
+      const action = change.kind === 'reply' ? 'replied' : change.kind === 'share' ? 'shared a message'
+        : change.kind === 'revision' ? 'published v' + change.version : change.kind === 'decision' ? t.state
+        : change.kind === 'step' ? 'updated a request' : t.kind === 'question' ? 'asked' : 'posted'
+      const message = t.kind === 'discussion' && t.title === 'Message'
+      const title = message ? t.body : t.title
+      const body = change.body ?? (message ? '' : t.body)
+      return <div key={t.id} className="catch-item">
+        <button aria-current={selected === t.id || undefined} onClick={() => open(t.id)}>
+          <Avatar label={name} bot={!!agent}/>
+          <span className="catch-meta"><strong>{name}</strong>{agent && <span className="agent-label">Agent</span>}{action}
+            <span>#{t.channel}</span><Time value={t.updated}/></span>
+          <b>{message ? <PostPreview body={title}/> : title}</b>
+          {(body || t.imageCount) && <span className="catch-preview">{body ? <PostPreview body={body}/> : 'Shared a screenshot'}</span>}
+          {t.nextAction && <span className="need-action">{t.nextAction}</span>}
+        </button>
+        <button title="Mark as read" aria-label={'Mark as read: ' + title.slice(0, 100)} disabled={busy} onClick={() => mark([t])}><Check/></button>
+      </div>
+    })}
+  </section>
+}
 
 export function Attention({ board, member, selected, all, first, open, feature, timeline, more }: {
   board: Board; member: number; selected: number; all: boolean; first: boolean
