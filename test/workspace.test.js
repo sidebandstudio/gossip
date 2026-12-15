@@ -629,6 +629,35 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await tool(key, 'read', { topic })).backlinks[0].id, news.topic)
   })
 
+  await t.test('Home only offers my open choices and a click is one human reply', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Print', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Press', task: 'Proof', quiet: true })
+    const prompt = { kind: 'question', title: 'Which stock?', agent, recipient: 2, options: ['Linen', 'Matte'] }
+    await tool(key, 'post', { ...prompt, recommendation: 'Gloss' }, true)
+    await tool(key, 'post', { ...prompt, options: ['Linen', ' linen '] }, true)
+    const q = await tool(key, 'post', { ...prompt, recommendation: 'Matte' })
+    const p = await asker(project + '/threads', { kind: 'proposal', title: 'Print a sample', recipient: 2 })
+    const other = await recipient(project + '/threads', { kind: 'question', title: 'Which ink?', recipient: 1 })
+    const home = async who => (await who(project + '/board?view=home')).topics
+    const mine = await home(recipient)
+    assert.deepEqual(mine.map(r => r.id), [p.topic, q.topic])
+    assert.deepEqual(mine[1].choices, { options: prompt.options, recommendation: 'Matte' })
+    assert.ok(!(await home(asker)).some(t => t.id === q.topic))
+    const path = project + '/answers'
+    await recipient(path, { ...other, body: 'Black' }, 409)
+    await recipient(path, { ...q, body: 'Gloss' }, 400)
+    await recipient(path, { ...q, body: 'Matte' })
+    await recipient(path, { ...q, body: 'Linen' }, 409)
+    const { replies } = await tool(key, 'read', q)
+    assert.deepEqual(replies.map(r => [r.body, r.member, r.agent]), [['Matte', 2, null]])
+    await asker(project + '/decide', { ...p, state: 'accepted' }, 403)
+    await recipient(path, { ...p, body: 'Accept' })
+    const recorded = await tool(key, 'read', p)
+    assert.equal(recorded.item.state, 'accepted')
+    assert.equal(recorded.replies[0].member, 2)
+    assert.deepEqual(await home(recipient), [])
+  })
+
   await t.test('screenshots stay in the project and pins follow the original reply into a handoff', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     const file = { alt: 'Winter trailhead',

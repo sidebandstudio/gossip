@@ -249,6 +249,10 @@ api.post('/dismiss', (req, res) => {
   events.emit('change', project)
   res.json({ ok: true })
 })
+api.post('/answers', (req, res) => {
+  const { topic, body } = z.object({ topic: id, body: z.string().trim().min(1).max(8000) }).parse(req.body)
+  res.json(respond(res.locals.project, res.locals.author, { topic, body, answer: true }))
+})
 api.post('/decide', (req, res) => {
   const state = z.enum(['accepted', 'rejected', 'superseded', 'resolved']).parse(req.body.state)
   res.json(decide(res.locals.project, res.locals.author, id.parse(req.body.topic), state))

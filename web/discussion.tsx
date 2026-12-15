@@ -340,7 +340,7 @@ function LoopIn({ board, selected = [], change, busy }: {
 export function Compose({ base, member, board, channel, initial, to, onPost }: {
   base: string; member: number; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
 }) {
-  const blank = useMemo(() => ({ kind: initial, channel: channel || 'general', to, title: '', body: '', copies: [] as number[] }), [initial, channel, to])
+  const blank = useMemo(() => ({ kind: initial, channel: channel || 'general', to, title: '', body: '', choices: '', copies: [] as number[] }), [initial, channel, to])
   const path = member + base + '/compose/' + [channel, initial, to].join('/')
   const [draft, change, clear, busy, setBusy, temporary] = useDraft(path, blank)
   const shots = useScreenshots(path, busy)
@@ -359,7 +359,9 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
     setBusy(true)
     try {
       const result = await request<{ topic: number }>(base + '/threads', {
-        ...Object.fromEntries(data), loopIn: data.getAll('loopIn').map(Number), kind, images: shots.images, ...(key && { [type]: Number(key) })
+        ...Object.fromEntries(data),
+        options: kind === 'question' && draft.choices?.trim() ? draft.choices.split(/\r?\n/).map(o => o.trim()).filter(Boolean) : undefined,
+        loopIn: data.getAll('loopIn').map(Number), kind, images: shots.images, ...(key && { [type]: Number(key) })
       })
       clear()
       shots.clear()
@@ -382,16 +384,20 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
         </select>
       </div>
-      {kind === 'question' && <select aria-label="Ask" name="to" value={draft.to} onChange={e => change({ ...draft, to: e.target.value })}>
+      {(kind === 'question' || kind === 'proposal') && <select aria-label={kind === 'proposal' ? 'Decision requested from' : 'Ask'} name="to" value={draft.to} onChange={e => change({ ...draft, to: e.target.value })}>
         {retired && <option value={draft.to} disabled>Agent unavailable · choose a recipient</option>}
-        <option value="">Ask the whole project</option>
+        <option value="">{kind === 'proposal' ? 'Decision open to everyone' : 'Ask the whole project'}</option>
         {board.members.map(m => <optgroup key={m.id} label={m.name}>
           <option value={'recipient:' + m.id}>{m.name}</option>
-          {board.agents.filter(a => a.member === m.id && a.status !== 'done').map(a =>
+          {kind === 'question' && board.agents.filter(a => a.member === m.id && a.status !== 'done').map(a =>
             <option key={a.id} value={'target:' + a.id}>{m.name} / {a.name} · {a.task}</option>)}
         </optgroup>)}
       </select>}
       <input autoFocus name="title" value={draft.title} onChange={e => change({ ...draft, title: e.target.value })} placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
+      {kind === 'question' && <label>Answer options (optional)
+        <textarea rows={2} value={draft.choices ?? ''} maxLength={546} placeholder="One per line, up to six options"
+          onChange={e => change({ ...draft, choices: e.target.value })}/>
+      </label>}
       {kind === 'document' && <label>Import Markdown<input type="file" accept=".md,.markdown,text/markdown" onChange={async e => {
         const file = e.target.files?.[0]
         if (!file) return
@@ -838,6 +844,10 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         <DocumentBody body={item.body} notes={notes}
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
       </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body} previews={thread?.previews}/>}
+      {item.choices && <div className="review">
+        {item.choices.options.join(' · ')}
+        {item.choices.recommendation && <p>Agent recommendation · {item.choices.recommendation}</p>}
+      </div>}
       {review.gallery()}
       {reactionBar(0, item.body ? item : { ...item, body: item.title })}
       {item.agent && ['discussion','update','question','proposal'].includes(item.kind) && share(0, item.sharedBy)}
