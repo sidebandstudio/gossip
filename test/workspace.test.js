@@ -851,6 +851,45 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await recipient(project + '/threads/' + proposal.topic)).item.unread, false)
   })
 
+  await t.test('an agent replying for the addressed teammate passes the open question back to the asker', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Guide', scope: 'participate' })
+    const { key: other } = await recipient(project + '/keys', { name: 'Field', scope: 'participate' })
+    const register = async (key, name) => (await tool(key, 'check_in', { name, task: 'Survey', quiet: true })).id
+    const agent = await register(key, 'Guide')
+    const peer = await register(other, 'Field')
+    const question = { agent, title: 'Which trail?', kind: 'question' }
+    const { topic } = await tool(key, 'post', { ...question, recipient: 2 })
+    assert.equal((await needs(recipient, topic)).nextAction, 'Reply requested')
+    await tool(other, 'reply', { topic, agent: peer, body: 'Try the lake path.' })
+    await tool(key, 'reply', { topic, agent, body: 'Updating the guide.' })
+    const { replies, item } = await recipient(project + '/threads/' + topic)
+    assert.equal(item.state, 'open')
+    assert.equal(item.agentReply, replies[0].id)
+    assert.equal(item.replies, 1)
+    assert.ok(replies.every(r => r.activity))
+    for (const member of [asker, recipient]) {
+      assert.equal(await needs(member, topic), undefined)
+      assert.ok(!(await member(project + '/board?view=discussion')).topics.some(t => t.id === topic))
+      assert.equal((await member(inbox)).topics.find(t => t.id === topic).unread, false)
+    }
+    const answer = (await tool(key, 'brief', { view: 'inbox', q: 'Which trail' })).threads[0]
+    assert.equal(answer.action, 'Awaiting asker')
+    assert.equal(answer.agentReply, replies[0].id)
+    assert.equal(answer.lastReplyAgent, peer)
+    await tool(other, 'resolve', { topic, agent: peer }, true)
+    await asker(project + '/replies', { topic, body: 'Is it open today?' })
+    assert.equal((await needs(recipient, topic)).nextAction, 'Reply requested')
+    await tool(other, 'reply', { topic, agent: peer, body: 'Yes' })
+    assert.equal(await needs(recipient, topic), undefined)
+    await tool(key, 'resolve', { topic, agent })
+    assert.equal((await asker(project + '/threads/' + topic)).item.state, 'resolved')
+    const direct = await tool(key, 'post', { ...question, target: peer })
+    await tool(other, 'reply', { ...direct, agent: await register(other, 'Other'), body: 'Checking' })
+    assert.equal((await asker(project + '/threads/' + direct.topic)).item.replies, 0)
+    await tool(other, 'reply', { ...direct, agent: peer, body: 'North' })
+    assert.equal((await asker(project + '/threads/' + direct.topic)).item.replies, 1)
+  })
+
   await t.test('needs you follows the responsible person across questions and decisions, independently of read status', async () => {
     const { key } = await asker(project + '/keys', { name: 'Planning', scope: 'participate' })
     const { id: agent } = await tool(key, 'check_in', { name: 'Planner', task: 'Layout', quiet: true })

@@ -93,6 +93,8 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
   }
 }
 
+// An agent can respond to another agent's request without speaking for a person in Discussion.
+const agentReply = '(SELECT id FROM thread_replies WHERE id=last.id AND agentResponse=1)'
 const nextAction = `CASE
   WHEN w.owner=:member AND h.blocker IS NOT NULL THEN 'Agent blocked'
   WHEN w.owner=:member AND w.status='review' THEN CASE WHEN h.topic IS NOT NULL THEN 'Confirm release' ELSE 'Review work' END
@@ -102,7 +104,7 @@ const nextAction = `CASE
     WHEN t.agent IS NULL AND t.member=:member AND
       ((last.agent IS NULL AND last.member!=:member) OR last.agent=t.target) THEN 'Review reply'
     WHEN t.recipient=:member AND t.target IS NULL AND (t.member!=:member OR t.agent IS NOT NULL)
-      AND (last.member IS NOT :member OR last.agent IS NOT NULL) THEN 'Reply requested' END
+      AND (last.member IS NOT :member OR (last.agent IS NOT NULL AND ${agentReply} IS NULL)) THEN 'Reply requested' END
   END`
 const actionAgent = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.member=:member THEN last.agent
   WHEN h.claimant IS NOT NULL THEN h.claimant ELSE t.agent END`
@@ -113,7 +115,8 @@ const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient
   (SELECT member FROM discussion_shares WHERE topic=t.id AND reply=0) AS sharedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   last.member AS lastReplyBy, last.agent AS lastReplyAgent, seen.following,
-  (SELECT count(*) FROM thread_replies WHERE topic=t.id AND activity=0) AS replies`
+  CASE WHEN last.agent IS NOT NULL AND t.kind='question' THEN ${agentReply} END AS agentReply,
+  (SELECT count(*) FROM thread_replies WHERE topic=t.id AND (activity=0 OR agentResponse=1)) AS replies`
 
 // Progress must neither create an unread badge nor clear a teammate's reply.
 // Select IDs from the view, since directly left joining it materializes every project's history.
@@ -123,7 +126,7 @@ const activity = `LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member
   LEFT JOIN replies last ON last.id=(SELECT r.id FROM thread_replies r WHERE r.topic=t.id AND (
     r.activity=0 OR r.id=cc.reply OR r.action IN ('block','review') OR
     (r.agent IS NULL AND r.action IN ('edit','link','unlink','ship','recall')) OR
-    (t.kind='question' AND t.agent IS NOT NULL AND r.agent=t.target)
+    r.agentResponse=1
   ) ORDER BY r.id DESC LIMIT 1)
   LEFT JOIN handoff_events event ON event.reply=last.id
   LEFT JOIN request_steps step ON step.id=(SELECT id FROM request_steps WHERE t.kind='request' AND topic=t.id

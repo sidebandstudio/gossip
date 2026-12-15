@@ -77,6 +77,7 @@ export async function mcp(req: Request, res: Response) {
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
       lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
+      ...(t.agentReply && { agentReply: t.agentReply, lastReplyAgent: t.lastReplyAgent }),
       ...(query.view === 'needs' && t.kind !== 'request' && {
         ...(t.actionReason && { reason: t.actionReason.slice(0, 110) }),
         ...(t.actionAgent ? { actionAgent: t.actionAgent } : { actionMember: t.actionMember }),
