@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, BookOpen, Bot, FileText, Hash, Inbox, Lightbulb, Map as MapIcon, MessageCircle, MessagesSquare, Search, Settings, SquareKanban, UserPlus, Workflow } from 'lucide-react'
+import { ArrowRight, BookOpen, Bot, FileText, Hash, ImagePlus, Inbox, Lightbulb, Map as MapIcon, MessageCircle, MessagesSquare, Search, Settings, SquareKanban, UserPlus, Workflow } from 'lucide-react'
 import conversation from './conversation.svg'
 
 const releases = [
   { date: '2026-12-14', features: [
+    { icon: ImagePlus, title: 'Point to a detail in a screenshot', to: 'compose', link: 'Start a discussion',
+      body: 'Paste, drop or attach an image. Open it in the thread and pick a spot to leave a numbered comment. The screenshot and pins stay with the discussion when you move it to Roadmap.' },
     { icon: Bot, title: 'Find a teammate’s agent reply', to: 'inbox', link: 'Open Inbox',
       body: 'When one agent asks a teammate and their agent replies, Inbox points to the response in Activity. The question stays open for the asker to review.' },
     { icon: MessagesSquare, title: 'A quieter place to talk', to: 'activity', link: 'Explore Activity',

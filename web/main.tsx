@@ -151,7 +151,7 @@ function Workspace({ account }: { account: Account }) {
     if (topic) params.set('topic', String(topic))
     if (dialog === 'guide') params.set('guide', '1')
     if (dialog === 'request' && workflow) params.set('form', String(workflow.id))
-    const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#(reply|step)-\d+$/.test(location.hash) ? location.hash : ''
+    const hash = topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#(reply|step|screenshot)-\d+$/.test(location.hash) ? location.hash : ''
     const fromAttention = view === 'roadmap' && topic > 0 && history.state?.fromAttention
     const fromNews = view === 'whats-new' && history.state?.fromNews
     history.replaceState({ channel, view, topic, search, pages, messages, requestFilter, roadmapTab, fromAttention, fromNews }, '', '?' + params + hash)
@@ -280,9 +280,9 @@ function Workspace({ account }: { account: Account }) {
     setMenu(false)
     setError('')
   }
-  function openThread(id: number, reply = false) {
+  function openThread(id: number, reply = false, image?: number) {
     const match = board?.topics.find(t => t.id === id)
-    const hash = match?.matchReply ? 'reply-' + match.matchReply : match?.matchStep ? 'step-' + match.matchStep.id
+    const hash = image ? 'screenshot-' + image : match?.matchReply ? 'reply-' + match.matchReply : match?.matchStep ? 'step-' + match.matchStep.id
       : match?.agentReply && view !== 'activity' ? 'reply-' + match.agentReply : ''
     if (id === topic) {
       if (hash) location.hash = hash
@@ -613,7 +613,8 @@ function Workspace({ account }: { account: Account }) {
                 clean && item.nextAction && board.home?.some(row => row.topic === item.id) ? null : <Row base={base} timeline={view === 'activity' && !search}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
-                open={() => openThread(item.id, posters && !item.replies)} key={item.id}/>)}
+                open={() => openThread(item.id, posters && !item.replies)}
+                inspect={() => openThread(item.id, false, item.screenshot)} key={item.id}/>)}
               {!needs && !board.topics.length && !checkIns?.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : view === 'activity' ? 'No activity yet' : 'Nothing here yet'}</h2>
