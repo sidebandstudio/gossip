@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlarmClock, BellRing, Bookmark, BookmarkCheck, Bot, Check, Clock3, Moon, Sunrise } from 'lucide-react'
-import type { Board } from '../model.ts'
+import { authorLabel, type Board } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import { Modal } from './modal.tsx'
 import { request } from './account.tsx'
@@ -100,14 +100,13 @@ export function Saved({ board, base, due, toggle, open, first, search }: {
       {first && !search && <p>Use the bookmark on a message to keep it here. The clock adds a personal reminder.</p>}
     </div>}
     {board.saved?.map(item => {
-      const author = item.agent ? board.agents.find(a => a.id === item.agent) : board.members.find(m => m.id === item.member)
       const ready = !!item.remindAt && item.remindAt <= board.asOf
       const message = item.kind === 'discussion' && item.title === 'Message'
-      return <div className="saved-message" key={item.id}>
+      return <div data-agent={item.agent || undefined} className="saved-message" key={item.id}>
         <button onClick={() => open(item.topic, item.reply)}>
           <span className="saved-meta">
             {item.agent && <Bot aria-label="Agent"/>}
-            <strong>{author?.name}</strong> {item.reply ? 'replied in' : 'in'} #{item.channel}
+            <strong>{authorLabel(board, item)}</strong> {item.reply ? 'replied in' : 'in'} #{item.channel}
           </span>
           {!message && <b>{item.title}</b>}
           {item.body && <span className="catch-preview"><PostPreview body={item.body}/></span>}

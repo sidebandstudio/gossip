@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, UserRound, X } from 'lucide-react'
-import { kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
+import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { authorLabel, kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
 import { useScreenshots } from './capture.tsx'
 import { useReview } from './screenshots.tsx'
 import { SaveButtons } from './saved.tsx'
@@ -26,17 +26,15 @@ export function Time({ value }: { value: number }) {
 }
 
 function Byline({ author, board, time, compact }: { author: Author; board: Board; time: number; compact?: boolean }) {
-  const name = board.members.find(m => m.id === author.member)?.name || 'Member'
-  const agent = author.agent && (board.agents.find(a => a.id === author.agent)?.name ?? 'Agent')
+  const label = authorLabel(board, author)
   if (compact) return <div className="inline">
-    {agent ? <span className="rm-bot"><Bot/>{agent}<span className="agent-label">Agent</span><small>for {name}</small></span>
-      : <span className="rm-person"><UserRound/>{name}</span>}
+    {author.agent ? <span className="rm-bot"><Bot/>{label}</span>
+      : <span className="rm-person"><Avatar label={label}/>{label}</span>}
     <time title={new Date(time).toLocaleString()}>{new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</time>
   </div>
   return <div className="byline">
-    <Avatar label={agent || name} bot={!!agent}/>
-    <strong>{agent || name}</strong>
-    {agent && <><span className="agent-label">Agent</span><span>for {name}</span></>}
+    <Avatar label={label} bot={!!author.agent}/>
+    <strong>{label}</strong>
     <Time value={time}/>
   </div>
 }
@@ -79,7 +77,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
   const review = item.kind === 'request' && item.state === 'pending' && item.recipient === member
   const latest = item.match ?? item.latest
   const step = item.kind === 'request' && (!latest || latest.created < item.updated)
-  if (timeline) return <div className="row activity-row">
+  if (timeline) return <div className="row activity-row" data-agent={!step && (latest ?? item).agent || undefined}>
     {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
       : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
     <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
@@ -92,7 +90,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
     {divider && <div className="day"><time dateTime={day.toISOString()}>
       {day.toDateString() === new Date().toDateString() ? 'Today' : day.toLocaleDateString(undefined, { dateStyle: 'medium' })}
     </time></div>}
-    <div className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '') + (item.agent && latest && !item.sharedBy ? ' context' : '')}>
+    <div data-agent={item.agent || undefined} className={'row' + (grouped ? ' grouped' : '') + (simple && !item.replies ? ' chat' : '') + (item.agent && latest && !item.sharedBy ? ' context' : '')}>
       {grouped ? <time title={new Date(item.created).toLocaleString()}>{new Date(item.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: false })}</time> : <Byline author={item} board={board} time={item.created}/>}
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
       {!simple && <Meta board={board} item={item}/>}
@@ -103,10 +101,10 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
         <small>{item.imageCount} {item.imageCount === 1 ? 'screenshot' : 'screenshots'}</small>
       </button>}
       {item.sharedBy && <small>Shared by {board.members.find(m => m.id === item.sharedBy)?.name}</small>}
-      {latest && (!channel || item.agent) && <div className={item.match ? 'latest-reply matched' : 'latest-reply'}>
+      {latest && (!channel || item.agent) && <div data-agent={latest.agent || undefined} className={item.match ? 'latest-reply matched' : 'latest-reply'}>
         {item.match && <span className="hit">{latest.activity ? <><History/>Activity</> : <><MessageCircle/>Reply</>}</span>}
         {latest.agent && <Bot aria-label="Agent"/>}
-        <b>{latest.agent ? board.agents.find(a => a.id === latest.agent)?.name : board.members.find(m => m.id === latest.member)?.name}</b>
+        <b>{authorLabel(board, latest)}</b>
         <span><PostPreview body={latest.body}/></span>
       </div>}
       {item.matchStep ? <div className="latest-reply matched"><span className="hit"><History/>Activity</span><span>{item.matchStep.note}</span></div>
@@ -115,8 +113,9 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
         {item.match || item.matchStep ? <>View match<ChevronRight/></> : <>
           {review ? <><Workflow/>Review request</> : <MessageCircle/>}
           {item.replies ? item.replies + (item.replies === 1 ? ' reply' : ' replies') : !review && 'Reply'}
-          {item.replies > 0 && <>{item.lastReplyAgent ? <><Bot aria-label="Agent"/>{board.agents.find(a => a.id === item.lastReplyAgent)?.name}</>
-            : board.members.find(m => m.id === item.lastReplyBy)?.name}<Time value={item.updated}/></>}
+          {item.lastReplyBy && <span className="reply-author">{item.lastReplyAgent && <Bot aria-label="Agent"/>}
+            {authorLabel(board, { member: item.lastReplyBy, agent: item.lastReplyAgent })}</span>}
+          {item.replies > 0 && <Time value={item.updated}/>}
         </>}
         <span className="sr-only"> Open thread: {subject}{author && ' by ' + author.name}</span>
       </button>
@@ -134,7 +133,7 @@ function sendShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
 type Draft = { text: string; mentions: number[]; copies?: number[]; pin?: Pin }
 const empty: Draft = { text: '', mentions: [] }
 
-type Reference = Pick<Topic, 'id' | 'title' | 'kind' | 'channel'>
+type Reference = Pick<Topic, 'id' | 'title' | 'kind' | 'channel' | 'member' | 'agent'>
 export type LinkTarget = Reference | (Pick<Reference, 'id' | 'title' | 'channel'> & { kind: 'workflow' })
 
 export function linkTitle(row: LinkTarget) {
@@ -238,7 +237,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel, featu
         {results?.map(row => <button key={row.kind + row.id} type="button" disabled={busy} onClick={() => {
           const href = row.kind === 'workflow' ? formPath(base, row.id) : '/?project=' + base.split('/').at(-1) + '&topic=' + row.id
           insert('[', '](' + href + ')', linkTitle(row).replace(/[\[\]\\]/g, '\\$&'))
-        }}><span>{linkTitle(row)}</span><small>{row.kind === 'workflow' ? 'Request form' : row.kind} · #{row.channel}</small></button>)}
+        }}><span>{linkTitle(row)}</span><small>{row.kind === 'workflow' ? 'Request form' : authorLabel(board, row)} · #{row.channel}</small></button>)}
       </div>}
       {error && <small className="error" role="alert">{error}</small>}
       {preview && <div className="draft-preview" tabIndex={0}><PostBody body={text}/></div>}
@@ -646,7 +645,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         onClick={e => {
           const menu = e.currentTarget.closest('details')
           if (menu) menu.open = false
-          quote(board.agents.find(a => a.id === message.agent)?.name || board.members.find(m => m.id === message.member)?.name || 'Member', message.body)
+          quote(authorLabel(board, message), message.body)
         }}>
         <Quote/>Quote</button>}
       {!!reply && <button type="button" title="Copy reply link" aria-label={copied === reply ? 'Copied' : 'Copy reply link'}
@@ -678,7 +677,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     return thread.replies.flatMap(reply => {
       const match = reply.body.match(/(?:^|\n)> \*\*Document v(\d+) · line (\d+)\*\*\n(?:> [^\n]*\n?)+/)
       if (!match) return []
-      const name = board.agents.find(a => a.id === reply.agent)?.name || board.members.find(m => m.id === reply.member)?.name || 'Member'
+      const name = authorLabel(board, reply)
       return [{ id: reply.id, name, version: Number(match[1]), line: Number(match[2]), text: reply.body.replace(match[0], '').trim().slice(0, 140) }]
     })
   }, [thread, board.agents, board.members])
@@ -741,7 +740,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => setDraft({ ...draft, copies })}/>
     <button type="submit" className="primary push" aria-label={planning ? 'Send message' : undefined} title="Send (⌘Enter or Ctrl+Enter)" disabled={disabled}><Send/>{!planning && (busy ? 'Saving…' : 'Reply')}</button>
   </form>
-  const source = item && original && <details className="plan-original">
+  const source = item && original && <details className="plan-original" data-agent={item.agent || undefined}>
     <summary>Original post</summary>
     <Byline author={item} board={board} time={item.created}/>
     {item.title !== 'Message' && <b>{item.title}</b>}
@@ -768,7 +767,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       Show {messages.length - 4} earlier {messages.length === 5 ? 'message' : 'messages'}</button>}
     {rows.map(r => {
       const passage = byId.get(r.id)
-      return <div className={'reply' + (planning ? ' rm-message' : '') + (log ? ' event' : '')} id={'reply-' + r.id} key={r.id} tabIndex={-1}>
+      return <div data-agent={r.agent || undefined} className={'reply' + (planning ? ' rm-message' : '') + (log ? ' event' : '')} id={'reply-' + r.id} key={r.id} tabIndex={-1}>
         <Byline author={r} board={board} time={r.created} compact={planning}/>
         {review.marker(r)}
         {r.body && <PostBody body={r.body} previews={thread?.previews}/>}
@@ -796,7 +795,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       <section className="rm-chat">{conversation}</section>
     </FeatureDetail> : <h2 id="rm-title">Feature unavailable</h2>)}
   </>
-  return <article className={poster ? 'wall-thread' : undefined}>
+  return <article data-agent={item?.agent || undefined} className={poster ? 'wall-thread' : undefined}>
     <div className="back">
       <button onClick={back} aria-label={backLabel}><ArrowLeft/>Back</button>
       {follow}

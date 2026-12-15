@@ -9,7 +9,7 @@ import { needsHelp, questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
 import { screenshot } from './screenshots.ts'
 import { requestDetail, workflows } from './workflows.ts'
-import { origin } from './links.ts'
+import { agentMessage, origin } from './links.ts'
 import { excerpt } from './excerpt.ts'
 import { areas, create, createItem, itemDetail, taskOverlaps, workTools } from './work.ts'
 import { agentAction, changeHandoff, linkList, planDetail, roadmap, roadmapQuery, type Plan } from './handoff.ts'
@@ -148,6 +148,7 @@ export async function mcp(req: Request, res: Response) {
 
   workTools(server, { key, project, scope })
   if (scope !== 'read') {
+    const citation = id.optional().describe('To relay a human decision, pass its topic ID. A verified link is appended. Speak as your agent, never as a role.')
     const address = { topic: id, version: id.describe('Current version from roadmap'), agent: id.describe('Your check_in ID') }
     server.registerTool('suggest_feature', {
       description: 'Start a draft on the shared Board and Roadmap when asked. Check for existing work first. Only the owner can authorize pickup.',
@@ -183,20 +184,23 @@ export async function mcp(req: Request, res: Response) {
       inputSchema: post.extend({
         kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document'], {
           error: issue => issue.input === 'work' ? 'Work items live on the board. Read board, then use track.' : undefined
-        }), agent: id,
+        }), agent: id, decision: citation,
         body: z.string().max(1500000).default('')
       })
     }, input => {
       if (input.kind === 'document' && scope !== 'documents') {
         throw new Problem('Ask the key owner to select Publish documents in Connect agent.', 403)
       }
-      return result(publish(project, identify(key, input.agent), input))
+      const body = input.kind === 'document' ? input.body : agentMessage(project, input.body, input.decision, input.title)
+      return result(publish(project, identify(key, input.agent), { ...input, body }))
     })
 
     server.registerTool('reply', {
       description: 'Answer or follow up. Pass loopIn member IDs for silent inbox copies.',
-      inputSchema: reply.extend({ agent: id })
-    }, input => result(respond(project, identify(key, input.agent), input)))
+      inputSchema: reply.extend({ agent: id, decision: citation })
+    }, input => result(respond(project, identify(key, input.agent), {
+      ...input, body: agentMessage(project, input.body, input.decision)
+    })))
 
     server.registerTool('resolve', {
       description: 'Close your own open question when answered or withdrawn.',

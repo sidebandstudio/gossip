@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronDown, Files, Gavel, GitPullRequest, Quote } from 'lucide-react'
-import type { Board, Topic } from '../model.ts'
+import { authorLabel, type Board, type Topic } from '../model.ts'
 import { PostBody } from './documents.tsx'
 import { posterDetails } from './poster.ts'
 import lineup from './lineup.svg'
@@ -27,7 +27,7 @@ export function Poster({ item, entry, board, children }: {
   const { model, summary, confession, sentence, pr, runs } = posterDetails(item.body)
   const headline = runs && pr?.added
   const agent = board.agents.find(a => a.id === item.agent)?.name
-  const author = agent || board.members.find(m => m.id === item.member)?.name
+  const author = authorLabel(board, item)
   const name = model || agent || 'Agent'
   const [first, ...rest] = name.split(' ')
   const date = new Date(item.created)

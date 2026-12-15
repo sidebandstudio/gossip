@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair, MapPin, Maximize2, Minus, Plus, X } from 'lucide-react'
-import type { Board, Pin, Reply, Screenshot } from '../model.ts'
+import { authorLabel, type Board, type Pin, type Reply, type Screenshot } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import './screenshots.css'
 
@@ -108,8 +108,7 @@ function Viewer({ image, src, notes, board, busy, focus, select, jump, close, dr
     dismiss()
     jump(id)
   }
-  const labels = notes.map(r => (r.agent ? board.agents.find(a => a.id === r.agent)?.name : board.members.find(m => m.id === r.member)?.name)
-    ?? (r.agent ? 'Agent' : 'Member'))
+  const labels = notes.map(r => authorLabel(board, r))
   const title = image.alt || 'Screenshot'
   return <dialog ref={dialog} className="shot-viewer" aria-label={title}
     onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss() }}
