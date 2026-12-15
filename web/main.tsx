@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
 import type { Account, Agent, Board, Kind, Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
+import { tabDrafts } from './draft.ts'
 import { Switcher, type Shortcut } from './switcher.tsx'
 import { Saved, useReminders } from './saved.tsx'
 import { AlertSettings, useAlert } from './alerts.tsx'
@@ -42,7 +43,7 @@ const views = {
 type View = keyof typeof views
 const quickPages: View[] = ['catchup', 'needs', 'saved']
 const destinations = [...quickPages, ...(Object.keys(views) as View[]).filter(key => !quickPages.includes(key))]
-type Dialog = 'timeline' | 'preferences' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request' | 'runner'
+type Dialog = 'timeline' | 'preferences' | 'logout' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request' | 'runner'
 
 const initial = new URLSearchParams(location.search)
 
@@ -107,6 +108,7 @@ function Workspace({ account }: { account: Account }) {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(initial.has('guide') ? 'guide' : undefined)
   const initialView = start.get('view') as View
@@ -181,11 +183,11 @@ function Workspace({ account }: { account: Account }) {
       setTopic(state.topic)
       setSearch(state.search)
       setPages(state.pages)
-      setDialog(undefined)
+      if (!signingOut) setDialog(undefined)
     }
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
-  }, [feed, channel])
+  }, [feed, channel, signingOut])
 
   useEffect(() => {
     if (expired) return
@@ -348,6 +350,33 @@ function Workspace({ account }: { account: Account }) {
     setTo(target)
     setDialog('compose')
   }
+  function closeDialog() {
+    setDialog(undefined)
+    setError('')
+  }
+  const drafts = dialog === 'logout' && tabDrafts(user.id)
+  async function signOut(discard?: boolean) {
+    const { saved, temporary, busy, clear } = tabDrafts(user.id)
+    setError('')
+    if (busy) {
+      setMenu(false)
+      return setError('A draft is being sent or prepared. Try signing out again when it finishes.')
+    }
+    if (discard === undefined && (saved || temporary)) return setDialog('logout')
+    setSigningOut(true)
+    try {
+      await request('/logout', {})
+    } catch (e) {
+      setSigningOut(false)
+      setMenu(false)
+      return setError((e as Error).message)
+    }
+    if (discard) {
+      try { clear() }
+      catch { alert('You signed out, but some drafts could not be cleared. Close this tab before sharing this device.') }
+    }
+    location.replace('/')
+  }
   async function create(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
@@ -461,7 +490,7 @@ function Workspace({ account }: { account: Account }) {
   const split = !!detail && !planning && !forms && !posters && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search
   const current = board && resultQuery === search
-  return <div className={'shell' + (planning ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
+  return <div inert={signingOut} className={'shell' + (planning ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
       <Brand/>
@@ -501,12 +530,7 @@ function Workspace({ account }: { account: Account }) {
         <button onClick={() => setDialog('invite')}><UserPlus/>Invite teammate</button>
         <div className="profile"><Avatar label={user.name}/><b>{user.name}</b>
           <button title="Preferences" aria-label="Preferences" onClick={() => setDialog('preferences')}><Settings/></button>
-          <button title="Sign out" onClick={async () => {
-            try {
-              await request('/logout', {})
-              location.replace('/')
-            } catch (e) { setError((e as Error).message) }
-          }}><LogOut/></button>
+          <button title="Sign out" aria-label="Sign out" onClick={() => signOut()}><LogOut/></button>
         </div>
       </div>
     </nav>
@@ -649,8 +673,27 @@ function Workspace({ account }: { account: Account }) {
       </> : <section className="connect"><Bot/><p>No agents working yet</p>
         <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
     </aside>}
-    {dialog && <Modal key={dialog} close={() => { setDialog(undefined); setError('') }}>
+    {dialog && <Modal key={dialog} close={signingOut ? undefined : closeDialog}>
       {sessionNotice}
+      {drafts && <form onSubmit={e => {
+        e.preventDefault()
+        void signOut(new FormData(e.currentTarget).has('discard'))
+      }}>
+        <h2>Sign out with unsent drafts?</h2>
+        {drafts.temporary && <p className="notice">Some drafts are only in memory and will be lost if you sign out. Cancel to finish them first.</p>}
+        {drafts.saved && <>
+          <p>Sign back in as {user.name} in this tab to recover your saved drafts and attachments.</p>
+          <label className="layout-option">
+            <input name="discard" type="checkbox" disabled={signingOut}/>
+            <span>Clear my drafts from this tab<small>Recommended on shared devices. Removes your unsent work across all projects.</small></span>
+          </label>
+        </>}
+        {error && <p role="alert" className="error">{error}</p>}
+        <div className="inline">
+          <button type="button" className="secondary" disabled={signingOut} onClick={closeDialog}>Cancel</button>
+          <button className="primary push" disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+        </div>
+      </form>}
       {dialog === 'posters' && <>
         <h2>How to create a poster</h2>
         <Suspense fallback={<p>Loading…</p>}><PosterHelp/></Suspense>

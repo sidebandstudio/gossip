@@ -2,9 +2,22 @@ import { useMemo, useSyncExternalStore } from 'react'
 
 const sending = new Set<string>()
 const drafts = new Map<string, string>()
+const prefix = 'gossip:draft:'
+
+export function tabDrafts(member: number) {
+  const own = (key: string) => key.startsWith(prefix + member + '/')
+  const busy = [...sending].some(own)
+  const temporary = [...drafts].some(([key, value]) => value && own(key))
+  let stored: string[] = []
+  try { stored = Object.keys(sessionStorage).filter(own) } catch {}
+  return {
+    busy, temporary, saved: stored.length > 0,
+    clear() { for (const key of stored) sessionStorage.removeItem(key) }
+  }
+}
 
 export function useDraft<T>(path: string, empty: T) {
-  const key = 'gossip:draft:' + path
+  const key = prefix + path
   function subscribe(notify: () => void) {
     window.addEventListener(key, notify)
     return () => window.removeEventListener(key, notify)
