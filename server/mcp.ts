@@ -5,11 +5,11 @@ import { z } from 'zod'
 import { agentAccess } from './auth.ts'
 import { checkIn, decide, directory, filters, home, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
-import { needsHelp, questionAction, skillVersion } from '../model.ts'
+import { eventKinds, needsHelp, questionAction, skillVersion } from '../model.ts'
 import { db, id, name, Problem } from './db.ts'
 import { screenshot } from './screenshots.ts'
 import { requestDetail, workflows } from './workflows.ts'
-import { agentMessage, origin } from './links.ts'
+import { agentMessage, origin, parseRef } from './links.ts'
 import { excerpt } from './excerpt.ts'
 import { areas, create, createItem, itemDetail, taskOverlaps, workTools } from './work.ts'
 import { agentAction, changeHandoff, linkList, planDetail, roadmap, roadmapQuery, type Plan } from './handoff.ts'
@@ -83,6 +83,8 @@ export async function mcp(req: Request, res: Response) {
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
       choices: t.choices, lastReplyBy: t.lastReplyBy, lastReplyAgent: t.lastReplyAgent, unread: t.unread, following: t.following,
+      ...(t.report && { report: { ...t.report, files: t.report.files?.slice(0, 5) }, occurred: t.created,
+        ...(t.report.files && { fileCount: t.report.files.length }) }),
       ...(t.agentReply && { agentReply: t.agentReply }),
       ...(t.imageCount && { imageCount: t.imageCount }),
       ...(query.view === 'needs' && t.kind !== 'request' && {
@@ -179,6 +181,20 @@ export async function mcp(req: Request, res: Response) {
       inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name: name.optional(), task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
     }, input => result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) }))
 
+    server.registerTool('report_event', {
+      description: 'Log a milestone or file claim in Activity. Never reply to a question with a progress update. Optional ref accepts owner/repo#123, a GitHub link or a configured #123. Supply paths for files_claimed.',
+      inputSchema: z.strictObject({
+        agent: id, kind: z.enum(eventKinds), title: post.shape.title, channel: post.shape.channel,
+        ref: z.string().trim().max(300).optional(),
+        files: z.array(z.string().trim().min(1).max(240).regex(/^[^\r\n]+$/)).min(1).max(32).optional()
+      })
+    }, ({ agent, kind, title, channel, ref, files }) => {
+      if ((kind === 'files_claimed') !== !!files) throw new Problem('Include file paths only for a file claim.')
+      agentMessage(project, '', undefined, title)
+      const report = { kind, ref: ref !== undefined ? parseRef(ref, project) : undefined, files: files && [...new Set(files)] }
+      return result(publish(project, identify(key, agent), { kind: 'update', title, channel, body: '', report }))
+    })
+
     server.registerTool('post', {
       description: 'Open a team-visible thread. Direct a question or proposal to a member (recipient), or a question to an agent (target). Questions can include 2–6 options and an exact recommendation. For proposals recommend Accept or Reject. Pass loopIn member IDs for silent inbox copies. Only documents may exceed 8,000 characters.',
       inputSchema: post.extend({
@@ -196,8 +212,8 @@ export async function mcp(req: Request, res: Response) {
     })
 
     server.registerTool('reply', {
-      description: 'Answer or follow up. Pass loopIn member IDs for silent inbox copies.',
-      inputSchema: reply.extend({ agent: id, decision: citation })
+      description: 'Answer or follow up. Use report_event for milestones and file claims. Pass loopIn member IDs for silent inbox copies.',
+      inputSchema: reply.extend({ agent: id, decision: citation }).strict()
     }, input => result(respond(project, identify(key, input.agent), {
       ...input, body: agentMessage(project, input.body, input.decision)
     })))

@@ -37,6 +37,8 @@ export type Change = {
   member: number | null; agent?: number; reply?: number; step?: number; body?: string; version?: number
 }
 export const homeLimit = 4
+export const eventKinds = ['pr_opened', 'merged', 'issue_started', 'files_claimed'] as const
+export type ActivityReport = { kind: typeof eventKinds[number]; ref?: string; files?: string[] }
 export type Topic = Author & {
   id: number
   title: string
@@ -68,6 +70,7 @@ export type Topic = Author & {
   lastReplyAgent?: number | null
   answerReply?: number | null
   choices?: { options: string[]; recommendation?: string }
+  report?: ActivityReport
   nextAction?: string
   actionAgent?: number
   actionMember?: number

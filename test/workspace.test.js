@@ -658,6 +658,33 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual(await home(recipient), [])
   })
 
+  await t.test('milestones and file claims go to activity without replying or changing the inbox', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Activity', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Guide', task: 'Publish maps', quiet: true })
+    const q = await recipient(project + '/threads', { kind: 'question', title: 'Is the western loop mapped?', recipient: 1 })
+    const before = (await recipient(inbox)).unreadInbox
+    const report = { agent, title: 'Western loop', kind: 'merged', ref: 'https://github.com/example/map/pull/7' }
+    await tool(key, 'report_event', { ...report, ...q }, true)
+    await tool(key, 'reply', { ...q, body: 'Published', agent, event: 'merged' }, true)
+    assert.match(await tool(key, 'reply', { ...q, body: 'PR #7 merged', agent }, true), /report_event/)
+    await tool(key, 'report_event', { ...report, kind: 'files_claimed' }, true)
+    await tool(key, 'report_event', { ...report, ref: 'not a link' }, true)
+    const merged = await tool(key, 'report_event', report)
+    const files = ['maps/west.svg', 'maps/east.svg']
+    const claim = await tool(key, 'report_event', { agent, kind: 'files_claimed', title: 'Proofs', files })
+    const { threads } = await tool(key, 'brief', { view: 'activity' })
+    assert.deepEqual(threads[0].report, { kind: 'files_claimed', files })
+    assert.deepEqual(threads[1].report, { kind: 'merged', ref: 'example/map#7' })
+    assert.equal((await tool(key, 'read', q)).item.replies, 0)
+    assert.equal((await recipient(inbox)).unreadInbox, before)
+    for (const view of ['home', 'all', 'discussion', 'inbox']) {
+      assert.ok(!(await recipient(project + '/board?view=' + view)).topics.some(t => t.report))
+    }
+    assert.equal((await recipient(project + '/board?q=west.svg')).topics[0].id, claim.topic)
+    assert.equal((await recipient(project + '/board?view=activity')).topics[1].id, merged.topic)
+    assert.ok(!(await recipient('/projects/2/board?view=activity')).topics.some(t => t.report))
+  })
+
   await t.test('screenshots stay in the project and pins follow the original reply into a handoff', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     const file = { alt: 'Winter trailhead',

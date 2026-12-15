@@ -25,7 +25,7 @@ async function inOrder(key: string, write: () => Promise<unknown>) {
 // A choice still waiting in the queue would be lost by a reload, so the browser asks first.
 window.addEventListener('beforeunload', e => { if (writes.size) e.preventDefault() })
 
-function Ref({ value, repository }: { value: string; repository: string | null }) {
+export function Ref({ value, repository }: { value: string; repository: string | null }) {
   const [repo, number] = value.split('#')
   return <a className="ref" href={`https://github.com/${repo}/issues/${number}`} target="_blank" rel="noreferrer">
     {repo === repository ? '#' + number : value}

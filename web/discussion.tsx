@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
+import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, GitMerge, GitPullRequest, Files, CircleDot, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
 import { authorLabel, kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
 import { useScreenshots } from './capture.tsx'
 import { useReview } from './screenshots.tsx'
@@ -8,7 +8,7 @@ import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
 import { request } from './account.tsx'
 import { useDraft } from './draft.ts'
 import { formPath, RequestHistory, RequestPanel, requestLabels } from './workflows.tsx'
-import { OverlapNotice, RelatedWork, WorkControls } from './board.tsx'
+import { OverlapNotice, Ref, RelatedWork, WorkControls } from './board.tsx'
 import { ApprovedBrief, FeatureDetail, Promote, type Backlink, type PlanWork } from './roadmap.tsx'
 
 const Poster = lazy(() => import('./wall.tsx').then(module => ({ default: module.Poster })))
@@ -55,10 +55,24 @@ function Meta({ item, board, detail }: { item: Topic; board: Board; detail?: boo
   </div>
 }
 
+const reports = {
+  pr_opened: [GitPullRequest, 'PR opened'], merged: [GitMerge, 'Merged'],
+  issue_started: [CircleDot, 'Issue started'], files_claimed: [Files, 'Files claimed']
+} as const
+
+function Report({ report }: { report: NonNullable<Topic['report']> }) {
+  const [Icon, label] = reports[report.kind]
+  return <div className="report">
+    <strong className={report.kind}><Icon/>{label}</strong>
+    {report.ref && <Ref value={report.ref} repository={null}/>}
+    {report.files?.map(file => <code key={file}>{file}</code>)}
+  </div>
+}
+
 export function Row({ base, item, board, member, open, inspect, selected, previous, channel, regroup, posters, timeline }: {
   inspect: () => void
-  base: string; regroup: boolean; posters: boolean; timeline: boolean
-  item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel: boolean
+  base: string; regroup?: boolean; posters?: boolean; timeline?: boolean
+  item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel?: boolean
 }) {
   const entry = posterCase(item, board.posterChannels.includes(item.channel))
   if (posters && entry) return <Suspense fallback={<p>{item.title}</p>}>
@@ -81,7 +95,8 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
     {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
       : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
     <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
-    <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body}/>}</div>
+    {item.report && <Report report={item.report}/>}
+    {(!item.report || latest) && <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body}/>}</div>}
     <button className="replies" aria-current={selected ? 'true' : undefined} onClick={open}>
       <History/>View activity<span className="sr-only"> for {subject}</span>
     </button>
@@ -95,6 +110,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       {item.unread && <span className="unread" aria-label="Unread" role="img"/>}
       {!simple && <Meta board={board} item={item}/>}
       {!message && <h3>{item.title}</h3>}
+      {item.report && <Report report={item.report}/>}
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} previews={board.previews}/> : <div className="preview"><PostPreview body={item.body}/></div>)}
       {item.screenshot && <button className="shot-preview" onClick={inspect} aria-label="Open screenshot">
         {channel && <img loading="lazy" src={'/api' + base + '/screenshots/' + item.screenshot} alt=""/>}
@@ -820,6 +836,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       {poster ? <Suspense fallback={<h1>{item.title}</h1>}><Poster item={item} entry={poster} board={board}/></Suspense>
         : <h1>{plan?.title ?? (item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title)}</h1>}
       {!original && <Byline author={item} board={board} time={item.created}/>}
+      {item.report && <Report report={item.report}/>}
       {work && plan ? <>
         <button className="feature-back" onClick={() => openFeature(id)}><Link2/>Open on roadmap</button>
         {plan.body && <PostBody body={plan.body} previews={thread?.previews}/>}
