@@ -1,0 +1,22 @@
+.entry .format { flex-wrap: wrap }
+:is(.messagebox, form.reply, .rm-compose):has(.capture-drag) { outline: 2px dashed var(--accent); outline-offset: 2px }
+.capture { display: grid; gap: 7px; min-width: 0; margin-bottom: 10px }
+.capture .notice, .capture .error { padding: 7px 9px }
+.capture-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 268px), 1fr)); gap: 8px 14px;
+  max-height: 24dvh; overflow: auto; padding: 4px; margin: -4px;
+}
+.capture-row { display: flex; align-items: center; min-width: 0; gap: 8px }
+.capture-row img { flex: none; width: 64px; height: 46px; object-fit: contain; border-radius: 6px; border: 1px solid var(--line); background: var(--canvas) }
+.capture-row label { flex: 1; gap: 3px; min-width: 0 }
+.capture-row input { padding: 7px 9px; font-size: 13px }
+.capture-row button { flex: none; padding: 8px; color: var(--muted) }
+.capture-row button:enabled:hover { color: var(--text); background: var(--hover) }
+@media (max-width: 720px) {
+  .capture-row input { font-size: 16px }
+  .capture-row button { padding: 11px }
+}
+@media (max-width: 360px) {
+  .entry .format button { padding-inline: 6px }
+  .capture-row img { width: 52px }
+}
