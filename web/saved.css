@@ -1,0 +1,53 @@
+.quick .save-toggle { position: absolute; right: 46px; top: 4px; z-index: 1; padding: 7px; background: var(--canvas) }
+.row.grouped .save-toggle { top: 0 }
+.row:has(.quick) .byline { padding-right: 72px }
+.row.chat:has(.quick) .replies { padding-right: 82px }
+.row.chat:has(.quick) { padding-right: 140px }
+.quick .error { z-index: 1; position: relative }
+@media (hover: hover) {
+  .row:not(:hover,:focus-within) .quick .save-toggle[aria-pressed=false] { opacity: 0 }
+}
+.due-dot { flex: none; width: 7px; height: 7px; background: #ffad5c; border-radius: 50%; display: inline-block }
+nav .due-dot { margin-left: auto }
+nav .count + .due-dot { margin-left: 1px }
+.due-banner, .bookmarks .push { padding: 9px 12px; color: #ffc487; background: #ffae5812; font-size: 13px }
+.due-banner { margin: 4px 0 12px }
+.due-banner:hover, .bookmarks .push:hover { background: #ffae5822 }
+.bookmarks > .inline { min-height: 42px; justify-content: space-between; padding-bottom: 8px }
+.bookmarks .empty svg { color: #ffad86; width: 32px; height: 32px; margin-bottom: 12px }
+.saved-message { padding: 12px 0; border-top: 1px solid var(--line) }
+.saved-message > button { display: grid; gap: 6px; width: 100%; padding: 8px; overflow-wrap: anywhere }
+.saved-message button:hover { background: var(--control) }
+.saved-message b { font-size: 16px }
+.saved-meta, .saved-tools, .saved-tools small { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.saved-meta { font-weight: 400; font-size: 13px; color: var(--muted) }
+.saved-meta strong { font-size: 14px; color: var(--text) }
+.saved-meta svg { color: #9ccfff }
+.saved-tools { padding-left: 8px }
+.saved-tools small { margin-right: auto }
+.saved-tools .due, .saved-tools .save-toggle { color: #ffad86 }
+.saved-tools button { color: var(--muted); font-size: 13px; padding: 9px; gap: 6px }
+.saved-tools small svg { width: 14px; height: 14px }
+.reminder fieldset { gap: 5px }
+.reminder fieldset > button { padding: 13px 10px; gap: 10px }
+.reminder fieldset > button:hover { background: var(--hover) }
+.reminder fieldset > button svg { color: #ffad86 }
+.reminder label { border-top: 1px solid var(--line); margin-top: 6px; padding-block: 18px 14px }
+.reminder input { max-width: 100%; min-height: 42px }
+.reminder .inline { flex-wrap: wrap }
+@media (max-width: 720px) {
+  .reminder input { font-size: 16px }
+  .reminder fieldset > button { flex-wrap: wrap; padding-inline: 4px }
+  .saved-message > button, .saved-tools { padding-inline: 0 }
+  .saved-tools button { min-height: 42px; padding-inline: 7px }
+  .saved-tools small.due { flex-basis: 100%; margin-top: 6px }
+}
+@media (max-width: 480px) {
+  .row.chat:has(.quick) { padding-right: 12px }
+  .row.chat:has(.quick) .replies { right: 75px; padding: 8px }
+  .row.chat:has(.quick) .byline { padding-right: 100px }
+  .row.chat.grouped:has(.quick) { padding-right: 119px }
+}
+@media (max-width: 400px) {
+  .tabs.inbox-tabs { gap: 13px; font-size: 13px }
+}
