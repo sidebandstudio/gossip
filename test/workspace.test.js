@@ -996,5 +996,52 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const last = page.at(-1)
     const tail = (await asker(route + '&before=' + last.updated + ':' + last.id)).topics
     assert.deepEqual(tail.map(t => t.title), ['Question 1', 'Question 0'])
+    const catchup = route.replace('needs', 'catchup')
+    const unread = (await asker(catchup)).topics
+    assert.deepEqual(unread.map(t => t.id), page.map(t => t.id))
+    const receipt = unread.map(t => t.receipt)
+    const topic = unread[0].id
+    await recipient(project + '/replies', { topic, body: 'One more thing.' })
+    await asker('/projects/2/seen', receipt)
+    assert.equal((await asker(catchup)).topics.length, 40)
+    await asker(project + '/seen', receipt)
+    const remaining = (await asker(catchup)).topics
+    assert.deepEqual(remaining.map(t => t.title), ['Question 41', 'Question 1', 'Question 0'])
+    assert.equal(remaining[0].change.body, 'One more thing.')
+    assert.equal((await asker(route)).topics.length, 40)
+  })
+
+  await t.test('catch up links to the unread event and agent briefings never clear it', async () => {
+    const channel = 'edits'
+    await asker(project + '/channels', { name: channel })
+    const key = (await asker(project + '/keys', { name: 'Reader', scope: 'read' })).key
+    const writer = (await recipient(project + '/keys', { name: 'Reviewer', scope: 'participate' })).key
+    const agent = (await tool(writer, 'check_in', { name: 'Ink', task: 'Review', quiet: true })).id
+    const open = (kind, title) => recipient(project + '/threads', { kind, title, channel, loopIn: [1] })
+    const discussion = await open('discussion', 'New cover')
+    await recipient(project + '/replies', { ...discussion, body: 'Try this cover.' })
+    await tool(writer, 'reply', { ...discussion, agent, body: 'Progress only.' })
+    const proposal = await open('proposal', 'Print edition')
+    await recipient(project + '/decide', { ...proposal, state: 'accepted' })
+    const brief = async () => (await tool(key, 'brief', { view: 'catchup', channel })).threads
+    const route = project + '/board?view=catchup&channel=' + channel
+    const updates = await brief()
+    assert.equal(updates.length, 2)
+    const [decision, note] = updates
+    assert.equal(decision.change.kind, 'decision')
+    assert.equal(note.change.body, 'Try this cover.')
+    assert.ok(note.url.endsWith('&topic=' + discussion.topic + '#reply-' + note.change.reply))
+    const { topics } = await asker(route)
+    assert.equal(topics.length, 2)
+    assert.ok(topics[1].receipt.reply > note.change.reply)
+    assert.deepEqual((await recipient(route)).topics, [])
+    await asker(project + '/seen', topics.map(t => t.receipt))
+    assert.deepEqual(await brief(), [])
+    const latest = (await recipient(project + '/threads/' + discussion.topic)).replies.at(-1)
+    await recipient(project + '/share', { ...discussion, reply: latest.id, active: true })
+    const [shared] = await brief()
+    assert.equal(shared.change.kind, 'share')
+    assert.equal(shared.change.reply, latest.id)
+    assert.equal((await asker(route)).topics.length, 1)
   })
 })
