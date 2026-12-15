@@ -18,7 +18,7 @@ export function Avatar({ label, bot = false }: { label: string; bot?: boolean })
   return <span className={bot ? 'avatar bot' : 'avatar tint' + (label.charCodeAt(0) % 5)}>{bot ? <Bot/> : label.charAt(0).toUpperCase()}</span>
 }
 
-function Time({ value }: { value: number }) {
+export function Time({ value }: { value: number }) {
   const minutes = Math.max(0, Math.floor((Date.now() - value) / 60000))
   return <time title={new Date(value).toLocaleString()}>{minutes < 1 ? 'now' : minutes < 60 ? minutes + 'm' :
     minutes < 1440 ? Math.floor(minutes / 60) + 'h' : new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>
@@ -680,7 +680,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const notes = useMemo(() => passages.filter(p => p.version === item?.version), [passages, item?.version])
   const updated = item?.updated
   const last = thread?.replies.at(-1)?.id ?? 0
-  const reading = item?.unread && (item.matchReply ? rows.some(r => r.id === item.matchReply) : !log || !messages.length)
+  const reading = item?.unread && (item.matchReply ? rows.some(r => r.id === item.matchReply)
+    : !log || !messages.length || item.change?.reply === target || item.change?.step === step)
   useEffect(() => {
     if (!updated || !reading) return
     function seen() {

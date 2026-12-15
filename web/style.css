@@ -550,6 +550,28 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
   .need-caption small span:not(:has(svg)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal }
 }
 .latest { margin-bottom: 6px }
+.catch-link, .catch-up .push { color: #ffad86; font-size: 13px; padding: 8px; gap: 6px }
+.catch-link span { font-variant-numeric: tabular-nums; font-weight: 650 }
+.catch-link:hover, .catch-up .push:hover { background: #ff693d12 }
+.catch-up > .inline { justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px }
+.catch-up h2 { font-size: 16px; letter-spacing: -.02em }
+.catch-item { display: flex; align-items: start; border-top: 1px solid var(--line); padding-block: 4px }
+.catch-item > :first-child { flex: 1; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 12px; padding: 12px 8px; overflow-wrap: anywhere }
+.catch-item > :first-child:hover, .catch-item > [aria-current] { background: var(--panel) }
+.catch-item .avatar { grid-row: 1 / span 4; align-self: start; width: 34px; height: 34px }
+.catch-meta { display: flex; align-items: center; gap: 3px 6px; flex-wrap: wrap; color: var(--muted); font-size: 13px; font-weight: 400 }
+.catch-meta strong { color: var(--text); font-size: 14px }
+.catch-meta time { margin-left: auto }
+.catch-item b, .catch-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px }
+.catch-preview { font-weight: 400; color: #c8cec9; line-height: 1.5 }
+.catch-item .need-action { justify-self: start; color: #ffad86 }
+.catch-item > :last-child { width: 40px; height: 40px; justify-content: center; color: var(--muted) }
+.catch-item > :last-child:hover { background: var(--hover); color: var(--text) }
+@media (max-width: 540px) {
+  .catch-item > :first-child { padding-inline: 0 5px; gap: 5px 9px }
+  .catch-item .avatar { width: 28px; height: 28px }
+  .catch-item > :last-child { margin-right: -6px }
+}
 .agent-entry { position: relative }
 .agent-entry .task span { padding-right: 28px }
 .agent-entry > button:last-child { position: absolute; top: 2px; right: 0; padding: 8px; color: var(--muted) }
