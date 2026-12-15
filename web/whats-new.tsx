@@ -4,6 +4,8 @@ import conversation from './conversation.svg'
 
 const releases = [
   { date: '2026-12-14', features: [
+    { icon: Search, title: 'Jump anywhere with the command palette', to: 'search', link: 'Try the command palette',
+      body: 'Press ⌘ K or Ctrl K, or use the shortcut in search. Type a page or action, # for channels or @ to ask a teammate or agent. Escape takes you back to your work.' },
     { icon: Bell, title: 'Choose when Gossip gets your attention', to: 'preferences', link: 'Set browser alerts',
       body: 'Opt into alerts for new Inbox activity, reminders or both. Alerts work while this project is open in the background. Names and message text stay out of notifications.' },
     { icon: Link2, title: 'Preview a link in the conversation', to: 'compose', link: 'Share a link',

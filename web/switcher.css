@@ -1,0 +1,39 @@
+.shortcut { color: var(--muted); padding: 2px 0 }
+.shortcut:hover { color: var(--text) }
+.shortcut svg { display: none }
+dialog:has(.palette) { width: min(570px,94vw); margin: min(14dvh,110px) auto 0; box-shadow: 0 0 0 1px var(--border), 0 24px 90px #0009 }
+dialog .modal:has(.palette) { padding: 0 }
+.palette { display: flex; flex-direction: column; max-height: min(620px,80dvh) }
+.palette-query { display: flex; gap: 12px; padding: 21px 57px 16px 20px; align-items: center }
+.palette-query svg { width: 20px; height: 20px; color: var(--muted) }
+.palette-query input { padding: 0; border: 0; outline: none; font-size: 16px; background: none }
+.palette-query input:focus-visible { outline: none }
+.palette-query:focus-within svg { color: var(--accent) }
+.palette-filters { display: flex; gap: 7px; padding: 0 18px 15px; border-bottom: 1px solid var(--line) }
+.palette-filters button { color: var(--muted); font-size: 12px; gap: 7px; padding: 6px 9px; background: var(--control); border: 1px solid var(--line) }
+.palette-filters button:hover { color: var(--text); background: var(--hover) }
+.palette-filters [aria-pressed=true] { color: #ffb89e; background: #ff693d18; border-color: #ff693d80 }
+.palette-filters b { font-size: 13px; font-weight: 600 }
+.palette .suggestions { position: static; width: 100%; max-height: none; box-shadow: none; padding: 7px 9px; border-radius: 0; border: 0; overscroll-behavior: contain }
+.palette .switcher [role=group] > small { padding: 11px 12px 6px; font-size: 12px; font-weight: 540 }
+.palette .switcher button { height: 40px; gap: 12px; padding: 10px 12px }
+.palette .switcher button span { font-weight: 460 }
+.palette .switcher button small { padding-left: 4px }
+.palette .switcher button[aria-selected=true] { color: #ffbea6; background: #ff693d20 }
+.palette .jump-enter { width: 14px; height: 14px }
+.palette .switcher button span + .jump-enter { margin-left: auto }
+.palette-help { padding: 12px 19px; color: var(--muted); background: var(--canvas); border-top: 1px solid var(--line); font-size: 12px; display: flex; align-items: center; gap: 5px }
+.palette-help svg { width: 14px; height: 14px }
+.palette-help svg:last-of-type { margin-left: 12px }
+.palette-help kbd { margin-left: auto }
+.palette > p { padding: 20px }
+@media (max-width:720px) {
+  .shortcut svg { display: block }
+  dialog:has(.palette) { margin-top: 10px; width: calc(100vw - 20px); max-width: none }
+  .palette { max-height: calc(100dvh - 24px) }
+  .palette-query { padding: 20px 48px 16px 14px; gap: 9px }
+  .palette-filters { flex-wrap: wrap; padding: 0 12px 13px; gap: 6px }
+  .palette-filters button { gap: 5px; padding: 7px }
+  .palette .switcher button { min-height: 46px }
+  .palette-help { display: none }
+}
