@@ -83,6 +83,8 @@ export async function mcp(req: Request, res: Response) {
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
       choices: t.choices, lastReplyBy: t.lastReplyBy, lastReplyAgent: t.lastReplyAgent, unread: t.unread, following: t.following,
+      ...(t.decidedBy && { decidedBy: t.decidedBy, decidedAt: t.decidedAt }),
+      ...(t.decisionReply && { decisionReply: t.decisionReply, answer: t.decisionText }),
       ...(t.report && { report: { ...t.report, files: t.report.files?.slice(0, 5) }, occurred: t.created,
         ...(t.report.files && { fileCount: t.report.files.length }) }),
       ...(t.agentReply && { agentReply: t.agentReply }),

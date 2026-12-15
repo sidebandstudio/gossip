@@ -493,7 +493,7 @@ function Workspace({ account }: { account: Account }) {
   </div>
   const planning = view === 'roadmap' && !search
   const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
-    planning={planning} openFeature={openFeature} showActivity={view === 'activity' && !search}
+    planning={planning} openFeature={openFeature} open={openThread} showActivity={view === 'activity' && !search}
     inbox={personal || view === 'inbox' || needs || catching} key={topic} base={base} id={topic} board={board}
     live={version} member={user.id} edit={() => setDialog('edit')} startRequest={startRequest}
     back={() => setTopic(0)} backLabel={personal ? 'Back to Needs you' : view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>

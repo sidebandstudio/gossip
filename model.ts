@@ -50,6 +50,9 @@ export type Topic = Author & {
   target: number | null
   state: 'open' | 'resolved' | 'accepted' | 'rejected' | 'superseded' | RequestState
   decidedBy: number | null
+  decidedAt: number | null
+  decisionReply: number | null
+  decisionText: string | null
   created: number
   updated: number
   version?: number
