@@ -7,6 +7,7 @@ import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, topics, unreadInbox } from './board.ts'
 import { screenshot } from './screenshots.ts'
+import { reminders, savedMessages, saveMessage } from './saved.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
 import { origin } from './links.ts'
@@ -93,6 +94,12 @@ api.get('/board', (req, res) => {
     count(*) FILTER (WHERE kind='proposal' AND state='open') AS proposals,
     count(*) FILTER (WHERE kind='request' AND state='pending' AND recipient=?) AS pendingRequests
     FROM topics WHERE project=?`).get(member, project)
+  const personal = reminders(project, member)
+  const sidebar = { ...directory(project), ...counts, ...personal, unreadInbox: unreadInbox(project, member) }
+  if (req.query.view === 'saved' || req.query.view === 'reminders') {
+    const saved = savedMessages(project, member, req.query, req.query.view === 'reminders' ? personal.asOf : undefined)
+    return res.json({ ...sidebar, saved, topics: [] })
+  }
   const query = filters.parse(req.query)
   if (query.view === 'discussion' && query.channel && req.query.layout === 'posters' && hasPosters(project, query.channel)) query.view = 'all'
   const rows = topics(project, member, query)
@@ -101,7 +108,9 @@ api.get('/board', (req, res) => {
         WHERE reply=0 AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(t => t.id))), r => Number(r.topic))
     : undefined
   const hasWorkflows = query.channel ? !!db.prepare('SELECT 1 FROM workflows WHERE project=? AND channel=?').get(project, query.channel) : undefined
-  res.json({ ...directory(project), ...counts, reactions, hasWorkflows, unreadInbox: unreadInbox(project, member),
+  const savedTopics = reactions && db.prepare(`SELECT topic FROM bookmarks WHERE member=? AND reply=0
+    AND topic IN (SELECT value FROM json_each(?))`).all(member, JSON.stringify(rows.map(t => t.id))).map(r => r.topic)
+  res.json({ ...sidebar, reactions, savedTopics, hasWorkflows,
     workflows: query.view === 'workflows' ? workflows(project, member, query.channel) : undefined,
     ...home(project, member, query), topics: rows })
 })
@@ -149,7 +158,12 @@ api.get('/threads/:topic', (req, res) => {
   const thread = read(res.locals.project, topic, res.locals.member)
   const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
   const work = thread.item.onRoadmap ? { ...itemDetail(res.locals.project, topic, res.locals.member), areas: areas(res.locals.project) } : undefined
-  res.json({ ...thread, request, work, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+  const bookmarks = db.prepare('SELECT reply,remindAt FROM bookmarks WHERE topic=? AND member=?').all(topic, res.locals.member)
+  res.json({ ...thread, request, work, bookmarks, reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
+})
+api.post('/saved', (req, res) => {
+  saveMessage(res.locals.project, res.locals.member, req.body)
+  res.json({ ok: true })
 })
 api.post('/reactions', (req, res) => {
   const { project, member } = res.locals
