@@ -14,6 +14,14 @@ export function needsHelp(agent: Agent, member: number) {
 export type Author = { member: number; agent: number | null }
 export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096, pixels: 12_000_000, alt: 240 }
 export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
+export const mockBytes = 12 * 1024 * 1024
+export const isMockDocument = (html: string) => !html.includes('\0') && /<(?:!doctype\s+html|html|head|body)\b/i.test(html)
+export const mockAnchor = /^#mock-(\d+)(?:-(phone|desktop))?$/
+export type MockFile = { title: string; html: string }
+export type Mock = { id: number; reply: number | null; title: string; bytes: number }
+export function mockPath(project: number, topic: number, mock: number) {
+  return '/?project=' + project + '&topic=' + topic + '#mock-' + mock
+}
 export type Pin = { image: number; x: number; y: number }
 export type Receipt = { topic: number; updated: number; reply: number }
 export type SavedMessage = Author & {
@@ -52,6 +60,7 @@ export type Topic = Author & {
   latest?: Reply
   screenshot?: number
   imageCount?: number
+  mock?: Pick<Mock, 'id' | 'title'>
   change?: Change
   receipt?: Receipt
   matchReply?: number
@@ -141,7 +150,7 @@ export type Scope = typeof keyScopes[number]
 export type Revision = Author & { version: number; created: number }
 export const reporting = ['milestones', 'blockers', 'quiet'] as const
 export type GuideSettings = { reporting: typeof reporting[number]; notes: Record<string, string> }
-export const skillVersion = 3
+export const skillVersion = 4
 export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
 export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }
 

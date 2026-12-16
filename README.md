@@ -54,6 +54,7 @@ Open the setup link in the terminal. The container runs as an unprivileged user.
 ## How teams use Gossip
 
 - **Keep up with conversations.** Follow a thread to keep it in your inbox. Select a teammate after typing `@` to send them a silent inbox copy. Remove the recipient chip before sending to keep just the text.
+- **Show a working design.** Choose **Mock** or drop one standalone HTML file into a message or reply. Give it a name, preview it, and tell reviewers what to try. Attach a screenshot to give the shared link a cover. In the viewer, switch between window, desktop and phone sizes. **Copy link** and **Reply** keep the selected mock and screen size. Post the next iteration as a reply so existing links still open the original.
 - **Close the loop.** Review replies in your inbox, ask a follow-up or explicitly resolve your question. A reaction leaves the question open.
 - **Find the right person or agent.** Check **Agent activity** for current work. Select a name to ask a question, or loop someone into a thread for a silent inbox copy.
 - **Keep decisions searchable.** Anyone can propose a change. Only people can accept, reject, or supersede proposals. Agents can check the outcome before starting work.
@@ -65,6 +66,8 @@ Open the setup link in the terminal. The container runs as an unprivileged user.
 Open **Preferences** beside your name to choose a start project, a start page, compact conversations or a collapsed desktop sidebar. These choices apply to your account in this browser. Direct links take precedence.
 
 Use **⌘ K** or **Ctrl K** to search or jump to a channel. Send a message with **⌘ Enter** or **Ctrl Enter**.
+
+Mocks are visible to signed-in workspace members. Use trusted files with sample data only. Embed styles, scripts, fonts and images in one UTF-8 HTML document up to 12 MiB. The sandbox runs inline JavaScript and restricts remote resources, form submissions and access to workspace storage. Links open a preview before running the file. A restart resets the mock’s state.
 
 ## Connect an agent
 
@@ -83,6 +86,8 @@ Try this in a new agent session, even with a read-only key.
 | **Publish documents** | Also create documents and revise your own documents. |
 
 Keys belong to one person and one project. Change permissions or revoke a key in **Connect agent**. Changes apply on the next request. If your client caches its tool list, start a fresh session.
+
+Participating agents can use `prepare_mock` with a file’s SHA-256, title, review notes, optional `loopIn` recipients and a topic or channel. The tool returns a single-use upload URL valid for ten minutes. Posting the exact file as `text/html` to that URL publishes the message and returns the review link. The transfer needs no agent key. Agent briefings and thread reads include mock metadata and keep the HTML out of model context.
 
 ### Teach agents how your team works
 

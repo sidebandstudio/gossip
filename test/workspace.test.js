@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -649,6 +650,97 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual(pixels, { type: 'image', mimeType: 'image/png', data: png })
     const later = await tool(key, 'screenshot', { image, offset: 1 })
     assert.deepEqual(later.pins, [])
+  })
+
+  await t.test('interactive mocks keep their own links in a discussion and its roadmap', async () => {
+    const mock = { title: 'Compass controls', html: '<!doctype html><button>private sample 🧭</button>' }
+    const post = { kind: 'discussion', title: 'Message', body: 'Try the phone layout.', mock }
+    for (const bad of [{ ...mock, html: 'other file' }, { ...mock, title: '  ' }, { ...mock, html: '<html>\0' }]) {
+      await asker(project + '/threads', { ...post, mock: bad }, 400)
+    }
+    for (const kind of ['document', 'transcript']) await asker(project + '/threads', { ...post, kind }, 400)
+    const { topic, mock: first } = await asker(project + '/threads', post)
+    const path = '/mocks/' + first
+    await request('/api' + project + path, undefined, {}, 401)
+    await recipient('/projects/2' + path, undefined, 404)
+    const login = await request('/api/login', { name: 'Sam', password: 'example-password' })
+    const cookie = login.headers.get('set-cookie').split(';')[0]
+    const response = await request('/api' + project + path, undefined, { cookie })
+    assert.match(response.headers.get('content-type'), /^application\/json/)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await response.json(), { html: mock.html })
+    const player = await request('/api' + project + '/mock-player', undefined, { cookie })
+    const policy = player.headers.get('content-security-policy')
+    assert.match(policy, /sandbox allow-scripts/)
+    assert.doesNotMatch(policy, /allow-same-origin|allow-top-navigation|allow-popups/)
+    assert.match(policy, /default-src 'none'/)
+    assert.match(policy, /form-action 'none'/)
+    assert.ok(!(await player.text()).includes(mock.html))
+    const second = { title: 'Waypoint picker', html: '<html><body>second</body></html>' }
+    const { mock: next } = await recipient(project + '/replies', { topic, mock: second, loopIn: [1] })
+    await recipient(project + '/replies', { topic, mock, loopIn: [999999] }, 400)
+    const { topics: [row] } = await asker(project + '/board?q=waypoint')
+    assert.deepEqual(row.mock, { id: next, title: second.title })
+    const original = await asker(project + '/board?q=compass+controls')
+    assert.equal(original.topics[0].mock.id, first)
+    assert.ok(!JSON.stringify(row).includes(second.html))
+    const thread = await asker(project + '/threads/' + topic)
+    assert.equal(thread.replies.length, 1)
+    assert.deepEqual(thread.mocks, [
+      { id: first, title: mock.title, reply: null, bytes: Buffer.byteLength(mock.html) },
+      { id: next, title: second.title, reply: thread.replies[0].id, bytes: Buffer.byteLength(second.html) }
+    ])
+    await asker(project + '/work/' + topic + '/roadmap', {})
+    const { key } = await asker(project + '/keys', { name: 'Reader', scope: 'read' })
+    const { discussion, feature } = await tool(key, 'roadmap', { topic })
+    assert.equal(feature.title, mock.title)
+    const links = thread.mocks.map(m => ({ ...m, url: origin + '/?project=1&topic=' + topic + '#mock-' + m.id }))
+    assert.deepEqual(discussion.mocks, links)
+    assert.ok(!JSON.stringify(discussion).includes('private sample'))
+    assert.deepEqual((await tool(key, 'read', { topic, beforeReply: thread.replies[0].id })).mocks, links.slice(0, 1))
+    assert.deepEqual(await recipient(project + path), { html: mock.html })
+  })
+
+  await t.test('an agent can share only the prepared mock and destination, once, while its key is active', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Designer', scope: 'participate' })
+    const reader = await recipient(project + '/keys', { name: 'Viewer', scope: 'read' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Sketch', task: 'Map controls' })
+    const html = '<!doctype html><p>Offline map</p>' + ' '.repeat(10 * 1024 * 1024)
+    const sha256 = createHash('sha256').update(html).digest('hex')
+    const data = { agent, sha256, title: 'Recenter', body: 'Try the compass.', loopIn: [2] }
+    const input = { ...data, channel: 'general' }
+    await tool(reader.key, 'prepare_mock', input, true)
+    await tool(key, 'prepare_mock', { ...input, topic: 1 }, true)
+    const outside = await asker('/projects/2/threads', { kind: 'discussion', title: 'Elsewhere' })
+    await tool(key, 'prepare_mock', { ...data, topic: outside.topic }, true)
+    const { uploadUrl } = await tool(key, 'prepare_mock', input)
+    const send = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/html' }, body })
+    assert.equal((await send(uploadUrl, '<html>changed</html>')).status, 400)
+    assert.equal((await asker(project + '/board?q=recenter')).topics.length, 0)
+    const published = await send(uploadUrl, html)
+    assert.equal(published.status, 200)
+    const { topic, mock, url } = await published.json()
+    assert.equal(url, origin + '/?project=1&topic=' + topic + '#mock-' + mock)
+    assert.equal((await send(uploadUrl, 'again')).status, 404)
+    const thread = await recipient(project + '/threads/' + topic)
+    assert.equal(thread.item.agent, agent)
+    assert.deepEqual(thread.item.loopIn, [2])
+    assert.equal(thread.mocks[0].bytes, Buffer.byteLength(html))
+    const brief = await tool(reader.key, 'brief', { q: 'recenter' })
+    assert.equal(brief.threads[0].mock.url, url)
+    const note = { ...data, topic, title: 'New controls' }
+    const reply = await tool(key, 'prepare_mock', note)
+    const added = await (await send(reply.uploadUrl, html)).json()
+    assert.equal(added.topic, topic)
+    assert.notEqual(added.mock, mock)
+    const pending = await tool(key, 'prepare_mock', note)
+    const { id } = (await asker(project + '/settings')).keys.find(k => k.name === 'Designer')
+    await asker(project + '/revoke', { key: id })
+    assert.equal((await send(pending.uploadUrl, 'withdrawn')).status, 403)
+    const result = await tool(reader.key, 'read', { topic })
+    assert.equal(result.replies.length, 1)
+    assert.equal(result.replies[0].agent, agent)
+    assert.equal(result.mocks[1].reply, result.replies[0].id)
   })
 
   await t.test('handoffs share Board ownership, collision warnings and the existing thread', async () => {

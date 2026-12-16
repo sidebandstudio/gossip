@@ -45,7 +45,7 @@ function standaloneLinks() {
   }
 }
 
-const projectLink = /^\/\?project=\d+&(?:topic=\d+(?:#(?:reply|screenshot)-\d+)?|view=workflows&form=\d+)$/
+const projectLink = /^\/\?project=\d+&(?:topic=\d+(?:#(?:(?:reply|screenshot)-\d+|mock-\d+(?:-phone|-desktop)?))?|view=workflows&form=\d+)$/
 
 function Link({ node, href, children, previews }: React.ComponentProps<'a'> & { node?: HtmlElement; previews?: LinkPreviews }) {
   if (!href || !(projectLink.test(href) || /^https?:\/\//i.test(href))) return <span>{children}</span>
