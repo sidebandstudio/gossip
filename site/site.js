@@ -40,6 +40,15 @@ function orient() {
 orient()
 narrow.addEventListener('change', orient)
 
+const receipt = document.querySelector('.receipt')
+const mark = receipt.querySelector('button')
+mark.hidden = false
+mark.onclick = () => {
+  const read = document.getElementById('updates').classList.toggle('read')
+  receipt.querySelector('h4').textContent = read ? 'Needs you · 2 open' : 'Catch up · 3 unread'
+  mark.textContent = read ? 'Reset demo' : 'Mark all as read'
+}
+
 const copy = document.querySelector('.copy')
 const label = copy.querySelector('span')
 let reset
