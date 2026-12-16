@@ -16,11 +16,22 @@ export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096,
 export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
 export const mockBytes = 12 * 1024 * 1024
 export const isMockDocument = (html: string) => !html.includes('\0') && /<(?:!doctype\s+html|html|head|body)\b/i.test(html)
-export const mockAnchor = /^#mock-(\d+)(?:-(phone|desktop))?$/
+// CSS viewport sizes in points. Keep the original phone dimensions for existing review links.
+export const mockSizes = {
+  fit: { label: 'Normal', width: 0, height: 0 },
+  desktop: { label: 'Desktop', width: 1280, height: 800 },
+  phone: { label: 'iPhone', width: 390, height: 844 },
+  iphone: { label: 'iPhone', width: 402, height: 874 },
+  'duo-folded': { label: 'Folded', width: 466, height: 678 },
+  'duo-upright': { label: 'Upright', width: 669, height: 951 },
+  'duo-wide': { label: 'Wide', width: 951, height: 669 }
+} as const
+export type MockSize = keyof typeof mockSizes
+export const mockAnchor = new RegExp('^#mock-(\\d+)(?:-(' + Object.keys(mockSizes).join('|') + '))?$')
 export type MockFile = { title: string; html: string }
 export type Mock = { id: number; reply: number | null; title: string; bytes: number }
-export function mockPath(project: number, topic: number, mock: number) {
-  return '/?project=' + project + '&topic=' + topic + '#mock-' + mock
+export function mockPath(project: number, topic: number, mock: number, size: MockSize = 'fit') {
+  return '/?project=' + project + '&topic=' + topic + '#mock-' + mock + (size === 'fit' ? '' : '-' + size)
 }
 export type Pin = { image: number; x: number; y: number }
 export type Receipt = { topic: number; updated: number; reply: number }

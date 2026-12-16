@@ -5,7 +5,7 @@ import conversation from './conversation.svg'
 const releases = [
   { date: '2026-12-16', features: [
     { icon: AppWindow, title: 'Try a working design together', to: 'compose', link: 'Share a mock',
-      body: 'Choose Mock to attach a standalone HTML file. Preview it before sending, then share a link to the desktop or phone view. Reply with another mock to keep both versions in the thread.' }
+      body: 'Choose Mock to attach a standalone HTML file. Try it on desktop, iPhone or iPhone Duo, then share a link to that layout. Reply with another mock to keep both versions in the thread.' }
   ] },
   { date: '2026-12-14', features: [
     { icon: Search, title: 'Jump anywhere with the command palette', to: 'search', link: 'Try the command palette',

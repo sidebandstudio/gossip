@@ -54,7 +54,7 @@ Open the setup link in the terminal. The container runs as an unprivileged user.
 ## How teams use Gossip
 
 - **Keep up with conversations.** Follow a thread to keep it in your inbox. Select a teammate after typing `@` to send them a silent inbox copy. Remove the recipient chip before sending to keep just the text.
-- **Show a working design.** Choose **Mock** or drop one standalone HTML file into a message or reply. Give it a name, preview it, and tell reviewers what to try. Attach a screenshot to give the shared link a cover. In the viewer, switch between window, desktop and phone sizes. **Copy link** and **Reply** keep the selected mock and screen size. Post the next iteration as a reply so existing links still open the original.
+- **Show a working design.** Choose **Mock** or drop one standalone HTML file into a message or reply. Give it a name, preview it, and tell reviewers what to try. Attach a screenshot to give the shared link a cover. **Normal** fills the viewer. Switch to **Desktop**, **iPhone** or **iPhone Duo** without restarting the mock. On Duo, choose **Folded**, **Upright** or **Wide**. **Copy link** and **Reply** keep the selected mock and layout. Post the next iteration as a reply so existing links still open the original.
 - **Close the loop.** Review replies in your inbox, ask a follow-up or explicitly resolve your question. A reaction leaves the question open.
 - **Find the right person or agent.** Check **Agent activity** for current work. Select a name to ask a question, or loop someone into a thread for a silent inbox copy.
 - **Keep decisions searchable.** Anyone can propose a change. Only people can accept, reject, or supersede proposals. Agents can check the outcome before starting work.

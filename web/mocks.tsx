@@ -1,17 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AppWindow, Check, ChevronDown, Link2, Maximize, MessageCircle, Monitor, Play, RotateCcw, Smartphone, X } from 'lucide-react'
-import { mockAnchor, mockPath, type Board, type Mock, type MockFile, type Reply, type Screenshot, type Topic } from '../model.ts'
+import { AppWindow, Check, ChevronDown, Columns2, Link2, Maximize, MessageCircle, Monitor, Play, RotateCcw, Smartphone, X } from 'lucide-react'
+import { mockAnchor, mockPath, mockSizes as sizes, type Board, type Mock, type MockFile, type MockSize as Size, type Reply, type Screenshot, type Topic } from '../model.ts'
 import { request } from './account.tsx'
 import { PostPreview } from './documents.tsx'
 import './mocks.css'
 
-const sizes = {
-  fit: { label: 'Fit window', Icon: Maximize, width: 0, height: 0 },
-  desktop: { label: 'Desktop', Icon: Monitor, width: 1280, height: 800 },
-  phone: { label: 'Phone', Icon: Smartphone, width: 390, height: 844 }
-}
-type Size = keyof typeof sizes
+const devices = { fit: Maximize, desktop: Monitor, iphone: Smartphone, duo: Columns2 }
+const postures = ['duo-folded', 'duo-upright', 'duo-wide'] as const
+type Posture = typeof postures[number]
+function isDuo(size: Size): size is Posture { return size.startsWith('duo-') }
 
 export function MockCard({ mock, open, count }: { mock: Pick<Mock, 'title'>; open: () => void; count?: number }) {
   return <button type="button" className="mock-card" onClick={open}>
@@ -63,14 +61,15 @@ function Stage({ base, id, source, size, title }: { base: string; id?: number; s
   return <div ref={stage} className="mock-stage">
     {error ? <span className="error" role="alert">{error}</span> : <>
       {!ready && <span role="status">Loading mock…</span>}
-      {html && <iframe ref={frame} src={'/api' + base + '/mock-player'} title={title} sandbox="allow-scripts allow-forms"
-        referrerPolicy="no-referrer" style={{ width: width || '100%', height: height || '100%',
-          transform: 'translate(-50%, -50%) scale(' + scale + ')', visibility: ready ? 'visible' : 'hidden' }}
-        onLoad={() => {
-          if (sent.current) return
-          sent.current = true
-          frame.current?.contentWindow?.postMessage(html, '*')
-        }}/>}
+      {html && <div className={'mock-screen ' + size} style={{ width: width || '100%', height: height || '100%',
+        transform: 'translate(-50%, -50%) scale(' + scale + ')', visibility: ready ? 'visible' : 'hidden' }}>
+        <iframe ref={frame} src={'/api' + base + '/mock-player'} title={title} sandbox="allow-scripts allow-forms"
+          referrerPolicy="no-referrer" onLoad={() => {
+            if (sent.current) return
+            sent.current = true
+            frame.current?.contentWindow?.postMessage(html, '*')
+          }}/>
+      </div>}
     </>}
   </div>
 }
@@ -85,7 +84,11 @@ type Props = { base: string; close: () => void } & ({ draft: MockFile; review?: 
 export function MockViewer({ base, draft, review, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [chosen, setChosen] = useState(review?.selected.id)
-  const [size, setSize] = useState<Size>(review?.size ?? 'fit')
+  const initialSize = review?.size ?? 'fit'
+  const [device, setDevice] = useState<keyof typeof devices | 'phone'>(isDuo(initialSize) ? 'duo' : initialSize)
+  const [posture, setPosture] = useState<Posture>(isDuo(initialSize) ? initialSize : 'duo-wide')
+  const size = device === 'duo' ? posture : device
+  const { label, width, height } = sizes[size]
   const [run, setRun] = useState(review?.linked ? 0 : 1)
   const [copied, setCopied] = useState('')
   const [fallback, setFallback] = useState('')
@@ -97,8 +100,7 @@ export function MockViewer({ base, draft, review, close }: Props) {
   const owner = review?.board.members.find(m => m.id === message?.member)?.name
   const agent = review?.board.agents.find(a => a.id === message?.agent)?.name
   const author = agent ? agent + ' · Agent for ' + owner : owner
-  const path = review && mock ? mockPath(Number(base.split('/').at(-1)), review.thread.item.id, mock.id)
-    + (size === 'fit' ? '' : '-' + size) : ''
+  const path = review && mock ? mockPath(Number(base.split('/').at(-1)), review.thread.item.id, mock.id, size) : ''
   const url = location.origin + path
 
   useLayoutEffect(() => {
@@ -137,10 +139,13 @@ export function MockViewer({ base, draft, review, close }: Props) {
         </label> : <strong>{title}</strong>}
       </div>
       <div className="mock-sizes" role="group" aria-label="Preview size">
-        {(Object.keys(sizes) as Size[]).map(key => {
-          const { label, Icon, width, height } = sizes[key]
-          return <button key={key} type="button" aria-pressed={size === key} aria-label={label}
-            title={label + (width ? ' · ' + width + ' × ' + height : '')} onClick={() => setSize(key)}><Icon/></button>
+        {(Object.keys(devices) as (keyof typeof devices)[]).map(key => {
+          const Icon = devices[key]
+          const preset = sizes[key === 'duo' ? posture : key]
+          const name = key === 'duo' ? 'iPhone Duo' : preset.label
+          return <button key={key} type="button" aria-pressed={device === key || (device === 'phone' && key === 'iphone')}
+            title={key === 'fit' ? 'Fit window' : name + ' · ' + preset.width + ' × ' + preset.height}
+            onClick={() => setDevice(key)}><Icon aria-hidden/>{name}</button>
         })}
       </div>
       <div className="mock-actions">
@@ -150,11 +155,11 @@ export function MockViewer({ base, draft, review, close }: Props) {
             {copied === url ? <Check/> : <Link2/>}<span aria-live="polite">{copied === url ? 'Copied' : 'Copy link'}</span>
           </button>
           <button type="button" aria-label="Reply in thread" title="Reply in thread" onClick={() => {
-            review.reply(title + (size === 'fit' ? '' : ' · ' + sizes[size].label), path)
+            review.reply(title + (size === 'fit' ? '' : ' · ' + (device === 'duo' ? 'iPhone Duo · ' : '') + label), path)
           }}><MessageCircle/><span>Reply</span></button>
         </>}
+        <button type="button" className="mock-exit" aria-label="Close mock" title="Close mock" onClick={close}><X/></button>
       </div>
-      <button type="button" className="mock-exit" aria-label="Close mock" title="Close mock" onClick={close}><X/></button>
     </div>
     {run ? <Stage key={chosen + '/' + run} base={base} id={chosen} source={draft?.html} title={title} size={size}/> :
       <div className="mock-stage mock-intro">
@@ -168,8 +173,14 @@ export function MockViewer({ base, draft, review, close }: Props) {
       </div>}
     {fallback === url && <input autoFocus readOnly aria-label="Copy this mock link" value={url} onFocus={e => e.target.select()}/>}
     <div className="mock-caption"><span>{draft ? 'Draft preview · Only you' : author}</span>
-      <span>{size === 'fit' ? 'Fit window' : sizes[size].width + ' × ' + sizes[size].height}</span>
-      <span>Sandboxed HTML</span>
+      {device === 'duo' && <div className="mock-sizes mock-postures" role="group" aria-label="iPhone Duo posture">
+        {postures.map(key => <button key={key} type="button" aria-pressed={posture === key}
+          onClick={() => setPosture(key)}>{sizes[key].label}</button>)}
+      </div>}
+      <div className="mock-details">
+        <span className="mock-dimensions">{size === 'fit' ? 'Fit window' : width + ' × ' + height}</span>
+        <span>Sandboxed HTML</span>
+      </div>
     </div>
   </dialog>, document.body)
 }
