@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { agentAccess } from './auth.ts'
 import { checkIn, decide, directory, filters, home, identify, post, publish, read, reply, respond, status, topics } from './board.ts'
 import { guide, revise, revision } from './documents.ts'
-import { needsHelp, questionAction, skillVersion } from '../model.ts'
+import { mockPath, needsHelp, questionAction, skillVersion } from '../model.ts'
+import { prepareMock, upload } from './mock-uploads.ts'
 import { db, id, name, Problem } from './db.ts'
 import { screenshot } from './screenshots.ts'
 import { requestDetail, submission, submit, workflow, workflows } from './workflows.ts'
@@ -47,6 +48,11 @@ export async function mcp(req: Request, res: Response) {
   })
 
   const available = (plan: Plan) => ({ ...plan, canClaim: scope !== 'read' && plan.owner === member && plan.stage === 'ready' })
+  function discussion(topic: number, beforeReply?: number) {
+    const thread = read(project, topic, member, { beforeReply })
+    const mocks = thread.mocks?.map(m => ({ ...m, url: origin.origin + mockPath(project, topic, m.id) }))
+    return { ...thread, mocks }
+  }
   server.registerTool('roadmap', {
     description: 'Your handoffs, with blockers and reviews first. Search view all or a stage by q, ref, owner or agent. Up to 40 items per offset. Pass topic to read the current plan, links, related work, discussion and 20 changes. Use read for older replies and beforeVersion for older changes.',
     inputSchema: roadmapQuery.extend({ topic: id.optional(), beforeVersion: id.optional() })
@@ -58,7 +64,7 @@ export async function mcp(req: Request, res: Response) {
     const history = db.prepare(`SELECT e.version,e.action,r.id AS reply,r.member,r.agent,r.body,r.created
       FROM handoff_events e JOIN replies r ON r.id=e.reply
       WHERE e.topic=? AND e.version<? ORDER BY e.version DESC LIMIT 20`).all(topic, beforeVersion ?? Number.MAX_SAFE_INTEGER)
-    return result({ feature: available(plan), matches, overlaps, history, discussion: read(project, topic, member, {}) })
+    return result({ feature: available(plan), matches, overlaps, history, discussion: discussion(topic) })
   })
   server.registerTool('brief', {
     description: 'Compact project context and current work. Use view needs for questions, reviews and blockers, catchup for unread inbox changes without marking them read, discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes messages and activity. Only people approve. Review replies before resolving.',
@@ -81,6 +87,7 @@ export async function mcp(req: Request, res: Response) {
       lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
       ...(t.agentReply && { agentReply: t.agentReply, lastReplyAgent: t.lastReplyAgent }),
       ...(t.imageCount && { imageCount: t.imageCount }),
+      ...(t.mock && { mock: { ...t.mock, url: origin.origin + mockPath(project, t.id, t.mock.id) } }),
       ...(query.view === 'needs' && t.kind !== 'request' && {
         ...(t.actionReason && { reason: t.actionReason.slice(0, 110) }),
         ...(t.actionAgent ? { actionAgent: t.actionAgent } : { actionMember: t.actionMember }),
@@ -110,10 +117,10 @@ export async function mcp(req: Request, res: Response) {
       ...(query.view === 'catchup' && rows.length === 6 && { nextBefore: rows[5].updated + ':' + rows[5].id }) })
   })
   server.registerTool('read', {
-    description: 'Read the latest replies and screenshot IDs. Use screenshot only when the image is relevant. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
+    description: 'Read the latest replies, mock review links and screenshot IDs. Use screenshot only when the image is relevant. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
     inputSchema: { topic: id, beforeReply: id.optional(), q: z.string().trim().max(160).default(''), offset: z.number().int().nonnegative().default(0) }
   }, ({ topic, beforeReply, q, offset }) => {
-    const thread = read(project, topic, member, { beforeReply })
+    const thread = discussion(topic, beforeReply)
     const { item } = thread
     if (item.kind === 'request') return result({ ...thread, request: requestDetail(project, topic) })
     if (item.kind === 'work' || item.onRoadmap) return result({ ...thread, work: itemDetail(project, topic, member) })
@@ -152,6 +159,10 @@ export async function mcp(req: Request, res: Response) {
 
   workTools(server, { key, project, scope })
   if (scope !== 'read') {
+    server.registerTool('prepare_mock', {
+      description: 'When asked to share a design, prepare a single-use upload of a self-contained UTF-8 HTML mock (12 MiB max). Give the file SHA-256, a title, review notes in body, and either a topic for a reply or a channel for a new discussion. POST the file to the returned URL to publish. Never upload private data or credentials.',
+      inputSchema: upload
+    }, input => result(prepareMock(key, project, input)))
     const address = { topic: id, version: id.describe('Current version from roadmap'), agent: id.describe('Your check_in ID') }
     server.registerTool('suggest_feature', {
       description: 'Start a draft on the shared Board and Roadmap when asked. Check for existing work first. Only the owner can authorize pickup.',

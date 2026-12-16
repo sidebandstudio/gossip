@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { homeLimit, kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
 import { attach, images, pin, screenshots } from './screenshots.ts'
+import { attachMock, mockFile, mocks } from './mocks.ts'
 
 const message = z.string().trim().min(1).max(8000)
 export const channel = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Use lowercase letters, numbers and dashes.')
@@ -17,9 +18,9 @@ export const post = z.object({
   target: id.optional(), loopIn
 })
 export const reply = z.object({ topic: id, body: message, loopIn })
-export const webPost = post.extend({ images })
-export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin })
-  .refine(r => !!r.body || (!r.pin && !!r.images?.length), 'Write a reply or attach a screenshot. Pins need a comment.')
+export const webPost = post.extend({ images, mock: mockFile.optional() })
+export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin, mock: mockFile.optional() })
+  .refine(r => !!r.body || (!r.pin && (!!r.images?.length || !!r.mock)), 'Write a reply or attach a screenshot or mock. Pins need a comment.')
 export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
@@ -69,7 +70,7 @@ export function checkIn(project: number, key: number, input: {
     const reporting = status === 'working' || input.quiet ? 'quiet' : guide(project).settings.reporting
     if (changed && (reporting === 'milestones' || (reporting === 'blockers' && status === 'blocked'))) {
       const author = identify(key, Number(row.id))
-      const topic = insertTopic(project, author, {
+      const { topic } = insertTopic(project, author, {
         channel: 'general', kind: 'update', title: name + (status === 'done' ? ' finished' : ' is blocked'), body: task
       })
       return { row, milestone: { topic, member: author.member } }
@@ -244,12 +245,16 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),${term}) OR
       EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),${term})) OR
       EXISTS (SELECT 1 FROM screenshots WHERE topic=t.id AND instr(lower(alt),${term})) OR
+      EXISTS (SELECT 1 FROM mocks WHERE topic=t.id AND instr(lower(title),${term})) OR
       (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),${term}))) OR EXISTS
       (SELECT 1 FROM replies WHERE topic=t.id AND instr(lower(body),${term})))`)
   }
   // The words may be spread over several messages. Prefer the one that explains the most matches.
+  function scoreFor(column: string) {
+    return terms.map(term => `(instr(lower(${column}),${term})>0)`).join(' + ')
+  }
   function bestMatch(table: string, column: string) {
-    const score = terms.map(term => `(instr(lower(${column}),${term})>0)`).join(' + ')
+    const score = scoreFor(column)
     return `(SELECT id FROM ${table} WHERE topic=t.id AND (${score})>0 ORDER BY ${score} DESC,id DESC LIMIT 1)`
   }
   function snippet(column: string) {
@@ -286,6 +291,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       coalesce((SELECT max(id) FROM replies WHERE topic=t.id),0) AS tail,` : ''}
     (SELECT min(id) FROM screenshots WHERE topic=t.id) AS screenshot,
     (SELECT count(*) FROM screenshots WHERE topic=t.id) AS imageCount,
+    (SELECT json_object('id',id,'title',title) FROM mocks WHERE topic=t.id
+      ORDER BY ${terms.length ? scoreFor('title') + ' DESC,' : ''} id DESC LIMIT 1) AS mock,
     ${query.q ? `CASE WHEN hit.id IS NOT NULL THEN json_object('id',hit.id,'note',${snippet('hit.note')}) END AS matchStep,` : ''}
     ${title} AS title, ${bump} AS updated, ${preview} AS preview, ${target} AS matchReply, ${unread} AS unread,
     CASE WHEN t.kind='transcript' THEN '' ELSE substr(${body},1,${full ? 8000 : 240}) END AS body,
@@ -293,9 +300,10 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       "CASE WHEN t.kind='request' THEN (SELECT substr(note,1,160) FROM request_steps WHERE topic=t.id ORDER BY id DESC LIMIT 1) END"} AS requestNote
     FROM topics t ${work} ${activity} ${recent} ${request}
     WHERE ${where.join(' AND ')} ORDER BY ${order} DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all({ member, ...words }, ...values, limit, query.offset).map(({ requestNote, preview, matchStep, screenshot, imageCount, insight, revision, tail, ...row }) => ({
+    .all({ member, ...words }, ...values, limit, query.offset).map(({ requestNote, preview, matchStep, screenshot, imageCount, mock, insight, revision, tail, ...row }) => ({
       ...(insight && { change: JSON.parse(String(insight)), receipt: { topic: row.id, updated: revision, reply: tail } }),
       ...(screenshot && { screenshot, imageCount }),
+      ...(mock && { mock: JSON.parse(String(mock)) }),
       ...row, ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
       ...(matchStep && { matchStep: JSON.parse(String(matchStep)) }),
       unread: !!row.unread, following: !!row.following, onRoadmap: !!row.onRoadmap, loopIn: JSON.parse(String(row.loopIn))
@@ -327,7 +335,9 @@ export function read(project: number, topic: number, member: number, page?: { be
   const nextBeforeReply = page && replies.length > limit ? replies[limit - 1].id : null
   if (nextBeforeReply) replies.pop()
   replies.reverse()
-  const shots = screenshots(topic, page && { first: replies[0]?.id ?? 0, last: replies.at(-1)?.id ?? 0 })
+  const range = page && { first: replies[0]?.id ?? 0, last: replies.at(-1)?.id ?? 0 }
+  const shots = screenshots(topic, range)
+  const demos = mocks(topic, range)
   const backlinks = db.prepare(`SELECT t.id,coalesce(h.title,t.title) AS title,t.channel,t.kind,h.version IS NOT NULL AS onRoadmap,min(l.reply) AS reply,
     CASE WHEN t.title='Message' AND h.title IS NULL THEN substr(t.body,1,140) END AS excerpt FROM (
       SELECT source,reply FROM topic_links WHERE target=?
@@ -335,7 +345,8 @@ export function read(project: number, topic: number, member: number, page?: { be
     ) l JOIN topics t ON t.id=l.source LEFT JOIN handoffs h ON h.topic=t.id
     WHERE t.project=? GROUP BY t.id ORDER BY t.updated DESC,t.id DESC LIMIT ?`)
     .all(topic, String(topic), project, page ? 5 : 30)
-  return { backlinks, ...(shots.length && { screenshots: shots }), item: { ...item, unread: !!item.unread, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
+  return { backlinks, ...(shots.length && { screenshots: shots }), ...(demos.length && { mocks: demos }),
+    item: { ...item, unread: !!item.unread, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
 function insertTopic(project: number, author: Author, input: z.infer<typeof webPost>) {
@@ -346,11 +357,12 @@ function insertTopic(project: number, author: Author, input: z.infer<typeof webP
       kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
   const id = Number(result.lastInsertRowid)
   attach(id, input.images)
+  const mock = input.mock && attachMock(id, input.mock)
   indexLinks(project, id, body)
   copyToInbox(id, input.loopIn)
   if (kind === 'document') db.prepare('INSERT INTO revisions(project,topic,version,member,body,created,agent) VALUES (?,?,?,?,?,?,?)')
     .run(project, id, 1, author.member, body, now, author.agent)
-  return id
+  return { topic: id, ...(mock && { mock }) }
 }
 
 export function publish(project: number, author: Author, input: z.infer<typeof webPost>) {
@@ -359,6 +371,8 @@ export function publish(project: number, author: Author, input: z.infer<typeof w
   let { recipient } = input
   if (input.images?.length && (kind === 'document' || kind === 'transcript'))
     throw new Problem('Share screenshots in a discussion or a reply.')
+  if (input.mock && (kind === 'document' || kind === 'transcript'))
+    throw new Problem('Share mocks in a discussion or a reply.')
   if (target && recipient) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
   if (kind === 'document') {
     if (author.agent) {
@@ -393,25 +407,27 @@ export function publish(project: number, author: Author, input: z.infer<typeof w
   if (recipient && (kind !== 'question' || !db.prepare('SELECT 1 FROM members WHERE id=?').get(recipient))) {
     throw new Problem('Choose a valid recipient for your question.')
   }
-  const topic = transaction(() => insertTopic(project, author, { ...input, body, recipient }))
+  const saved = transaction(() => insertTopic(project, author, { ...input, body, recipient }))
+  const { topic } = saved
   events.emit('change', project)
   events.emit('channel', project, channel, author.member, topic)
   if (recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
-  return kind === 'document' ? { topic, version: 1 } : { topic }
+  return kind === 'document' ? { topic, version: 1 } : saved
 }
 
 export function respond(project: number, author: Author, input: z.infer<typeof webReply>) {
   const now = Date.now()
-  const { edited: item, reply } = transaction(() => {
+  const { edited: item, reply, mock } = transaction(() => {
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
       RETURNING kind, state, member, agent, channel`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
     const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
     attach(input.topic, input.images, Number(result.lastInsertRowid), input.pin)
+    const mock = input.mock && attachMock(input.topic, input.mock, Number(result.lastInsertRowid))
     indexLinks(project, input.topic, input.body, Number(result.lastInsertRowid))
     copyToInbox(input.topic, input.loopIn, Number(result.lastInsertRowid))
-    return { edited, reply: Number(result.lastInsertRowid) }
+    return { edited, reply: Number(result.lastInsertRowid), mock }
   })
   events.emit('change', project)
   events.emit('channel', project, item.channel, author.member, input.topic, reply)
@@ -419,7 +435,7 @@ export function respond(project: number, author: Author, input: z.infer<typeof w
   if (item.kind === 'question' && item.state === 'open' && item.agent && item.member !== author.member) {
     events.emit('question', project, Number(item.member), input.topic)
   }
-  return { topic: input.topic }
+  return { topic: input.topic, ...(mock && { mock }) }
 }
 
 export function decide(project: number, author: Author, topic: number, state: Topic['state']) {
