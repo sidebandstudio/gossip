@@ -154,7 +154,7 @@ api.get('/links', (req, res) => {
   const forms = req.query.forms === '1' && query ? db.prepare(`SELECT id,name AS title,'workflow' AS kind,channel
     FROM workflows WHERE project=? AND paused=0 AND instr(lower(name),lower(?))
     ORDER BY name=? DESC,name LIMIT 3`).all(project, query, query) : []
-  const threads = db.prepare(`SELECT t.id,coalesce(h.title,t.title) AS title,t.kind,t.channel FROM topics t
+  const threads = db.prepare(`SELECT t.id,coalesce(h.title,t.title) AS title,t.kind,t.channel,t.member,t.agent FROM topics t
     LEFT JOIN handoffs h ON h.topic=t.id WHERE t.project=? AND instr(lower(coalesce(h.title,t.title)),lower(?))
     ORDER BY t.updated DESC,t.id DESC LIMIT ?`).all(project, query, 10 - forms.length)
   res.json([...forms, ...threads])

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AppWindow, Check, ChevronDown, Columns2, Link2, Maximize, MessageCircle, Monitor, Play, RotateCcw, Smartphone, X } from 'lucide-react'
-import { mockAnchor, mockPath, mockSizes as sizes, type Board, type Mock, type MockFile, type MockSize as Size, type Reply, type Screenshot, type Topic } from '../model.ts'
+import { authorLabel, mockAnchor, mockPath, mockSizes as sizes, type Board, type Mock, type MockFile, type MockSize as Size, type Reply, type Screenshot, type Topic } from '../model.ts'
 import { request } from './account.tsx'
 import { PostPreview } from './documents.tsx'
 import './mocks.css'
@@ -97,9 +97,7 @@ export function MockViewer({ base, draft, review, close }: Props) {
   const cover = review?.thread.screenshots?.find(s => s.reply === mock?.reply)
   const title = draft?.title || mock?.title || 'Untitled mock'
   const message = mock?.reply ? review?.thread.replies.find(r => r.id === mock.reply) : review?.thread.item
-  const owner = review?.board.members.find(m => m.id === message?.member)?.name
-  const agent = review?.board.agents.find(a => a.id === message?.agent)?.name
-  const author = agent ? agent + ' · Agent for ' + owner : owner
+  const author = review && message && authorLabel(review.board, message)
   const path = review && mock ? mockPath(Number(base.split('/').at(-1)), review.thread.item.id, mock.id, size) : ''
   const url = location.origin + path
 

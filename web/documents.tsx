@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Download, History } from 'lucide-react'
-import { skillVersion, type Guide, type GuideSettings, type LinkPreviews, type Person } from '../model.ts'
+import { authorLabel, skillVersion, type Guide, type GuideSettings, type LinkPreviews, type Person } from '../model.ts'
 import skill from '../skills/gossip/SKILL.md?raw'
 import type { Reader } from './markdown.tsx'
 import { useDraft } from './draft.ts'
@@ -102,7 +102,7 @@ export function Editor({ path, member, members, agents, channels, topic, close }
         }}>
           {data.version === 0 && <option value={0}>Before first publication</option>}
           {data.history.map(r => <option key={r.version} value={r.version}>
-            v{r.version}{r.version === current ? ' (current)' : ''} · {r.agent && (agents.find(a => a.id === r.agent)?.name || 'Agent') + ' for '}{members.find(m => m.id === r.member)?.name} · {new Date(r.created).toLocaleString()}
+            v{r.version}{r.version === current ? ' (current)' : ''} · {authorLabel({ members, agents }, r)} · {new Date(r.created).toLocaleString()}
           </option>)}
         </select>
       </label>}

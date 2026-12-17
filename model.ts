@@ -13,6 +13,12 @@ export function needsHelp(agent: Agent, member: number) {
   return agent.member === member && agent.status === 'blocked' && !agent.blockedOnRoadmap && Date.now() - agent.seen < 86400000
 }
 export type Author = { member: number; agent: number | null }
+export function authorLabel(team: { members: Person[]; agents: Person[] }, author: { member: number | null; agent?: number | null }) {
+  const person = team.members.find(m => m.id === author.member)?.name ?? 'Member'
+  if (!author.agent) return person
+  const agent = team.agents.find(a => a.id === author.agent)?.name ?? '#' + author.agent
+  return person + '’s agent · ' + agent
+}
 export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096, pixels: 12_000_000, alt: 240 }
 export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
 export const mockBytes = 12 * 1024 * 1024

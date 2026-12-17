@@ -113,8 +113,7 @@ nav .selected svg { color: #ff885f }
 .tint2 { background: #3a304e; color: #d9c2ff }
 .tint3 { background: #473b22; color: #f8d787 }
 .tint4 { background: #293b52; color: #b5d4ff }
-.avatar.bot, .agent-label { color: #a7d5ff; background: #203549; box-shadow: inset 0 0 0 1px #80bfff2b }
-.agent-label { padding: 1px 5px; font-size: 11px; font-weight: 540; border-radius: 4px; letter-spacing: .02em }
+.avatar.bot { color: #a7d5ff; background: #203549; box-shadow: inset 0 0 0 1px #80bfff2b }
 .shell main { display: flex; flex-direction: column; min-height: 0; --gutter: clamp(18px, 2vw, 32px) }
 .shell main > :not(.content) { flex: none }
 header {
@@ -170,6 +169,7 @@ kbd { font-size: 11px; border: 1px solid var(--border); padding: 2px 5px; border
 .byline .avatar { width: 22px; height: 22px; font-size: 11px }
 .byline svg { width: 14px }
 .replies { flex: none }
+.reply-author { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); padding-left: 6px; border-left: 1px solid var(--border); margin-left: 3px }
 .replies time { margin-left: 6px }
 .activity-row .meta, .latest-reply { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap }
 .activity-row .meta b, .latest-reply > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -373,6 +373,18 @@ article .review { border-left: 2px solid var(--accent); padding-left: 10px; font
 .row.grouped { padding-block: 5px }
 .row.grouped > time { position: absolute; left: 12px; width: 38px; text-align: center; top: 8px }
 .grouped .unread { top: 13px }
+.row[data-agent] .byline .avatar { width: 29px; height: 29px; left: 17px; border-radius: 50% }
+.row[data-agent] .byline .avatar svg { width: 16px; height: 16px }
+.byline:has(.bot) strong, [data-agent] > button :is(.catch-meta, .saved-meta) strong, .latest-reply[data-agent] b {
+  font-size: 12px; font-weight: 540; color: #9ec6e4; white-space: normal; overflow-wrap: anywhere; max-width: 100%;
+}
+.latest-reply[data-agent] { flex-wrap: wrap }
+.row .latest-reply[data-agent] > span:last-child { flex-basis: 100%; font-size: 13px; color: #b2bdb7 }
+.row[data-agent] > h3, .saved-message[data-agent] button > b, .catch-item[data-agent] button > b { font-size: 14px; color: #bec6c1; font-weight: 500 }
+:is(.row, .reply, article, .plan-original)[data-agent] > :is(.post, .preview, .pending), .row .latest-reply[data-agent] {
+  font-size: 13px; line-height: 1.55; color: #b2bdb7; border-left: 2px solid #3d5a70; padding-left: 10px;
+}
+[data-agent] > .post p { color: inherit }
 .markdown strong { color: var(--text); font-weight: 660 }
 .markdown :not(pre) > code { background: #ffffff0d; border: 1px solid var(--line); padding: 0 .25em; border-radius: 4px }
 .markdown pre { border-radius: 7px; white-space: pre }

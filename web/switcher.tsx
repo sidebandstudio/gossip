@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Bot, CircleHelp, Command, CornerDownLeft, FileText, Hash, History, Lightbulb, Search, SquareKanban, Star, UserRound, Workflow, X, type LucideIcon } from 'lucide-react'
-import type { Board } from '../model.ts'
+import { authorLabel, type Board } from '../model.ts'
 import { request } from './account.tsx'
 import { linkTitle, type LinkTarget } from './discussion.tsx'
 import { Modal } from './modal.tsx'
@@ -98,8 +98,8 @@ export function Switcher({ shortcut, base, search, change, board, member, channe
     }
     if (!filter) group(text ? 'Threads and forms' : 'Recent activity', recent.filter(item => item.kind === 'workflow' || item.title !== 'Message')
       .slice(0, 5).map(item => ({
-        label: linkTitle(item), Icon: icons[item.kind] ?? History,
-        detail: (item.kind === 'workflow' ? 'Form · ' : '') + '#' + item.channel, run: () => jump(item)
+        label: linkTitle(item), Icon: item.kind !== 'workflow' && item.agent ? Bot : icons[item.kind] ?? History,
+        detail: (item.kind === 'workflow' ? 'Form' : authorLabel(board, item)) + ' · #' + item.channel, run: () => jump(item)
       })))
     if (palette && term) group('Search', [{ Icon: Search, label: 'Search project for “' + text + '”', run: () => change(text, true) }])
   }

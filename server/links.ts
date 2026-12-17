@@ -44,17 +44,44 @@ export function previews(project: number, sources: number[], replies = false) {
   return rows.length ? Object.fromEntries(rows.map(({ id, ...data }) => [String(id), data])) : undefined
 }
 
+function* references(project: number, body: string) {
+  for (const match of body.matchAll(/(?:^|[\s(<])((?:https?:\/\/[^/\s]+)?\/\?[^\s<>()[\]]+)/gi)) {
+    const url = URL.parse(match[1].replace(/[.,!?;:]+$/, ''), origin)
+    if (!url || url.origin !== origin.origin || url.searchParams.get('project') !== String(project)) continue
+    const target = url.searchParams.get('topic')
+    if (target && /^\d+$/.test(target)) yield Number(target)
+  }
+}
+
+export function agentMessage(project: number, body: string, decision?: number, title = '') {
+  const text = (title + '\n' + body).normalize('NFKC').replace(/[*_`#]/g, '')
+  const role = /^(?:(as|i['’]m|i am|speaking for) (?:the )?)?(?:product|engineering|design|marketing|support|management|leadership|sales|operations|legal|qa|finance|research|editorial)(?: team| lead)?\b( here\b)?/i
+  for (const line of text.split('\n')) {
+    const intro = role.exec(line.trim())
+    if (intro?.[1] || intro?.[2]) throw new Problem('Speak as your registered agent. Omit role introductions such as “Product here”.')
+  }
+  const claims = [...text.matchAll(/([\p{L}'’-]+) +(?:(?:has|just) +)?(?:decided|approved|rejected|chose|signed off|greenlit)\b/giu)]
+  if (!decision && !/^\s*(?:final )?decision\s*[:–—]/im.test(text)) {
+    if (!claims.length) return body
+    const people = new Set(db.prepare('SELECT name FROM members').all().flatMap(m => String(m.name).toLowerCase().split(/\s+/)))
+    if (!claims.some(([, who]) => people.has(who.toLowerCase()) || /^(we|they|team|leadership)$/i.test(who) || role.test(who))) return body
+  }
+  const recorded = db.prepare("SELECT 1 FROM topics WHERE project=? AND id=? AND kind='proposal' AND decidedBy IS NOT NULL")
+  if (decision ? !recorded.get(project, decision) : !Array.from(references(project, body)).some(id => recorded.get(project, id))) {
+    throw new Problem('Link the recorded human decision in this project or pass its topic ID as decision.')
+  }
+  if (!decision) return body
+  const cited = (body.trimEnd() + '\n\n[Decision #' + decision + '](/?project=' + project + '&topic=' + decision + ')').trim()
+  if (cited.length > 8000) throw new Problem('Leave room for the decision link within 8,000 characters.')
+  return cited
+}
+
 export function indexLinks(project: number, source: number, body: string, reply = 0) {
   if (!reply) db.prepare('DELETE FROM topic_links WHERE source=? AND reply=0').run(source)
   if (!body.includes('topic=')) return
   const insert = db.prepare(`INSERT OR IGNORE INTO topic_links(source,reply,target)
     SELECT ?,?,id FROM topics WHERE project=? AND id=? AND id!=?`)
-  for (const match of body.matchAll(/(?:^|[\s(<])((?:https?:\/\/[^/\s]+)?\/\?[^\s<>()[\]]+)/gi)) {
-    const url = URL.parse(match[1].replace(/[.,!?;:]+$/, ''), origin)
-    if (!url || url.origin !== origin.origin || url.searchParams.get('project') !== String(project)) continue
-    const target = url.searchParams.get('topic')
-    if (target && /^\d+$/.test(target)) insert.run(source, reply, project, target, source)
-  }
+  for (const target of references(project, body)) insert.run(source, reply, project, target, source)
 }
 
 if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_links'").get()) {

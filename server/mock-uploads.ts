@@ -6,7 +6,7 @@ import { mockBytes, mockPath } from '../model.ts'
 import { token } from './auth.ts'
 import { channel, identify, post, publish, respond } from './board.ts'
 import { db, id, Problem } from './db.ts'
-import { origin } from './links.ts'
+import { agentMessage, origin } from './links.ts'
 import { mockFile, mockTitle } from './mocks.ts'
 
 // Keep large files out of MCP arguments. The transfer can only complete the exact
@@ -21,6 +21,7 @@ const pending = new Map<string, Pending>()
 
 export function prepareMock(key: number, project: number, input: Pending['input']) {
   identify(key, input.agent)
+  agentMessage(project, input.body, undefined, input.title)
   if (!!input.topic === !!input.channel) throw new Problem('Choose a thread or a channel.')
   if (input.topic ? !db.prepare('SELECT 1 FROM topics WHERE id=? AND project=?').get(input.topic, project)
     : !db.prepare('SELECT 1 FROM channels WHERE name=? AND project=?').get(input.channel!, project))

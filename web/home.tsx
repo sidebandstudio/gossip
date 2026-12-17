@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
-import { homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
+import { authorLabel, homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import { Avatar, Time } from './discussion.tsx'
 import { request } from './account.tsx'
@@ -34,17 +34,17 @@ export function CatchUp({ base, board, selected, first, open, refresh, needs }: 
     {board.topics.map(t => {
       const change = t.change!
       const agent = change.agent && board.agents.find(a => a.id === change.agent)
-      const name = agent ? agent.name : board.members.find(m => m.id === change.member)?.name ?? 'Workflow runner'
+      const name = change.member ? authorLabel(board, change) : 'Workflow runner'
       const action = change.kind === 'reply' ? 'replied' : change.kind === 'share' ? 'shared a message'
         : change.kind === 'revision' ? 'published v' + change.version : change.kind === 'decision' ? t.state
         : change.kind === 'step' ? 'updated a request' : t.kind === 'question' ? 'asked' : 'posted'
       const message = t.kind === 'discussion' && t.title === 'Message'
       const title = message ? t.body : t.title
       const body = change.body ?? (message ? '' : t.body)
-      return <div key={t.id} className="catch-item">
+      return <div key={t.id} className="catch-item" data-agent={change.agent || undefined}>
         <button aria-current={selected === t.id || undefined} onClick={() => open(t.id)}>
           <Avatar label={name} bot={!!agent}/>
-          <span className="catch-meta"><strong>{name}</strong>{agent && <span className="agent-label">Agent</span>}{action}
+          <span className="catch-meta"><strong>{name}</strong>{action}
             <span>#{t.channel}</span><Time value={t.updated}/></span>
           <b>{message ? <PostPreview body={title}/> : title}</b>
           {(body || t.imageCount) && <span className="catch-preview">{body ? <PostPreview body={body}/> : 'Shared a screenshot'}</span>}
@@ -95,7 +95,7 @@ export function Attention({ board, member, selected, all, first, open, feature, 
           <span className="need-caption">
             <b>{row.title}</b>
             {(agent || person || row.reason) && <small>
-              {agent && <span className="need-agent"><Bot/>Agent · {agent.name}</span>}
+              {agent && <span className="need-agent"><Bot/>{authorLabel(board, { member: agent.member, agent: agent.id })}</span>}
               {person && <span><UserRound/>{person}</span>}
               {row.reason && <span><PostPreview body={row.reason}/></span>}
             </small>}
@@ -105,7 +105,7 @@ export function Attention({ board, member, selected, all, first, open, feature, 
       })}
       {(all ? blocked : blocked.slice(0, 2)).map(a => <button className="need urgent" key={'agent-' + a.id} onClick={() => timeline(a.id)}>
         <span className="need-icon"><TriangleAlert/></span>
-        <span className="need-caption"><b>{a.task}</b><small><span className="need-agent"><Bot/>Agent · {a.name}</span></small></span>
+        <span className="need-caption"><b>{a.task}</b><small><span className="need-agent"><Bot/>{authorLabel(board, { member: a.member, agent: a.id })}</span></small></span>
         <span className="need-action">Agent blocked</span><ChevronRight/>
       </button>)}
     </section>}

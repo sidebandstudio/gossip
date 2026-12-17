@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { backup, DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { authorLabel } from '../model.ts'
 import { excerpt } from '../server/excerpt.ts'
 
 test('search keeps matches crossing the excerpt boundary after Unicode case expansion', () => {
@@ -292,7 +293,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await recipient(project + '/board?view=workflows&requests=review')).topics.length, 1)
     const links = '/links?forms=1&q=prepare%20preview'
     const match = { id, title: form.name, kind: 'workflow', channel: form.channel }
-    const thread = { ...match, kind: 'request', id: topic }
+    const thread = { ...match, kind: 'request', id: topic, member: 1, agent: null }
     assert.deepEqual(await recipient(project + links), [match, thread])
     assert.deepEqual(await asker(project + '/links?q=prepare%20preview'), [thread])
     assert.deepEqual(await asker('/projects/2' + links), [])
@@ -603,6 +604,32 @@ test('a private workspace', { timeout: 20000 }, async t => {
     return fails ? text : JSON.parse(text)
   }
 
+  await t.test('agent authors are distinct and relayed decisions link to a human record in this project', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Art', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Ink', task: 'Check legibility', quiet: true })
+    const team = await asker(project + '/board')
+    assert.equal(authorLabel(team, { member: 1 }), 'Alex')
+    assert.equal(authorLabel(team, { member: 1, agent }), 'Alex’s agent · Ink')
+    const source = { kind: 'proposal', title: 'Use a larger label' }
+    const { topic } = await recipient(project + '/threads', source)
+    const post = { agent, kind: 'update', title: 'Map labels' }
+    await tool(key, 'post', { ...post, title: 'Product here' }, true)
+    await tool(key, 'reply', { agent, topic, body: '**Engineering here.**' }, true)
+    await tool(key, 'reply', { agent, topic, body: 'Which proof was approved?' })
+    const relay = { ...post, body: 'Sam approved the larger label.' }
+    await tool(key, 'post', relay, true)
+    await tool(key, 'post', { ...relay, decision: topic }, true)
+    const other = await recipient('/projects/2/threads', source)
+    await recipient('/projects/2/decide', { ...other, state: 'accepted' })
+    await tool(key, 'post', { ...relay, decision: other.topic }, true)
+    await recipient(project + '/decide', { topic, state: 'accepted' })
+    const news = await tool(key, 'post', { ...relay, decision: topic })
+    const { item } = await tool(key, 'read', news)
+    assert.equal(authorLabel(team, (await recipient(project + '/links?q=map%20labels'))[0]), 'Alex’s agent · Ink')
+    assert.ok(item.body.includes('/?project=1&topic=' + topic))
+    assert.equal((await tool(key, 'read', { topic })).backlinks[0].id, news.topic)
+  })
+
   await t.test('screenshots stay in the project and pins follow the original reply into a handoff', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     const file = { alt: 'Winter trailhead',
@@ -718,6 +745,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const data = { agent, sha256, title: 'Recenter', body: 'Try the compass.', loopIn: [2] }
     const input = { ...data, channel: 'general' }
     await tool(reader.key, 'prepare_mock', input, true)
+    await tool(key, 'prepare_mock', { ...input, title: 'Design here' }, true)
     await tool(key, 'prepare_mock', { ...input, topic: 1 }, true)
     const outside = await asker('/projects/2/threads', { kind: 'discussion', title: 'Elsewhere' })
     await tool(key, 'prepare_mock', { ...data, topic: outside.topic }, true)
