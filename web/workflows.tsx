@@ -13,8 +13,9 @@ export const requestLabels = {
 const filters = { all: 'All requests', pending: 'Needs my review', review: 'Assigned to me', mine: 'Sent by me' }
 export type RequestFilter = keyof typeof filters
 
-function person(board: Board, id: number) {
-  return board.members.find(m => m.id === id)?.name || 'Member'
+function person(board: Board, id: number, agent?: number | null) {
+  const name = board.members.find(m => m.id === id)?.name || 'Member'
+  return agent ? name + '’s agent · ' + (board.agents.find(a => a.id === agent)?.name ?? '#' + agent) : name
 }
 
 export function formPath(base: string, id: number) {
@@ -81,7 +82,7 @@ export function Workflows({ base, board, member, open, edit, configure, start, f
         {row.match ? <span className="flow-update">{row.match.activity ? 'Activity' : 'Reply'} · <PostPreview body={row.match.body}/></span>
           : row.matchStep ? <span className="flow-update">Activity · {row.matchStep.note}</span>
           : row.requestNote && <span className="flow-update">{row.requestNote}</span>}
-        <small>#{row.id} · {person(board, row.member)} to {person(board, row.recipient!)} · {new Date(row.updated).toLocaleDateString()}</small>
+        <small>#{row.id} · {person(board, row.member, row.agent)} to {person(board, row.recipient!)} · {new Date(row.updated).toLocaleDateString()}</small>
       </span>
       <span className={'flow-state ' + row.state}>{requestLabels[row.state as RequestState]}</span>
       <ChevronRight/>
@@ -474,7 +475,7 @@ export function RequestHistory({ board, steps, showAll }: { board: Board; steps:
     const milestone = entry.state === 'running' && entry.member === null && entry.note
     return <li key={entry.id} id={'step-' + entry.id} tabIndex={-1}>
       <b>{milestone || (i === 0 && entry.state === 'pending' ? 'Requested' : requestLabels[entry.state])}</b>
-      <small>{entry.member ? person(board, entry.member) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
+      <small>{entry.member ? person(board, entry.member, entry.agent) : 'Runner'} · {new Date(entry.created).toLocaleString()}</small>
       {entry.note && !milestone && <p>{entry.note}</p>}
       {entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Open result · {new URL(entry.url).hostname} <ArrowRight/></a>}
       {!i && hidden > 2 && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
