@@ -725,3 +725,31 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
 .channel-settings:hover { color: var(--text); background: var(--hover) }
 .layout-option { flex-direction: row; align-items: flex-start; gap: 10px; padding: 15px; background: var(--control); border-radius: 8px; cursor: pointer }
 .layout-option small { display: block; margin-top: 5px; line-height: 1.55; font-weight: 430 }
+
+.direct { width: min(830px, 100%); margin: 12px auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; container-type: inline-size }
+.direct-item { padding: 18px 22px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 13px; min-width: 0 }
+.direct-item:has([aria-current]) { border-color: var(--accent) }
+.direct-by, .direct-by span, .direct-title, .direct-actions, .direct-sent { display: flex; gap: 9px; align-items: center }
+.direct-by { font-size: 13px; color: var(--muted); flex-wrap: wrap; overflow-wrap: anywhere }
+.direct-by .avatar { width: 26px; height: 26px; justify-content: center; font-size: 12px }
+.direct-by b { color: var(--text) }
+[data-agent] .direct-by b { color: #9ec6e4; font-size: 12px }
+.direct-by span:last-child { margin-left: auto; gap: 5px; font-size: 12px; font-weight: 550 }
+.direct-title { margin: 12px 0 4px; width: 100%; font-size: 19px; letter-spacing: -.02em; font-weight: 570; line-height: 1.35; justify-content: space-between }
+.direct-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.direct-title svg { color: var(--muted) }
+.direct-title:hover svg { color: var(--accent) }
+.direct-item p { font-size: 13px; overflow-wrap: anywhere }
+.direct-item p svg { color: #9ec6e4; vertical-align: -3px; margin-right: 6px; width: 15px }
+.direct-item p strong { font-weight: 550; color: var(--text) }
+.direct-actions { margin-top: 15px; flex-wrap: wrap }
+.direct-actions .secondary { min-height: 38px; padding: 8px 16px; border-radius: 8px; font-size: 14px; border: 1px solid #414841; overflow-wrap: anywhere }
+.direct-actions .secondary:hover { border-color: var(--accent); color: #ffae91 }
+.direct-sent { color: #86d8ab; overflow-wrap: anywhere }
+@container (max-width: 530px) {
+  .direct-item { padding: 15px }
+  .direct-by { font-size: 12px; gap: 6px }
+  .direct-title { font-size: 17px }
+  .direct-title span { white-space: normal; overflow-wrap: anywhere }
+  .direct-actions .secondary { min-height: 44px; flex: 1 1 auto; justify-content: center }
+}

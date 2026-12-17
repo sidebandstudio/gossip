@@ -63,6 +63,9 @@ db.exec(`
     created INTEGER, updated INTEGER, FOREIGN KEY(project, channel) REFERENCES channels(project, name)
   );
   CREATE INDEX IF NOT EXISTS by_project ON topics(project, updated DESC);
+  CREATE TABLE IF NOT EXISTS topic_choices (
+    topic INTEGER PRIMARY KEY REFERENCES topics, choices TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS replies (
     id INTEGER PRIMARY KEY, topic INTEGER REFERENCES topics, member INTEGER REFERENCES members,
     agent INTEGER REFERENCES agents, body TEXT, created INTEGER

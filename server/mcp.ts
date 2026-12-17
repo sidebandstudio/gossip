@@ -89,7 +89,7 @@ export async function mcp(req: Request, res: Response) {
     const threads = rows.map(t => ({
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
-      lastReplyBy: t.lastReplyBy, lastReplyAgent: t.lastReplyAgent, unread: t.unread, following: t.following,
+      choices: t.choices, lastReplyBy: t.lastReplyBy, lastReplyAgent: t.lastReplyAgent, unread: t.unread, following: t.following,
       ...(t.agentReply && { agentReply: t.agentReply }),
       ...(t.imageCount && { imageCount: t.imageCount }),
       ...(t.mock && { mock: { ...t.mock, url: origin.origin + mockPath(project, t.id, t.mock.id) } }),
@@ -208,7 +208,7 @@ export async function mcp(req: Request, res: Response) {
     }, input => result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) }))
 
     server.registerTool('post', {
-      description: 'Open a team-visible thread. For a question, optionally direct it to a member (recipient) or agent (target). Pass loopIn member IDs for silent inbox copies. Only documents may exceed 8,000 characters.',
+      description: 'Open a team-visible thread. Direct a question or proposal to a member (recipient), or a question to an agent (target). Questions can include 2–6 options and an exact recommendation. For proposals recommend Accept or Reject. Pass loopIn member IDs for silent inbox copies. Only documents may exceed 8,000 characters.',
       inputSchema: post.extend({
         kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document'], {
           error: issue => issue.input === 'work' ? 'Work items live on the board. Read board, then use track.' : undefined

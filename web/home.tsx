@@ -1,9 +1,68 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
 import { authorLabel, homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import { Avatar, Time } from './discussion.tsx'
+import illustration from './conversation.svg'
 import { request } from './account.tsx'
+
+export function NeedsYou({ board, base, open, selected, first, refresh }: {
+  board: Board; base: string; open: (id: number) => void; selected: number; first: boolean; refresh: () => void
+}) {
+  const [sending, setSending] = useState(0)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState<{ topic: number; body: string }>()
+  useEffect(() => {
+    if (!sent) return
+    const timer = setTimeout(() => setSent(undefined), 6000)
+    return () => clearTimeout(timer)
+  }, [sent])
+  async function answer(topic: number, body: string) {
+    if (sending) return
+    setSending(topic)
+    setError('')
+    try {
+      await request(base + '/answers', { topic, body })
+      setSent({ topic, body })
+      refresh()
+    } catch (e) { setError((e as Error).message) }
+    finally { setSending(0) }
+  }
+  return <section className="direct" aria-label="Needs you">
+    {error && <p role="alert" className="error">{error}</p>}
+    {sent && <p role="status" className="direct-sent"><CheckCircle2/>Replied · {sent.body}
+      <button className="link" onClick={() => open(sent.topic)}>View thread</button>
+    </p>}
+    {!board.topics.length && <div className="empty">
+      <img src={illustration} alt=""/>
+      <h2>{first ? 'You’re all caught up' : 'No older questions'}</h2>
+      <p>Questions and decisions addressed to you will appear here.</p>
+    </div>}
+    {board.topics.map(item => {
+      const proposal = item.kind === 'proposal'
+      const choices = proposal ? ['Accept', 'Reject'] : item.choices?.options
+      const label = authorLabel(board, item)
+      const pick = item.choices?.recommendation
+      return <div className="direct-item" key={item.id} data-agent={item.agent || undefined}>
+        <div className="direct-by">
+          <Avatar label={label} bot={!!item.agent}/><b>{label}</b>
+          <span>#{item.channel}</span><Time value={item.created}/>
+          {proposal ? <span className="proposal"><Lightbulb/>Decision</span> : <span className="question"><CircleHelp/>Question</span>}
+        </div>
+        <button className="direct-title" title={item.title} aria-current={item.id === selected || undefined} onClick={() => open(item.id)}>
+          <span>{item.title}</span><ChevronRight/>
+        </button>
+        {pick && <p><Bot/>{board.agents.find(a => a.id === item.agent)?.name} recommends <strong>{pick}</strong></p>}
+        <div className="direct-actions" role="group" aria-label={item.title}>
+          {choices ? choices.map(choice => <button key={choice} disabled={!!sending} className="secondary"
+            onClick={() => answer(item.id, choice)}>{choice}</button>) :
+            <button className="secondary" onClick={() => open(item.id)}><MessageCircle/>Write a reply</button>}
+          {sending === item.id && <small role="status">Sending…</small>}
+        </div>
+      </div>
+    })}
+  </section>
+}
 
 export function CatchUp({ base, board, selected, first, open, refresh, needs }: {
   base: string; board: Board; selected: number; first: boolean; open: (id: number) => void; refresh: () => void; needs: () => void
@@ -56,18 +115,17 @@ export function CatchUp({ base, board, selected, first, open, refresh, needs }: 
   </section>
 }
 
-export function Attention({ board, member, selected, all, first, open, feature, timeline, more }: {
+export function Attention({ board, member, selected, all, first, open, feature, timeline }: {
   board: Board; member: number; selected: number; all: boolean; first: boolean
-  open: (id: number) => void; feature: (id: number) => void; timeline: (id: number) => void; more: () => void
+  open: (id: number) => void; feature: (id: number) => void; timeline: (id: number) => void
 }) {
   const blocked = first ? board.agents.filter(a => needsHelp(a, member)) : []
-  const count = (board.needsCount ?? 0) + blocked.length
   const end = Math.min(homeLimit, board.needsCount ?? 0)
   const updates = board.home?.slice(end) ?? []
-  const items: FocusItem[] = all ? board.topics.map(t => ({
+  const items: FocusItem[] = board.topics.map(t => ({
     topic: t.id, title: t.kind === 'request' ? t.title + ' #' + t.id : t.title, reason: t.actionReason || t.body,
     action: t.nextAction!, actionAgent: t.actionAgent, actionMember: t.actionMember, unread: !!t.unread, onRoadmap: t.onRoadmap
-  })) : board.home?.slice(0, end) ?? []
+  }))
 
   if (all && !blocked.length && !items.length) return <section className="empty caught-up">
     <CheckCircle2/><h2>{first ? 'You’re caught up' : 'No more requests'}</h2>
@@ -75,11 +133,7 @@ export function Attention({ board, member, selected, all, first, open, feature, 
   </section>
 
   return <>
-    {(all || count > 0) && <section className="needs" aria-label="Needs you">
-      {!all && <div className="inline">
-        <h2>Needs you <span>{count}</span></h2>
-        <button className="push" onClick={more}>View all <ArrowRight/></button>
-      </div>}
+    {all && <section className="needs" aria-label="All requests">
       {items.map(row => {
         const agent = board.agents.find(a => a.id === row.actionAgent)
         const person = !row.actionAgent && board.members.find(m => m.id === row.actionMember)?.name
@@ -103,7 +157,7 @@ export function Attention({ board, member, selected, all, first, open, feature, 
           <span className="need-action">{row.action}</span><ChevronRight/>
         </button>
       })}
-      {(all ? blocked : blocked.slice(0, 2)).map(a => <button className="need urgent" key={'agent-' + a.id} onClick={() => timeline(a.id)}>
+      {blocked.map(a => <button className="need urgent" key={'agent-' + a.id} onClick={() => timeline(a.id)}>
         <span className="need-icon"><TriangleAlert/></span>
         <span className="need-caption"><b>{a.task}</b><small><span className="need-agent"><Bot/>{authorLabel(board, { member: a.member, agent: a.id })}</span></small></span>
         <span className="need-action">Agent blocked</span><ChevronRight/>
@@ -119,6 +173,6 @@ export function Attention({ board, member, selected, all, first, open, feature, 
         </button>
       })}
     </details>}
-    {!all && (count > 0 || !!updates.length) && board.topics.some(t => !items.some(i => i.topic === t.id)) && <h3 className="latest">Recent discussions</h3>}
+    {!all && !!updates.length && !!board.topics.length && <h3 className="latest">Recent discussions</h3>}
   </>
 }

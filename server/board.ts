@@ -15,7 +15,9 @@ export const post = z.object({
   title: z.string().trim().min(1).max(140),
   body: z.string().default(''),
   recipient: id.optional(),
-  target: id.optional(), loopIn
+  target: id.optional(), loopIn,
+  options: z.array(z.string().trim().min(1).max(90)).min(2).max(6).optional(),
+  recommendation: z.string().trim().min(1).max(90).optional()
 })
 export const reply = z.object({ topic: id, body: message, loopIn })
 export const webPost = post.extend({ images, mock: mockFile.optional() })
@@ -25,7 +27,7 @@ export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
-  view: z.enum(['all', 'discussion', 'activity', 'questions', 'decisions', 'inbox', 'catchup', 'needs', 'open', 'pending', 'documents', 'workflows']).default('all'),
+  view: z.enum(['home', 'all', 'discussion', 'activity', 'questions', 'decisions', 'inbox', 'catchup', 'needs', 'open', 'pending', 'documents', 'workflows']).default('all'),
   requests: z.enum(['all', 'mine', 'review', 'pending']).default('all'),
   before: z.string().regex(/^\d{1,16}:\d{1,16}$/).optional(),
   offset: z.coerce.number().int().min(0).default(0)
@@ -102,11 +104,14 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
 
 // A person's agents and other participants cannot take their turn.
 const answered = `(turn.id IS NOT NULL AND (turn.agent IS NOT NULL OR turn.member=t.recipient OR turn.member!=t.member))`
+const direct = `(t.state='open' AND t.target IS NULL AND (
+  (t.kind='question' AND t.recipient=:member AND (t.member!=:member OR t.agent IS NOT NULL) AND NOT ${answered})
+  OR (t.kind='proposal' AND (t.recipient=:member OR (t.recipient IS NULL AND cc.topic IS NOT NULL)))))`
 const nextAction = `CASE
   WHEN w.owner=:member AND h.blocker IS NOT NULL THEN 'Agent blocked'
   WHEN w.owner=:member AND w.status='review' THEN CASE WHEN h.topic IS NOT NULL THEN 'Confirm release' ELSE 'Review work' END
   WHEN t.kind='request' AND t.state='pending' AND t.recipient=:member THEN 'Review request'
-  WHEN t.kind='proposal' AND t.state='open' AND (cc.topic IS NOT NULL OR (t.member=:member AND t.agent IS NOT NULL)) THEN 'Review proposal'
+  WHEN t.kind='proposal' AND t.state='open' AND (t.recipient=:member OR (t.recipient IS NULL AND (cc.topic IS NOT NULL OR (t.member=:member AND t.agent IS NOT NULL)))) THEN 'Review proposal'
   WHEN t.kind='question' AND t.state='open' THEN CASE
     WHEN t.agent IS NULL AND t.member=:member AND ${answered} THEN 'Review reply'
     WHEN t.recipient=:member AND t.target IS NULL AND (t.member!=:member OR t.agent IS NOT NULL)
@@ -117,7 +122,7 @@ const actionAgent = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.membe
 const actionMember = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.member=:member THEN turn.member ELSE t.member END`
 const work = 'LEFT JOIN work_items w ON w.topic=t.id LEFT JOIN handoffs h ON h.topic=t.id'
 const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient, ${nextAction} AS nextAction,
-  t.target, t.created, t.decidedBy,
+  t.target, t.created, t.decidedBy, (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices,
   (SELECT member FROM discussion_shares WHERE topic=t.id AND reply=0) AS sharedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   tail.member AS lastReplyBy, tail.agent AS lastReplyAgent, seen.following,
@@ -144,7 +149,7 @@ const activity = `LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member
     AND (member IS NOT NULL OR state!='running') ORDER BY id DESC LIMIT 1)
   LEFT JOIN revisions doc ON doc.rowid=(SELECT rowid FROM revisions WHERE t.kind='document'
     AND project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)`
-const inbox = `(seen.following=1 OR (t.kind='question' AND t.state='open' AND
+const inbox = `(seen.following=1 OR (t.kind='proposal' AND t.state='open' AND t.recipient=:member) OR (t.kind='question' AND t.state='open' AND
   (t.recipient=:member OR (t.member=:member AND (last.member!=t.member OR last.agent=t.target)))) OR cc.topic IS NOT NULL)`
 const changed = `max(t.created,coalesce(last.created,0),coalesce(shared.created,0),coalesce(step.created,0),
   coalesce(doc.created,0),coalesce(t.decidedAt,0))`
@@ -225,6 +230,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   const needs = query.view === 'needs'
   const catching = query.view === 'catchup'
   const personal = needs || catching || query.view === 'inbox'
+  if (query.view === 'home') where.push(direct)
   if (needs) where.push('nextAction IS NOT NULL')
   const request = timeline ? `LEFT JOIN request_steps progress ON progress.id=(SELECT id FROM request_steps
     WHERE t.kind='request' AND topic=t.id ORDER BY id DESC LIMIT 1)` : ''
@@ -313,7 +319,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       ...(insight && { change: JSON.parse(String(insight)), receipt: { topic: row.id, updated: revision, reply: tail } }),
       ...(screenshot && { screenshot, imageCount }),
       ...(mock && { mock: JSON.parse(String(mock)) }),
-      ...row, ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
+      ...row, choices: row.choices ? JSON.parse(String(row.choices)) : undefined, ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
       ...(matchStep && { matchStep: JSON.parse(String(matchStep)) }),
       unread: !!row.unread, following: !!row.following, onRoadmap: !!row.onRoadmap, loopIn: JSON.parse(String(row.loopIn))
     }) as Topic)
@@ -328,6 +334,7 @@ export function read(project: number, topic: number, member: number, page?: { be
     (SELECT max(version) FROM revisions WHERE project=t.project AND topic=t.id) AS version FROM topics t ${work} ${activity} WHERE t.project=? AND t.id=?`)
     .get({ member, ...reader }, project, topic) as (Topic & { insight?: string }) | undefined
   if (!item) throw new Problem('Thread not found.', 404)
+  if (item.choices) item.choices = JSON.parse(String(item.choices))
   if (item.insight) {
     if (item.unread) item.change = JSON.parse(item.insight)
     delete item.insight
@@ -365,6 +372,16 @@ function insertTopic(project: number, author: Author, input: z.infer<typeof webP
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
       kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now)
   const id = Number(result.lastInsertRowid)
+  if (input.options || input.recommendation) {
+    if (kind !== 'question' && kind !== 'proposal') throw new Problem('Add choices to a question or decision.')
+    if (kind === 'proposal' && input.options) throw new Problem('Proposals use Accept and Reject.')
+    const options = kind === 'proposal' ? ['Accept', 'Reject'] : input.options
+    if (!options || new Set(options.map(o => o.toLowerCase())).size !== options.length) throw new Problem('Provide distinct choices.')
+    if (input.recommendation && (!author.agent || !options.includes(input.recommendation))) {
+      throw new Problem('An agent recommendation must be one of the choices.')
+    }
+    db.prepare('INSERT INTO topic_choices VALUES (?,?)').run(id, JSON.stringify({ options, recommendation: input.recommendation }))
+  }
   attach(id, input.images)
   const mock = input.mock && attachMock(id, input.mock)
   indexLinks(project, id, body)
@@ -382,7 +399,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof w
     throw new Problem('Share screenshots in a discussion or a reply.')
   if (input.mock && (kind === 'document' || kind === 'transcript'))
     throw new Problem('Share mocks in a discussion or a reply.')
-  if (target && recipient) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
+  if (target && (recipient || kind !== 'question')) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
   if (kind === 'document') {
     if (author.agent) {
       const existing = db.prepare("SELECT id,member FROM topics WHERE project=? AND channel=? AND kind='document' AND title=?")
@@ -413,20 +430,32 @@ export function publish(project: number, author: Author, input: z.infer<typeof w
     if (!agent) throw new Problem('Unknown agent.')
     recipient = Number(agent.member)
   }
-  if (recipient && (kind !== 'question' || !db.prepare('SELECT 1 FROM members WHERE id=?').get(recipient))) {
-    throw new Problem('Choose a valid recipient for your question.')
+  if (recipient && (!['question', 'proposal'].includes(kind) || !db.prepare('SELECT 1 FROM members WHERE id=?').get(recipient))) {
+    throw new Problem('Choose a valid recipient.')
   }
   const saved = transaction(() => insertTopic(project, author, { ...input, body, recipient }))
   const { topic } = saved
   events.emit('change', project)
   events.emit('channel', project, channel, author.member, topic)
-  if (recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
+  if (kind === 'question' && recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
   return kind === 'document' ? { topic, version: 1 } : saved
 }
 
-export function respond(project: number, author: Author, input: z.infer<typeof webReply>) {
+export function respond(project: number, author: Author, input: z.infer<typeof webReply> & { answer?: boolean }) {
   const now = Date.now()
   const { edited: item, reply, mock } = transaction(() => {
+    if (input.answer) {
+      const card = db.prepare(`SELECT t.kind, (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices
+        FROM topics t ${activity} WHERE t.project=? AND t.id=? AND ${direct}`).get({ member: author.member }, project, input.topic)
+      if (!card || author.agent) throw new Problem('This item no longer needs your answer. Refresh to see the latest.', 409)
+      if (card.kind === 'proposal') {
+        if (!['Accept', 'Reject'].includes(input.body)) throw new Problem('Choose Accept or Reject.')
+        db.prepare('UPDATE topics SET state=?,decidedBy=?,decidedAt=? WHERE id=?')
+          .run(input.body === 'Accept' ? 'accepted' : 'rejected', author.member, now, input.topic)
+      } else if (card.choices && !JSON.parse(String(card.choices)).options.includes(input.body)) {
+        throw new Problem('Choose an option or open the thread to write a different answer.')
+      }
+    }
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
       RETURNING kind, state, member, agent, channel`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
@@ -448,10 +477,11 @@ export function respond(project: number, author: Author, input: z.infer<typeof w
 }
 
 export function decide(project: number, author: Author, topic: number, state: Topic['state']) {
-  const item = db.prepare('SELECT kind,state,member,agent FROM topics WHERE project=? AND id=?').get(project, topic)
+  const item = db.prepare('SELECT kind,state,member,agent,recipient FROM topics WHERE project=? AND id=?').get(project, topic)
   if (!item) throw new Problem('Thread not found.', 404)
   if (item.kind === 'proposal') {
     if (author.agent) throw new Problem('Only people can decide proposals.', 403)
+    if (item.recipient && item.recipient !== author.member) throw new Problem('Only the requested person can decide this proposal.', 403)
     const valid = item.state === 'open' ? ['accepted', 'rejected'] : item.state === 'accepted' ? ['superseded'] : []
     if (!valid.includes(state)) throw new Problem('This proposal has already changed.')
   } else if (item.kind !== 'question' || state !== 'resolved' || item.state !== 'open' ||

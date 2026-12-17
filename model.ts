@@ -88,6 +88,7 @@ export type Topic = Author & {
   lastReplyBy: number | null
   lastReplyAgent?: number | null
   answerReply?: number | null
+  choices?: { options: string[]; recommendation?: string }
   nextAction?: string
   actionAgent?: number
   actionMember?: number

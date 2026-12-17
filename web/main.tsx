@@ -1,13 +1,13 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
+import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, MessageCircle, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
 import { idleAfter, mockAnchor, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
 import { tabDrafts } from './draft.ts'
 import { Switcher, type Shortcut } from './switcher.tsx'
 import { Saved, useReminders } from './saved.tsx'
 import { AlertSettings, useAlert } from './alerts.tsx'
-import { Attention, CatchUp } from './home.tsx'
+import { Attention, CatchUp, NeedsYou } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
@@ -23,7 +23,8 @@ import './style.css'
 const PosterHelp = lazy(() => import('./wall.tsx').then(module => ({ default: module.PosterHelp })))
 
 const views = {
-  all: { label: 'Home', Icon: House },
+  home: { label: 'Home', Icon: House },
+  all: { label: 'Discussion', Icon: MessageCircle },
   activity: { label: 'Activity', Icon: History },
   'whats-new': { label: 'What’s new', Icon: History },
   board: { label: 'Board', Icon: SquareKanban },
@@ -118,8 +119,11 @@ function Workspace({ account }: { account: Account }) {
   const [signingOut, setSigningOut] = useState(false)
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(initial.has('guide') ? 'guide' : undefined)
-  const initialView = start.get('view') as View
-  const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : 'all')
+  // Earlier preferences stored Home as "all", now the separate Discussion tab.
+  const preferredView = preferences.get('startPage') || (preferences.get('view') === 'all' ? 'home' : preferences.get('view'))
+  const initialView = (initial.size ? initial.get('view') : preferredView) as View
+  const landing = initial.has('channel') || initial.has('topic') ? 'all' : 'home'
+  const [view, setView] = useState<View>(Object.hasOwn(views, initialView) ? initialView : landing)
   const feed = boardFeed(view)
   const tab = initial.get('tab')
   const [roadmapTab, setRoadmapTab] = useState<RoadmapTab>(tab === 'shipped' || tab === 'queue' ? tab : 'board')
@@ -154,7 +158,7 @@ function Workspace({ account }: { account: Account }) {
     const params = new URLSearchParams({ project: String(project.id) })
     if (channel) params.set('channel', channel)
     if (channel && messages) params.set('layout', 'messages')
-    if (view !== 'all') params.set('view', view)
+    if (view !== 'home' || topic) params.set('view', view)
     if (view === 'roadmap' && roadmapTab !== 'board') params.set('tab', roadmapTab)
     if (view === 'workflows' && requestFilter !== 'all') params.set('requests', requestFilter)
     if (topic) params.set('topic', String(topic))
@@ -228,7 +232,7 @@ function Workspace({ account }: { account: Account }) {
   useEffect(() => {
     if (expired) return
     let active = true
-    const params = new URLSearchParams({ view: feed, q: search })
+    const params = new URLSearchParams({ view: feed === 'home' && search ? 'all' : feed, q: search })
     if (channel && !messages) params.set('layout', 'posters')
     if (before) params.set('before', before)
     if (feed === 'workflows') params.set('requests', requestFilter)
@@ -442,7 +446,8 @@ function Workspace({ account }: { account: Account }) {
   const catching = view === 'catchup' && !search
   const saved = view === 'saved' || view === 'reminders'
   const inbox = !search && (view === 'inbox' || needs || catching || saved)
-  const home = !channel && (view === 'all' || view === 'activity' || view === 'whats-new')
+  const personal = view === 'home' && !search
+  const home = !channel && (view === 'home' || view === 'all' || view === 'activity' || view === 'whats-new')
   const news = home && view === 'whats-new' && !search
   const clean = !search && !before && !channel && view === 'all'
   const newKind = view === 'documents' ? 'document' : view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
@@ -491,14 +496,14 @@ function Workspace({ account }: { account: Account }) {
   const planning = view === 'roadmap' && !search
   const detail = topic > 0 && board && <Thread posters={posters} focusReply={posters && replyTo === topic}
     planning={planning} openFeature={openFeature} showActivity={view === 'activity' && !search}
-    inbox={view === 'inbox' || needs || catching} key={topic} base={base} id={topic} board={board}
+    inbox={personal || view === 'inbox' || needs || catching} key={topic} base={base} id={topic} board={board}
     live={version} member={user.id} edit={() => setDialog('edit')} startRequest={startRequest}
-    back={() => setTopic(0)} backLabel={view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
+    back={() => setTopic(0)} backLabel={personal ? 'Back to Needs you' : view === 'workflows' ? 'Back to workflows' : view === 'board' && !search ? 'Back to board' : 'Back to feed'}/>
   const forms = view === 'workflows'
   const split = !!detail && !planning && !forms && !posters && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search
   const current = board && resultQuery === search
-  return <div inert={signingOut} className={'shell' + (planning ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
+  return <div inert={signingOut} className={'shell' + (planning || personal && !split ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
       <Brand/>
@@ -513,9 +518,9 @@ function Workspace({ account }: { account: Account }) {
           <option value="new">+ New project</option>
         </select>
       </div>
-      {(['all', 'roadmap', 'board', 'inbox', 'questions', 'decisions', 'documents', 'workflows'] as const).map(key => {
+      {(['home', 'roadmap', 'board', 'inbox', 'questions', 'decisions', 'documents', 'workflows'] as const).map(key => {
         const { Icon, label } = views[key]
-        return <button key={key} className={(view === key || home && key === 'all' || inbox && key === 'inbox') && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
+        return <button key={key} className={(view === key || home && key === 'home' || inbox && key === 'inbox') && !channel ? 'selected' : ''} onClick={() => navigate(key)}>
           <Icon/>{label}
           {key === 'inbox' && !!board?.unreadInbox && <b className="count" aria-label={board.unreadInbox + ' unread'}>{board.unreadInbox}</b>}
           {key === 'inbox' && !!board?.due && <span className="due-dot" role="img" aria-label="Reminders due"/>}
@@ -532,7 +537,7 @@ function Workspace({ account }: { account: Account }) {
         </div>)}
       </div>
       <div className="navbottom">
-        <button className="compact" onClick={() => setDialog('team')}><Bot/>Team & agents</button>
+        <button className={personal ? '' : 'compact'} onClick={() => setDialog('team')}><Bot/>Team & agents</button>
         <button onClick={() => setDialog('guide')}><BookOpen/>Agent guide</button>
         <button onClick={() => setDialog('agent')}><Bot/>Connect agent</button>
         <button onClick={() => setDialog('invite')}><UserPlus/>Invite teammate</button>
@@ -574,6 +579,7 @@ function Workspace({ account }: { account: Account }) {
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
           </div>}
           {home && !search && <div className="tabs">
+            <button aria-pressed={personal} onClick={() => navigate('home')}>Needs you</button>
             <button aria-pressed={view === 'all'} onClick={() => navigate('all')}>Discussion</button>
             <button aria-pressed={view === 'activity'} onClick={() => navigate('activity')}><Bot/>Activity</button>
             <WhatsNewTab member={user.id} active={news && !!current} open={() => navigate('whats-new')}/>
@@ -581,7 +587,7 @@ function Workspace({ account }: { account: Account }) {
           {inbox && <div className="tabs inbox-tabs">
             <button aria-pressed={view === 'inbox'} onClick={() => navigate('inbox')}>Messages</button>
             <button aria-pressed={catching} onClick={() => navigate('catchup')}>Catch up</button>
-            <button aria-pressed={needs} onClick={() => navigate('needs')}>Needs you</button>
+            <button aria-pressed={needs} onClick={() => navigate('needs')}>All requests</button>
             <button aria-pressed={saved} onClick={() => navigate('saved')}>Saved{!!board?.due && <span className="due-dot" role="img" aria-label="Reminders due"/>}</button>
           </div>}
           {channel && <div className="tabs">
@@ -616,7 +622,8 @@ function Workspace({ account }: { account: Account }) {
             }}/>}
             {current && saved && <Saved base={base} board={board} due={view === 'reminders'} first={!before} search={search}
               toggle={() => navigate(view === 'saved' ? 'reminders' : 'saved')} open={(id, reply) => openThread(id, { reply })}/>}
-            {current && !news && !work && !forms && !planning && !saved && <>
+            {current && personal && <NeedsYou board={board} base={base} open={openThread} selected={topic} refresh={refresh} first={!before}/>}
+            {current && !personal && !news && !work && !forms && !planning && !saved && <>
               {(clean || inbox) && !!board.due && <button className="due-banner" onClick={() => navigate('reminders')}>
                 <span className="due-dot"/>{board.due === 1 ? '1 reminder due' : board.due + ' reminders due'}<ArrowRight/></button>}
               {!!checkIns?.length && <>
@@ -630,12 +637,12 @@ function Workspace({ account }: { account: Account }) {
                 {!!board.topics.length && <h3 className="latest">Recent activity</h3>}
               </>}
               {(clean || needs) && <Attention board={board} member={user.id} selected={topic} all={needs} first={!before}
-                open={openThread} feature={openFeature} timeline={timeline} more={() => navigate('needs')}/>}
+                open={openThread} feature={openFeature} timeline={timeline}/>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
               {catching && <CatchUp board={board} base={base} first={!before} open={openThread} selected={topic}
                 refresh={refresh} needs={() => navigate('needs')}/>}
               {!needs && !catching && (chat ? board.topics.toReversed() : board.topics).map((item, index, items) =>
-                clean && item.nextAction && board.home?.some(row => row.topic === item.id) ? null : <Row base={base} timeline={view === 'activity' && !search}
+                <Row base={base} timeline={view === 'activity' && !search}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
                 open={() => openThread(item.id, { compose: posters && !item.replies })}
@@ -732,7 +739,7 @@ function Workspace({ account }: { account: Account }) {
         <label>Start project<select name="project" defaultValue={preferences.get('project') || projects[0].id}>
           {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select></label>
-        <label>Start page<select name="view" defaultValue={preferences.get('view') || 'all'}>
+        <label>Start page<select name="startPage" defaultValue={preferredView || 'home'}>
           {Object.entries(views).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
         <label className="inline"><input name="dense" type="checkbox" defaultChecked={preferences.has('dense')}/>Compact conversations</label>
