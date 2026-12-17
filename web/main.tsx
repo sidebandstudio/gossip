@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
-import { mockAnchor, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
+import { idleAfter, mockAnchor, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
 import { tabDrafts } from './draft.ts'
 import { Switcher, type Shortcut } from './switcher.tsx'
@@ -91,6 +91,13 @@ function Workspace({ account }: { account: Account }) {
   const [version, setVersion] = useState(0)
   const refresh = useCallback(() => setVersion(v => v + 1), [])
   useReminders(board, refresh)
+  useEffect(() => {
+    if (!board) return
+    const next = Math.min(...board.agents.filter(a => a.status === 'working').map(a => a.seen + idleAfter))
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(refresh, Math.max(1000, next - board.asOf))
+    return () => clearTimeout(timer)
+  }, [board, refresh])
   const [expired, setExpired] = useState(false)
   const alertKey = 'alerts-' + project.id
   const alerts = preferences.get(alertKey) || ''
@@ -430,7 +437,7 @@ function Workspace({ account }: { account: Account }) {
   }
   const agents = board?.agents.filter(a => a.status !== 'done') || []
   const checkIns = view === 'activity' && !channel && !before && !search
-    ? board?.agents.filter(a => Date.now() - a.seen < 86400000).slice(0, 3) : undefined
+    ? board?.agents.filter(a => a.status !== 'idle' && Date.now() - a.seen < 86400000).slice(0, 3) : undefined
   const needs = view === 'needs' && !search
   const catching = view === 'catchup' && !search
   const saved = view === 'saved' || view === 'reminders'
@@ -464,7 +471,7 @@ function Workspace({ account }: { account: Account }) {
     </button>
   )
   const tasks = agents.map(a => {
-    const stale = Date.now() - a.seen > 86400000
+    const stale = a.status !== 'idle' && Date.now() - a.seen > 86400000
     return <div className="agent-entry" key={a.id}>
       <button className="task" title={'Ask ' + a.name} onClick={() => compose('question', 'target:' + a.id)}>
         <span><Bot/><b>{a.name}</b><small className={stale ? '' : a.status}>{a.status}{stale && ' · stale'}</small></span>

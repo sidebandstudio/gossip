@@ -191,9 +191,17 @@ test('a private workspace', { timeout: 20000 }, async t => {
     }
     const agent = await check(undefined, 'working')
     await check(agent, 'working')
+    const db = new DatabaseSync(join(dir, 'gossip.sqlite'))
+    db.prepare('UPDATE agents SET seen=? WHERE id=?').run(Date.now() - 4 * 3600000, agent)
+    db.close()
+    const current = async () => (await tool(key, 'directory', {})).agents.find(a => a.id === agent)
+    assert.equal((await current()).status, 'idle')
+    await tool(key, 'check_in', { agent, task: 'Finishing the map' })
+    const fresh = await current()
+    assert.deepEqual([fresh.status, fresh.task, fresh.name], ['working', 'Finishing the map', 'Reporter'])
     await check(agent, 'blocked')
     const path = '/agents/' + agent + '/history'
-    assert.deepEqual((await asker(project + path)).history.map(r => r.status), ['blocked', 'working'])
+    assert.deepEqual((await asker(project + path)).history.map(r => r.status), ['blocked', 'working', 'working'])
     await asker('/projects/2' + path, undefined, 404)
   })
 
@@ -929,7 +937,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual([source.id, source.reply], [topic, thread.replies.at(-1).id])
     assert.equal(thread.work.plan.version, claimed.version + 1)
     assert.equal(thread.work.plan.claimant, agent)
-    assert.equal(thread.item.replies, 0)
+    assert.equal(thread.item.replies, thread.replies.length)
     assert.ok(thread.replies.every(r => r.activity))
     await recipient(project + '/share', { topic, reply: thread.replies.at(-1).id, active: true }, 404)
     assert.equal((await recipient(project + '/board?view=activity&channel=' + channel)).topics[0].latest.agent, agent)
@@ -954,7 +962,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(await unread(), true)
     const { replies, item } = await read()
     const reply = replies.at(-1).id
-    assert.equal(item.replies, 1)
+    assert.equal(item.replies, 3)
     assert.deepEqual((await list('discussion')).map(t => [t.id, t.latest.body]), [[topic, 'Use dark labels.']])
     assert.deepEqual((await list('activity')).map(t => t.id), [topic, updates.topic])
     assert.equal((await list('activity'))[0].latest.id, reply)
@@ -977,7 +985,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await read()).replies.length, 3)
     await asker(project + '/share', { ...share, active: false }, 403)
     await recipient(project + '/share', { ...share, active: false })
-    assert.equal((await read()).item.replies, 1)
+    assert.equal((await read()).item.replies, 3)
     await asker(project + '/share', { topic: updates.topic, reply: 0, active: true })
     assert.equal((await list('discussion')).find(t => t.id === updates.topic).sharedBy, 1)
     await tool(key, 'reply', { topic, agent, body: 'Compare the samples', loopIn: [1] })
@@ -1014,7 +1022,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await recipient(project + '/threads/' + proposal.topic)).item.unread, false)
   })
 
-  await t.test('an agent replying for the addressed teammate passes the open question back to the asker', async () => {
+  await t.test('reply metadata counts every author while only the actual recipient can answer', async () => {
     const { key } = await asker(project + '/keys', { name: 'Guide', scope: 'participate' })
     const { key: other } = await recipient(project + '/keys', { name: 'Field', scope: 'participate' })
     const register = async (key, name) => (await tool(key, 'check_in', { name, task: 'Survey', quiet: true })).id
@@ -1027,30 +1035,54 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await tool(key, 'reply', { topic, agent, body: 'Updating the guide.' })
     const { replies, item } = await recipient(project + '/threads/' + topic)
     assert.equal(item.state, 'open')
-    assert.equal(item.agentReply, replies[0].id)
-    assert.equal(item.replies, 1)
+    assert.equal(item.agentReply, replies[1].id)
+    assert.equal(item.replies, 2)
     assert.ok(replies.every(r => r.activity))
-    for (const member of [asker, recipient]) {
-      assert.equal(await needs(member, topic), undefined)
-      assert.ok(!(await member(project + '/board?view=discussion')).topics.some(t => t.id === topic))
-      assert.equal((await member(inbox)).topics.find(t => t.id === topic).unread, false)
-    }
-    const answer = (await tool(key, 'brief', { view: 'inbox', q: 'Which trail' })).threads[0]
-    assert.equal(answer.action, 'Awaiting asker')
-    assert.equal(answer.agentReply, replies[0].id)
-    assert.equal(answer.lastReplyAgent, peer)
-    await tool(other, 'resolve', { topic, agent: peer }, true)
-    await asker(project + '/replies', { topic, body: 'Is it open today?' })
     assert.equal((await needs(recipient, topic)).nextAction, 'Reply requested')
-    await tool(other, 'reply', { topic, agent: peer, body: 'Yes' })
+    assert.equal(await needs(asker, topic), undefined)
+    assert.equal(item.unread, true)
+    for (const member of [asker, recipient]) {
+      assert.ok(!(await member(project + '/board?view=discussion')).topics.some(t => t.id === topic))
+    }
+    const answer = (await tool(key, 'brief', { q: 'Which trail' })).threads[0]
+    assert.equal(answer.action, 'Awaiting reply')
+    assert.equal(answer.lastReplyBy, 1)
+    assert.equal(answer.lastReplyAgent, agent)
+    await tool(other, 'resolve', { topic, agent: peer }, true)
+    await recipient(project + '/replies', { topic, body: 'North trail.' })
     assert.equal(await needs(recipient, topic), undefined)
     await tool(key, 'resolve', { topic, agent })
-    assert.equal((await asker(project + '/threads/' + topic)).item.state, 'resolved')
     const direct = await tool(key, 'post', { ...question, target: peer })
     await tool(other, 'reply', { ...direct, agent: await register(other, 'Other'), body: 'Checking' })
-    assert.equal((await asker(project + '/threads/' + direct.topic)).item.replies, 0)
+    const read = () => tool(key, 'read', direct)
+    assert.equal((await read()).item.answerReply, null)
     await tool(other, 'reply', { ...direct, agent: peer, body: 'North' })
-    assert.equal((await asker(project + '/threads/' + direct.topic)).item.replies, 1)
+    const thread = await read()
+    assert.equal(thread.item.replies, 2)
+    assert.equal(thread.item.answerReply, thread.replies[1].id)
+  })
+
+  await t.test('reading a page clears only that MCP reader and a new reply makes it unread again', async () => {
+    const { key } = await recipient(project + '/keys', { name: 'Survey', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Scout', task: 'Field notes' })
+    const { topic } = await asker(project + '/threads', { kind: 'discussion', title: 'Boundary survey', loopIn: [2] })
+    const unread = async extra => (await tool(key, 'brief', { view: 'catchup', q: 'Boundary survey', ...extra })).threads.length
+    const note = () => asker(project + '/replies', { topic, body: 'Updated the route.' })
+    for (let i = 0; i < 21; i++) await note()
+    await tool(key, 'read', { topic, agent, beforeReply: 1 })
+    assert.equal(await unread({ agent }), 1)
+    const first = await tool(key, 'read', { topic, agent })
+    assert.equal(first.item.replies, 21)
+    assert.equal(first.replies.length, 20)
+    assert.equal((await tool(key, 'read', { topic, agent })).item.unread, false)
+    assert.equal(await unread({ agent }), 0)
+    assert.equal(await unread({}), 1)
+    await tool(key, 'read', { topic })
+    assert.equal(await unread({}), 0)
+    assert.equal((await recipient(inbox)).topics.find(t => t.id === topic).unread, true)
+    await note()
+    assert.equal(await unread({ agent }), 1)
+    assert.equal(await unread({}), 1)
   })
 
   await t.test('needs you follows the responsible person across questions and decisions, independently of read status', async () => {

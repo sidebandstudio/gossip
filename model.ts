@@ -4,10 +4,11 @@ export type Person = { id: number; name: string }
 export type Agent = Person & {
   member: number
   task: string
-  status: 'working' | 'blocked' | 'done'
+  status: 'working' | 'blocked' | 'done' | 'idle'
   seen: number
   blockedOnRoadmap?: boolean
 }
+export const idleAfter = 3 * 60 * 60 * 1000
 export function needsHelp(agent: Agent, member: number) {
   return agent.member === member && agent.status === 'blocked' && !agent.blockedOnRoadmap && Date.now() - agent.seen < 86400000
 }
@@ -80,6 +81,7 @@ export type Topic = Author & {
   match?: Reply
   lastReplyBy: number | null
   lastReplyAgent?: number | null
+  answerReply?: number | null
   nextAction?: string
   actionAgent?: number
   actionMember?: number
@@ -168,8 +170,5 @@ export type Guide = { reads?: GuideRead[]; body: string; version: number; histor
 export function questionAction(item: Topic) {
   if (item.kind !== 'question' || item.state !== 'open') return
   if (item.nextAction) return item.nextAction
-  if (item.lastReplyBy && (item.lastReplyBy !== item.member || item.target && item.target === item.lastReplyAgent)) {
-    if (!item.recipient || item.lastReplyBy === item.recipient) return 'Awaiting asker'
-  }
-  return 'Awaiting reply'
+  return item.answerReply ? 'Awaiting asker' : 'Awaiting reply'
 }

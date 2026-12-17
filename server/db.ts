@@ -84,6 +84,10 @@ db.exec(`
     topic INTEGER REFERENCES topics, member INTEGER REFERENCES members, updated INTEGER, reply INTEGER, following INTEGER DEFAULT 0,
     PRIMARY KEY(topic,member)
   );
+  CREATE TABLE IF NOT EXISTS mcp_reads (
+    topic INTEGER REFERENCES topics, key INTEGER REFERENCES keys ON DELETE CASCADE, agent INTEGER NOT NULL,
+    updated INTEGER NOT NULL, reply INTEGER NOT NULL, PRIMARY KEY(topic,key,agent)
+  );
   CREATE TABLE IF NOT EXISTS discussion_shares (
     topic INTEGER REFERENCES topics, reply INTEGER NOT NULL, member INTEGER NOT NULL REFERENCES members,
     created INTEGER NOT NULL, PRIMARY KEY(topic,reply)

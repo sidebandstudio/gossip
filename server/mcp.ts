@@ -48,8 +48,8 @@ export async function mcp(req: Request, res: Response) {
   })
 
   const available = (plan: Plan) => ({ ...plan, canClaim: scope !== 'read' && plan.owner === member && plan.stage === 'ready' })
-  function discussion(topic: number, beforeReply?: number) {
-    const thread = read(project, topic, member, { beforeReply })
+  function discussion(topic: number, beforeReply?: number, client = reader()) {
+    const thread = read(project, topic, member, { beforeReply }, client)
     const mocks = thread.mocks?.map(m => ({ ...m, url: origin.origin + mockPath(project, topic, m.id) }))
     return { ...thread, mocks }
   }
@@ -66,13 +66,18 @@ export async function mcp(req: Request, res: Response) {
       WHERE e.topic=? AND e.version<? ORDER BY e.version DESC LIMIT 20`).all(topic, beforeVersion ?? Number.MAX_SAFE_INTEGER)
     return result({ feature: available(plan), matches, overlaps, history, discussion: discussion(topic) })
   })
+  function reader(agent?: number) {
+    if (agent) identify(key, agent)
+    return { client: key, reader: agent ?? 0 }
+  }
   server.registerTool('brief', {
     description: 'Compact project context and current work. Use view needs for questions, reviews and blockers, catchup for unread inbox changes without marking them read, discussion for conversations, activity for agent and workflow updates, inbox for followed threads and direct activity, or workflows for request forms and status. Search includes messages and activity. Only people approve. Review replies before resolving.',
-    inputSchema: filters
+    inputSchema: filters.extend({ agent: id.optional().describe('Use this agent’s read history instead of the shared key.') })
   }, query => {
-    const rows = topics(project, member, query, 6)
+    const client = reader(query.agent)
+    const rows = topics(project, member, query, 6, client)
     const work = ['all','needs'].includes(query.view) && !query.channel && !query.offset && !query.before
-      ? directory(project).agents.filter(a => (query.view === 'needs' ? needsHelp(a, member) : a.status !== 'done') && query.q.toLowerCase().split(/\s+/)
+      ? directory(project).agents.filter(a => (query.view === 'needs' ? needsHelp(a, member) : a.status !== 'done' && a.status !== 'idle') && query.q.toLowerCase().split(/\s+/)
           .every(word => a.task.toLowerCase().includes(word))).slice(0, 3)
           .map(a => ({ agent: a.id, status: a.status, task: a.task.slice(0, 110) }))
       : []
@@ -84,8 +89,8 @@ export async function mcp(req: Request, res: Response) {
     const threads = rows.map(t => ({
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
-      lastReplyBy: t.lastReplyBy, unread: t.unread, following: t.following,
-      ...(t.agentReply && { agentReply: t.agentReply, lastReplyAgent: t.lastReplyAgent }),
+      lastReplyBy: t.lastReplyBy, lastReplyAgent: t.lastReplyAgent, unread: t.unread, following: t.following,
+      ...(t.agentReply && { agentReply: t.agentReply }),
       ...(t.imageCount && { imageCount: t.imageCount }),
       ...(t.mock && { mock: { ...t.mock, url: origin.origin + mockPath(project, t.id, t.mock.id) } }),
       ...(query.view === 'needs' && t.kind !== 'request' && {
@@ -108,7 +113,7 @@ export async function mcp(req: Request, res: Response) {
       })
     }))
     const guideVersion = db.prepare('SELECT coalesce(max(version),0) AS version FROM revisions WHERE project=? AND topic IS NULL').get(project)?.version
-    const focus = home(project, member, query)
+    const focus = home(project, member, query, client)
     const handoffs = focus.home && roadmap(project, member, { view: 'mine', offset: 0 }, 5)
       .map(available).map(({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }) =>
         ({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }))
@@ -117,16 +122,24 @@ export async function mcp(req: Request, res: Response) {
       ...(query.view === 'catchup' && rows.length === 6 && { nextBefore: rows[5].updated + ':' + rows[5].id }) })
   })
   server.registerTool('read', {
-    description: 'Read the latest replies, mock review links and screenshot IDs. Use screenshot only when the image is relevant. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
-    inputSchema: { topic: id, beforeReply: id.optional(), q: z.string().trim().max(160).default(''), offset: z.number().int().nonnegative().default(0) }
-  }, ({ topic, beforeReply, q, offset }) => {
-    const thread = discussion(topic, beforeReply)
+    description: 'Read the latest replies, mock review links and screenshot IDs. The latest page clears unread for this key or the specified agent, never for its human. Use screenshot only when the image is relevant. Pass nextBeforeReply as beforeReply for older replies. For documents, q finds an exact phrase or heading. Use nextOffset for more text or the next match.',
+    inputSchema: { topic: id, agent: id.optional(), beforeReply: id.optional(), q: z.string().trim().max(160).default(''), offset: z.number().int().nonnegative().default(0) }
+  }, ({ topic, agent, beforeReply, q, offset }) => {
+    const client = reader(agent)
+    const thread = discussion(topic, beforeReply, client)
     const { item } = thread
+    const page = item.kind === 'document' ? excerpt(item.body, q, offset) : undefined
+    if (item.kind === 'document' && !page) return result({ topic, found: false })
+    if (!beforeReply && !offset && !q) {
+      db.prepare(`INSERT INTO mcp_reads(topic,key,agent,updated,reply) VALUES (?,?,?,?,?)
+        ON CONFLICT(topic,key,agent) DO UPDATE SET updated=excluded.updated,reply=excluded.reply
+        WHERE updated!=excluded.updated OR reply!=excluded.reply`)
+        .run(topic, key, client.reader, item.updated, thread.replies.at(-1)?.id ?? 0)
+      item.unread = false
+    }
     if (item.kind === 'request') return result({ ...thread, request: requestDetail(project, topic) })
     if (item.kind === 'work' || item.onRoadmap) return result({ ...thread, work: itemDetail(project, topic, member) })
-    if (item.kind !== 'document') return result(thread)
-    const page = excerpt(item.body, q, offset)
-    if (!page) return result({ topic, found: false })
+    if (!page) return result(thread)
     return result({ ...thread, item: { ...item, body: page.body }, offset: page.offset, nextOffset: page.nextOffset })
   })
 
@@ -189,8 +202,8 @@ export async function mcp(req: Request, res: Response) {
       return result({ ...available(saved), overlaps: itemDetail(project, topic, member).overlaps })
     })
     server.registerTool('check_in', {
-      description: 'Reuse the returned agent ID. If lost, resume=true recovers a unique active name on this key or registers it. Blockers and completions follow project reporting settings. Set quiet to update activity only.',
-      inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name, task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
+      description: 'Reuse the returned agent ID. Pass it with task to update the task without renaming the agent. If lost, resume=true recovers a unique active name on this key or registers it. Blockers and completions follow project reporting settings. Set quiet to update activity only.',
+      inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name: name.optional(), task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
     }, input => result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) }))
 
     server.registerTool('post', {
