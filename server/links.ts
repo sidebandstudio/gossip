@@ -66,7 +66,7 @@ export function agentMessage(project: number, body: string, decision?: number, t
     const people = new Set(db.prepare('SELECT name FROM members').all().flatMap(m => String(m.name).toLowerCase().split(/\s+/)))
     if (!claims.some(([, who]) => people.has(who.toLowerCase()) || /^(we|they|team|leadership)$/i.test(who) || role.test(who))) return body
   }
-  const recorded = db.prepare("SELECT 1 FROM topics WHERE project=? AND id=? AND kind='proposal' AND decidedBy IS NOT NULL")
+  const recorded = db.prepare("SELECT 1 FROM topics WHERE project=? AND id=? AND (kind='proposal' OR decisionReply IS NOT NULL) AND decidedBy IS NOT NULL")
   if (decision ? !recorded.get(project, decision) : !Array.from(references(project, body)).some(id => recorded.get(project, id))) {
     throw new Problem('Link the recorded human decision in this project or pass its topic ID as decision.')
   }

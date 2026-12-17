@@ -5,7 +5,7 @@ import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
 import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
-import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, topics, unreadInbox } from './board.ts'
+import { channel, decide, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, splitTopic, topics, unreadInbox } from './board.ts'
 import { screenshot } from './screenshots.ts'
 import { mockSource, player, playerPolicy } from './mocks.ts'
 import { mockUploads } from './mock-uploads.ts'
@@ -165,7 +165,12 @@ api.get('/threads/:topic', (req, res) => {
   const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
   const work = thread.item.onRoadmap ? { ...itemDetail(res.locals.project, topic, res.locals.member), areas: areas(res.locals.project) } : undefined
   const bookmarks = db.prepare('SELECT reply,remindAt FROM bookmarks WHERE topic=? AND member=?').all(topic, res.locals.member)
-  res.json({ ...thread, request, work, bookmarks, previews: previews(res.locals.project, [topic], true),
+  const { reply, screenshot, mock } = req.query
+  const table = reply ? 'replies' : screenshot ? 'screenshots' : 'mocks'
+  const linked = reply ?? screenshot ?? mock
+  const moved = linked && db.prepare(`SELECT t.id,t.title FROM ${table} r JOIN topics t ON t.id=r.topic
+    WHERE r.id=? AND t.project=? AND t.id!=?`).get(id.parse(Number(linked)), res.locals.project, topic)
+  res.json({ ...thread, moved, request, work, bookmarks, previews: previews(res.locals.project, [topic], true),
     reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
 })
 api.post('/saved', (req, res) => {
@@ -205,6 +210,9 @@ api.get('/mock-player', (_req, res) => {
     .type('html').send(player)
 })
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, webPost.parse(req.body))))
+api.post('/threads/:topic/split', (req, res) => {
+  res.json(splitTopic(res.locals.project, res.locals.member, id.parse(Number(req.params.topic)), req.body))
+})
 api.post('/replies', (req, res) => res.json(respond(res.locals.project, res.locals.author, webReply.parse(req.body))))
 api.post('/share', (req, res) => {
   const { project, member } = res.locals
@@ -264,7 +272,7 @@ api.post('/dismiss', (req, res) => {
 })
 api.post('/answers', (req, res) => {
   const { topic, body } = z.object({ topic: id, body: z.string().trim().min(1).max(8000) }).parse(req.body)
-  res.json(respond(res.locals.project, res.locals.author, { topic, body, answer: true }))
+  res.json(respond(res.locals.project, res.locals.author, { topic, body, choice: true }))
 })
 api.post('/decide', (req, res) => {
   const state = z.enum(['accepted', 'rejected', 'superseded', 'resolved']).parse(req.body.state)

@@ -22,7 +22,7 @@ export const post = z.object({
 export const reply = z.object({ topic: id, body: message, loopIn })
 export const webPost = post.extend({ images, mock: mockFile.optional() })
 type Publication = z.infer<typeof webPost> & { report?: Topic['report'] }
-export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin, mock: mockFile.optional() })
+export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin, answer: z.boolean().optional(), mock: mockFile.optional() })
   .refine(r => !!r.body || (!r.pin && (!!r.images?.length || !!r.mock)), 'Write a reply or attach a screenshot or mock. Pins need a comment.')
 export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
@@ -123,12 +123,14 @@ const actionAgent = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.membe
 const actionMember = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.member=:member THEN turn.member ELSE t.member END`
 const work = 'LEFT JOIN work_items w ON w.topic=t.id LEFT JOIN handoffs h ON h.topic=t.id'
 const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient, ${nextAction} AS nextAction,
-  t.target, t.created, t.decidedBy, (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices,
+  t.target, t.created, t.decidedBy, t.decidedAt, t.decisionReply,
+  (SELECT substr(body,1,240) FROM replies WHERE id=t.decisionReply) AS decisionText,
+  (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices,
   (SELECT report FROM activity_reports WHERE topic=t.id) AS report,
   (SELECT member FROM discussion_shares WHERE topic=t.id AND reply=0) AS sharedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   tail.member AS lastReplyBy, tail.agent AS lastReplyAgent, seen.following,
-  CASE WHEN ${answered} THEN turn.id END AS answerReply,
+  coalesce(t.decisionReply,CASE WHEN ${answered} THEN turn.id END) AS answerReply,
   CASE WHEN tail.agent IS NOT NULL AND t.kind='question' AND tail.agent IS NOT t.target THEN tail.id END AS agentReply,
   (SELECT count(*) FROM replies WHERE topic=t.id) AS replies`
 
@@ -136,7 +138,7 @@ const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient
 // Select IDs from the view, since directly left joining it materializes every project's history.
 const activity = `LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member=:member
   LEFT JOIN replies tail ON tail.id=(SELECT max(id) FROM replies WHERE topic=t.id)
-  LEFT JOIN replies turn ON turn.id=(SELECT id FROM replies r WHERE t.kind='question' AND r.topic=t.id AND NOT r.automatic
+  LEFT JOIN replies turn ON turn.id=(SELECT id FROM replies r WHERE t.kind='question' AND r.topic=t.id AND NOT r.automatic AND NOT r.commentOnly
     AND (r.agent=t.target OR (r.agent IS NULL AND (r.member=t.member OR (t.target IS NULL AND (t.recipient IS NULL OR r.member=t.recipient)))))
     ORDER BY r.id DESC LIMIT 1)
   LEFT JOIN inbox_copies cc ON cc.topic=t.id AND cc.member=:member AND cc.dismissed=0
@@ -151,7 +153,8 @@ const activity = `LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member
     AND (member IS NOT NULL OR state!='running') ORDER BY id DESC LIMIT 1)
   LEFT JOIN revisions doc ON doc.rowid=(SELECT rowid FROM revisions WHERE t.kind='document'
     AND project=t.project AND topic=t.id ORDER BY version DESC LIMIT 1)`
-const inbox = `(seen.following=1 OR (t.kind='proposal' AND t.state='open' AND t.recipient=:member) OR (t.kind='question' AND t.state='open' AND
+const inbox = `(seen.following=1 OR (t.decisionReply IS NOT NULL AND t.member=:member)
+  OR (t.kind='proposal' AND t.state='open' AND t.recipient=:member) OR (t.kind='question' AND t.state='open' AND
   (t.recipient=:member OR (t.member=:member AND (last.member!=t.member OR last.agent=t.target)))) OR cc.topic IS NOT NULL)`
 const changed = `max(t.created,coalesce(last.created,0),coalesce(shared.created,0),coalesce(step.created,0),
   coalesce(doc.created,0),coalesce(t.decidedAt,0))`
@@ -198,8 +201,9 @@ export function home(project: number, member: number, query: z.infer<typeof filt
     FROM topics t JOIN work_state w ON w.topic=t.id ${activity}
     WHERE t.project=? AND w.owner=:member AND w.status IN ('planned','active') AND w.blocker IS NULL
     ORDER BY t.updated DESC,t.id DESC LIMIT 3`).all({ member, ...reader }, project)
-  const decisions = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread,'Accepted' AS action
-    FROM topics t ${activity} WHERE t.project=? AND t.kind='proposal' AND t.state='accepted'
+  const decisions = db.prepare(`SELECT t.id AS topic,t.title, ${unread} AS unread,
+    CASE WHEN t.decisionReply IS NOT NULL THEN 'Decided' ELSE 'Accepted' END AS action
+    FROM topics t ${activity} WHERE t.project=? AND ((t.kind='proposal' AND t.state='accepted') OR t.decisionReply IS NOT NULL)
     ORDER BY t.decidedAt DESC,t.id DESC LIMIT 2`).all({ member, ...reader }, project)
   const home = [...needs, ...requests, ...assigned, ...decisions].map(({ topic, title, nextAction, action, reason, actionAgent, actionMember, onRoadmap, unread }) =>
     ({ topic, title, action: nextAction ?? action, ...(reason && { reason }), ...(actionAgent ? { actionAgent } : actionMember && { actionMember }),
@@ -254,7 +258,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   if (query.view === 'inbox' || catching) where.push(inbox)
   if (catching) where.push(unread)
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
-  if (query.view === 'decisions' || query.view === 'pending') where.push("t.kind='proposal'")
+  if (query.view === 'decisions') where.push("(t.kind='proposal' OR t.decisionReply IS NOT NULL)")
+  if (query.view === 'pending') where.push("t.kind='proposal'")
   if (query.view === 'pending' || query.view === 'open') where.push("t.state='open'")
   const words = Object.fromEntries(query.q.split(/\s+/).filter(Boolean).slice(0, 8).map((word, i) => ['term' + i, word]))
   const terms = Object.keys(words).map(key => 'lower(:' + key + ')')
@@ -450,10 +455,10 @@ export function publish(project: number, author: Author, input: Publication) {
   return kind === 'document' ? { topic, version: 1 } : saved
 }
 
-export function respond(project: number, author: Author, input: z.infer<typeof webReply> & { answer?: boolean }) {
+export function respond(project: number, author: Author, input: z.infer<typeof webReply> & { choice?: boolean }) {
   const now = Date.now()
   const { edited: item, reply, mock } = transaction(() => {
-    if (input.answer) {
+    if (input.choice) {
       const card = db.prepare(`SELECT t.kind, (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices
         FROM topics t ${activity} WHERE t.project=? AND t.id=? AND ${direct}`).get({ member: author.member }, project, input.topic)
       if (!card || author.agent) throw new Problem('This item no longer needs your answer. Refresh to see the latest.', 409)
@@ -466,19 +471,26 @@ export function respond(project: number, author: Author, input: z.infer<typeof w
       }
     }
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
-      RETURNING kind, state, member, agent, channel`).get(now, input.topic, project)
+      RETURNING kind, state, member, agent, channel, recipient, target`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
     if (author.agent && edited.kind === 'question' &&
       /^(?:(?:pr|issue)(?: #?\d+)? (?:opened|merged|started)|(?:opened|merged|started) (?:pr|issue|#\d+)|files claimed)\b/i.test(input.body)) {
       throw new Problem('Use report_event for progress. Keep question replies for answers and follow-ups.')
     }
-    const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
-      .run(input.topic, author.member, author.agent, input.body, now)
-    attach(input.topic, input.images, Number(result.lastInsertRowid), input.pin)
-    const mock = input.mock && attachMock(input.topic, input.mock, Number(result.lastInsertRowid))
-    indexLinks(project, input.topic, input.body, Number(result.lastInsertRowid))
-    copyToInbox(input.topic, input.loopIn, Number(result.lastInsertRowid))
-    return { edited, reply: Number(result.lastInsertRowid), mock }
+    const recipient = edited.kind === 'question' && edited.state === 'open' && !author.agent && !edited.target &&
+      edited.recipient === author.member && (edited.member !== author.member || !!edited.agent)
+    const answer = recipient && input.answer !== false && !!input.body && !input.pin
+    if (input.answer && !answer) throw new Problem('Only the requested person can answer an open question with text.', 409)
+    const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created,commentOnly) VALUES (?,?,?,?,?,?)')
+      .run(input.topic, author.member, author.agent, input.body, now, Number(recipient && !answer))
+    const reply = Number(result.lastInsertRowid)
+    if (answer) db.prepare("UPDATE topics SET state='resolved',decidedBy=?,decidedAt=?,decisionReply=? WHERE id=?")
+      .run(author.member, now, reply, input.topic)
+    attach(input.topic, input.images, reply, input.pin)
+    const mock = input.mock && attachMock(input.topic, input.mock, reply)
+    indexLinks(project, input.topic, input.body, reply)
+    copyToInbox(input.topic, input.loopIn, reply)
+    return { edited, reply, mock }
   })
   events.emit('change', project)
   events.emit('channel', project, item.channel, author.member, input.topic, reply)
@@ -487,6 +499,38 @@ export function respond(project: number, author: Author, input: z.infer<typeof w
     events.emit('question', project, Number(item.member), input.topic)
   }
   return { topic: input.topic, ...(mock && { mock }) }
+}
+
+const split = z.object({ title: post.shape.title, replies: z.array(id).min(1).max(200) })
+export function splitTopic(project: number, member: number, source: number, body: unknown) {
+  const { title, replies } = split.parse(body)
+  const selected = JSON.stringify(replies)
+  const topic = transaction(() => {
+    const item = db.prepare(`SELECT channel,decisionReply FROM topics WHERE project=? AND id=?
+      AND kind IN ('discussion','question','proposal','update') AND NOT EXISTS (SELECT 1 FROM handoffs WHERE topic=topics.id)`)
+      .get(project, source)
+    if (!item) throw new Problem('Choose a conversation in this project.', 404)
+    const rows = db.prepare(`SELECT id FROM thread_replies WHERE topic=? AND id IN (SELECT value FROM json_each(?))
+      AND NOT automatic AND action IS NULL AND id IS NOT ?`).all(source, selected, item.decisionReply)
+    if (rows.length !== replies.length) throw new Problem('Choose distinct replies still in this topic. Recorded answers stay in place.', 409)
+    const separate = db.prepare(`SELECT 1 FROM screenshot_pins p JOIN screenshots s ON s.id=p.image WHERE s.topic=?
+      AND (p.reply IN (SELECT value FROM json_each(:ids))) != (coalesce(s.reply,0) IN (SELECT value FROM json_each(:ids)))`)
+      .get({ ids: selected }, source)
+    if (separate) throw new Problem('Keep a screenshot and all its pinned replies together.', 409)
+    const { topic: next } = insertTopic(project, { member, agent: null }, { channel: String(item.channel), kind: 'discussion', title, body: '' })
+    // Reply IDs and authors stay intact. Move the denormalized topic on each attachment with them.
+    const moved = 'reply IN (SELECT value FROM json_each(?))'
+    for (const table of ['screenshots','mocks','reactions','bookmarks','discussion_shares','inbox_copies']) {
+      db.prepare(`UPDATE ${table} SET topic=? WHERE topic=? AND ${moved}`).run(next, source, selected)
+    }
+    db.prepare(`UPDATE topic_links SET source=? WHERE source=? AND ${moved}`).run(next, source, selected)
+    db.prepare('UPDATE replies SET topic=? WHERE topic=? AND id IN (SELECT value FROM json_each(?))').run(next, source, selected)
+    db.prepare('INSERT INTO topic_links(source,reply,target) VALUES (?,0,?),(?,0,?)').run(source, next, next, source)
+    db.prepare('UPDATE topics SET updated=max(updated+1,?) WHERE id=?').run(Date.now(), source)
+    return next
+  })
+  events.emit('change', project)
+  return { topic }
 }
 
 export function decide(project: number, author: Author, topic: number, state: Topic['state']) {

@@ -198,7 +198,7 @@ article > .event .post p { margin-block: 5px }
 .pager { padding-top: 15px }
 aside { background: var(--panel); border-left: 1px solid var(--line); padding: 22px 16px }
 .shell.split { grid-template-columns: 232px minmax(0,1fr) clamp(350px,34vw,600px) }
-.thread { padding: 0 20px 22px }
+.thread { padding: 0 20px }
 .thread h1 { font-size: 21px }
 .thread .back { z-index: 1; position: sticky; top: 0; padding: 15px 0; width: 100%; background: var(--panel); margin-bottom: 10px }
 .thread article { padding-top: 0 }
@@ -779,3 +779,19 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
   .activity-days summary span small { display: block; margin: 2px 0 0 }
   .activity-days .row { margin-inline: 9px }
 }
+
+.answer-record { margin: 10px 0; padding: 10px 13px; border-left: 2px solid #86d8ab; background: #86d8ab0c; border-radius: 0 8px 8px 0; overflow-wrap: anywhere }
+.answer-record small, .split-replies b { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-weight: 550 }
+.answer-record small { color: #95dcb6 }
+.answer-record strong { display: block; margin-top: 5px; font-size: 15px; font-weight: 580; color: var(--text) }
+.answer-record svg { width: 15px; height: 15px }
+.answer-record a { color: #89cafa; font-size: 13px }
+.row .answer-record { width: 100%; margin: 4px 0 }
+.answer-toggle { grid-column: 1 / -1; font-size: 13px; cursor: pointer; min-height: 32px }
+.split-replies > div { max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain }
+.split-replies > div label { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; padding: 10px 5px; cursor: pointer; line-height: 1.5 }
+.split-replies label:has(:checked) { background: var(--hover) }
+.split-replies b { font-size: 13px; color: var(--text) }
+.split-replies [data-agent] b { color: #9ccfff; font-size: 12px }
+.split-replies .avatar { width: 20px; height: 20px; font-size: 11px }
+.split-replies label > span > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 430 }

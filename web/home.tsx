@@ -203,7 +203,7 @@ export function Attention({ board, member, selected, all, first, open, feature, 
     {!all && !!updates.length && <details className="focus-list highlights">
       <summary>Your work & decisions <small>{updates.length}</small></summary>
       {updates.map(row => {
-        const Icon = row.onRoadmap ? MapIcon : row.action === 'Accepted' ? Lightbulb : row.action.startsWith('Assigned') ? SquareKanban : Workflow
+        const Icon = row.onRoadmap ? MapIcon : ['Accepted', 'Decided'].includes(row.action) ? Lightbulb : row.action.startsWith('Assigned') ? SquareKanban : Workflow
         return <button key={row.topic} onClick={() => row.onRoadmap ? feature(row.topic) : open(row.topic)} aria-current={selected === row.topic || undefined}>
           <Icon/><span>{row.title}</span>
           <small>{row.unread && <i aria-label="Unread" role="img"/>}{row.action}</small>

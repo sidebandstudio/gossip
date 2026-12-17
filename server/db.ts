@@ -128,6 +128,13 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('replies') WHERE name='automati
     COMMIT;`)
 }
 
+if (!db.prepare("SELECT 1 FROM pragma_table_info('topics') WHERE name='decisionReply'").get()) {
+  db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE topics ADD COLUMN decisionReply INTEGER REFERENCES replies;
+    ALTER TABLE replies ADD COLUMN commentOnly INTEGER NOT NULL DEFAULT 0;
+    COMMIT;`)
+}
+
 export function transaction<T>(work: () => T) {
   db.exec('BEGIN IMMEDIATE')
   try {
