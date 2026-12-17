@@ -21,7 +21,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
   const stale = live && live.version > version && !busy
   const online = live?.runner?.online
   const fields = current.fields.map((f, i) => ({ ...f, i })).filter(f => f.type === 'choice' || f.type === 'checkbox')
-  const { members, when } = rule
+  const { members, agents, when } = rule
   const condition = when && current.fields[when.field]
   const dirty = !!saved && JSON.stringify(saved) !== JSON.stringify(rule)
   const missingKey = !!error && !saved && live?.runner
@@ -47,7 +47,8 @@ export function RunnerSettings({ base, board, item, refresh }: {
   async function configure(action: 'connect' | 'disconnect' | 'rule') {
     if (busy || stale) return
     if (action === 'disconnect' && !confirm('Revoke this key? Queued requests will return to review. Check jobs already in progress on the runner before recording their results here.')) return
-    if (action === 'rule' && members.length && !confirm('Allow these people to start matching jobs without your review? Runs may use paid services.')) return
+    if (action === 'rule' && members.length && !confirm('Allow selected people' + (agents ? ' and their agents' : '') +
+      ' to start matching jobs without your review? Runs may use paid services.')) return
     setBusy(true)
     setError('')
     setMessage('')
@@ -121,29 +122,35 @@ export function RunnerSettings({ base, board, item, refresh }: {
       </button> : <fieldset disabled={busy}>
         <div>
           <h3>Who can skip review?</h3>
-          <p>{members.length ? 'Only selected people can send work directly to this runner.' : 'You review every request before it can run.'}</p>
+          <p>{members.length ? 'Choose who can send matching requests directly to the runner.' : 'You review every request before it can run.'}</p>
         </div>
         <div className="runner-members">
           {board.members.map(m => <label className="inline" key={m.id}>
             <input type="checkbox" checked={members.includes(m.id)} onChange={e => {
               const next = e.target.checked ? [...members, m.id] : members.filter(id => id !== m.id)
-              setRule({ members: next, when: next.length ? when : undefined })
+              setRule(next.length ? { ...rule, members: next } : { members: [] })
               setMessage('')
             }}/>
             {m.name}{m.id === item.owner && ' (you)'}
           </label>)}
         </div>
         {!!members.length && <>
+          <label className="flow-check">
+            <input type="checkbox" checked={!!agents} onChange={e => setRule({ ...rule, agents: e.target.checked || undefined })}/>
+            <span>Include their agents
+              <small>Agents with write access can start matching jobs for the selected people. Otherwise you review each agent request.</small>
+            </span>
+          </label>
           {fields.length ? <div className="flow-grid">
             <label>Skip review when<select value={when?.field ?? ''} onChange={e => {
               const field = Number(e.target.value)
               const f = current.fields[field]
-              setRule({ members, when: e.target.value ? { field, value: f.type === 'checkbox' ? true : f.choices[0] } : undefined })
+              setRule({ ...rule, when: e.target.value ? { field, value: f.type === 'checkbox' ? true : f.choices[0] } : undefined })
             }}>
               <option value="">Any valid request</option>
               {fields.map(f => <option key={f.i} value={f.i}>{f.label}</option>)}
             </select></label>
-            {condition && <label>Equals<select value={String(when.value)} onChange={e => setRule({ members,
+            {condition && <label>Equals<select value={String(when.value)} onChange={e => setRule({ ...rule,
               when: { field: when.field, value: condition.type === 'checkbox' ? e.target.value === 'true' : e.target.value }
             })}>
               {condition.type === 'checkbox' ? <>

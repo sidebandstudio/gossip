@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, CircleDot, FileText, GitPullRequest, Globe, MessageCircle, SquareKanban } from 'lucide-react'
 import type { Root, Element as HtmlElement } from 'hast'
-import type { LinkPreviews } from '../model.ts'
+import { mockAnchor, type LinkPreviews } from '../model.ts'
 import Markdown, { type Components } from 'react-markdown'
 import { unified } from 'unified'
 import parse from 'remark-parse'
@@ -45,10 +45,14 @@ function standaloneLinks() {
   }
 }
 
-const projectLink = /^\/\?project=\d+&(?:topic=\d+(?:#(?:reply|screenshot)-\d+)?|view=workflows&form=\d+)$/
+const projectLink = /^\/\?project=\d+&(?:topic=\d+(#[\w-]+)?|view=workflows&form=\d+)$/
 
 function Link({ node, href, children, previews }: React.ComponentProps<'a'> & { node?: HtmlElement; previews?: LinkPreviews }) {
-  if (!href || !(projectLink.test(href) || /^https?:\/\//i.test(href))) return <span>{children}</span>
+  if (!href) return <span>{children}</span>
+  if (!/^https?:\/\//i.test(href)) {
+    const link = href.match(projectLink)
+    if (!link || (link[1] && !/^#(reply|screenshot)-\d+$/.test(link[1]) && !mockAnchor.test(link[1]))) return <span>{children}</span>
+  }
   let url: URL
   try { url = new URL(href, location.origin) } catch { return <span>{children}</span> }
   if (url.username || url.password) return <span>{children}</span>
