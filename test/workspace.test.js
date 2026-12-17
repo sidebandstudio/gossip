@@ -612,17 +612,21 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(authorLabel(team, { member: 1, agent }), 'Alex’s agent · Ink')
     const source = { kind: 'proposal', title: 'Use a larger label' }
     const { topic } = await recipient(project + '/threads', source)
-    const post = { agent, kind: 'update', title: 'Map labels' }
+    const post = { agent, kind: 'update', title: 'Map labels', body: 'FYI, nothing needed' }
+    await tool(key, 'check_in', { agent, name: 'Engineering here', task: 'Map labels' }, true)
     await tool(key, 'post', { ...post, title: 'Product here' }, true)
     await tool(key, 'reply', { agent, topic, body: '**Engineering here.**' }, true)
     await tool(key, 'reply', { agent, topic, body: 'Which proof was approved?' })
-    const relay = { ...post, body: 'Sam approved the larger label.' }
+    const relay = { ...post, body: 'FYI, nothing needed\nSam approved the larger label.' }
     await tool(key, 'post', relay, true)
     await tool(key, 'post', { ...relay, decision: topic }, true)
     const other = await recipient('/projects/2/threads', source)
     await recipient('/projects/2/decide', { ...other, state: 'accepted' })
     await tool(key, 'post', { ...relay, decision: other.topic }, true)
     await recipient(project + '/decide', { topic, state: 'accepted' })
+    await tool(key, 'post', { ...post, body: 'FYI, nothing needed\nAlex chose the larger label.', decision: topic }, true)
+    await tool(key, 'reply', { agent, topic, body: 'The label was approved by Alex.', decision: topic }, true)
+    await tool(key, 'reply', { agent, topic, body: 'Approved by Sam. /?project=1&topic=' + topic })
     const news = await tool(key, 'post', { ...relay, decision: topic })
     const { item } = await tool(key, 'read', news)
     assert.equal(authorLabel(team, (await recipient(project + '/links?q=map%20labels'))[0]), 'Alex’s agent · Ink')
@@ -630,10 +634,42 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await tool(key, 'read', { topic })).backlinks[0].id, news.topic)
   })
 
+  await t.test('agent leads name the recipient and FYIs stay quiet after copying, sharing and following', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Field notes', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Field', task: 'Check proofs', quiet: true })
+    const post = { kind: 'update', title: 'Field copy', agent }
+    const send = (fields, fails = false) => tool(key, 'post', { ...post, ...fields }, fails)
+    for (const body of ['', 'Intro\nFYI, nothing needed', 'Needs Sam:', 'Needs Pat: Check this', 'Needs Sam: Product here.']) {
+      await send({ body }, true)
+    }
+    const ask = 'Needs Sam: Pick a route.\n\nThe shorter one is accessible.'
+    await send({ body: ask, recipient: 1 }, true)
+    const q = await send({ body: ask })
+    assert.equal((await needs(recipient, q.topic)).nextAction, 'Reply requested')
+    assert.equal(await needs(asker, q.topic), undefined)
+    await recipient(project + '/answers', { ...q, body: 'Shorter' })
+    const body = 'FYI, nothing needed\n\nA **quiet** milestone.'
+    await send({ body, kind: 'question', recipient: 2 }, true)
+    const before = (await recipient(inbox)).unreadInbox
+    const note = await send({ body, loopIn: [2] })
+    await recipient(project + '/follow', { ...note, following: true })
+    await asker(project + '/share', { ...note, reply: 0, active: true })
+    const copy = await recipient(inbox)
+    assert.equal(copy.unreadInbox, before)
+    assert.equal(copy.topics.find(t => t.id === note.topic).unread, false)
+    assert.equal((await recipient(project + '/threads/' + note.topic)).item.body, body)
+    const other = await recipient(project + '/keys', { name: 'Brief', scope: 'read' })
+    for (const view of ['needs','home','catchup']) {
+      assert.ok(!(await tool(other.key, 'brief', { view, q: 'Field copy' })).threads.some(t => t.topic === note.topic))
+    }
+    const human = await asker(project + '/threads', { kind: 'update', title: 'New edition', body, loopIn: [2] })
+    assert.equal((await recipient(project + '/threads/' + human.topic)).item.unread, true)
+  })
+
   await t.test('Home only offers my open choices and a click is one human reply', async () => {
     const { key } = await asker(project + '/keys', { name: 'Print', scope: 'participate' })
     const { id: agent } = await tool(key, 'check_in', { name: 'Press', task: 'Proof', quiet: true })
-    const prompt = { kind: 'question', title: 'Which stock?', agent, recipient: 2, options: ['Linen', 'Matte'] }
+    const prompt = { kind: 'question', title: 'Which stock?', body: 'Needs Sam: Which stock?', agent, recipient: 2, options: ['Linen', 'Matte'] }
     await tool(key, 'post', { ...prompt, recommendation: 'Gloss' }, true)
     await tool(key, 'post', { ...prompt, options: ['Linen', ' linen '] }, true)
     const q = await tool(key, 'post', { ...prompt, recommendation: 'Matte' })
@@ -847,7 +883,9 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const html = '<!doctype html><p>Offline map</p>' + ' '.repeat(10 * 1024 * 1024)
     const sha256 = createHash('sha256').update(html).digest('hex')
     const data = { agent, sha256, title: 'Recenter', body: 'Try the compass.', loopIn: [2] }
-    const input = { ...data, channel: 'general' }
+    const input = { ...data, channel: 'general', body: 'Needs Sam: Try the compass.' }
+    await tool(key, 'prepare_mock', { ...data, channel: 'general' }, true)
+    await tool(key, 'prepare_mock', { ...input, body: 'Needs Pat: Try the compass.' }, true)
     await tool(reader.key, 'prepare_mock', input, true)
     await tool(key, 'prepare_mock', { ...input, title: 'Design here' }, true)
     await tool(key, 'prepare_mock', { ...input, topic: 1 }, true)
@@ -866,6 +904,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(thread.item.agent, agent)
     assert.deepEqual(thread.item.loopIn, [2])
     assert.equal(thread.mocks[0].bytes, Buffer.byteLength(html))
+    assert.equal(thread.item.recipient, 2)
     const brief = await tool(reader.key, 'brief', { q: 'recenter' })
     assert.equal(brief.threads[0].mock.url, url)
     const note = { ...data, topic, title: 'New controls' }
@@ -1081,7 +1120,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const { key } = await recipient(project + '/keys', { name: 'Design', scope: 'participate' })
     const { id: agent } = await tool(key, 'check_in', { name: 'Scout', task: 'Check labels', quiet: true })
     const { topic } = await asker(project + '/threads', { channel, kind: 'discussion', title: 'Map labels' })
-    const updates = await tool(key, 'post', { agent, kind: 'update', channel, title: 'Checking contrast' })
+    const updates = await tool(key, 'post', { agent, kind: 'update', channel, title: 'Checking contrast', body: 'FYI, nothing needed' })
     const list = async view => (await asker(project + '/board?channel=' + channel + '&view=' + view)).topics
     const read = () => asker(project + '/threads/' + topic)
     const unread = async () => (await asker(inbox)).topics.find(t => t.id === topic).unread
@@ -1160,7 +1199,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const register = async (key, name) => (await tool(key, 'check_in', { name, task: 'Survey', quiet: true })).id
     const agent = await register(key, 'Guide')
     const peer = await register(other, 'Field')
-    const question = { agent, title: 'Which trail?', kind: 'question' }
+    const question = { agent, title: 'Which trail?', kind: 'question', body: 'Needs Sam: Which trail?' }
     const { topic } = await tool(key, 'post', { ...question, recipient: 2 })
     assert.equal((await needs(recipient, topic)).nextAction, 'Reply requested')
     await tool(other, 'reply', { topic, agent: peer, body: 'Try the lake path.' })
@@ -1242,13 +1281,13 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await asker(inbox)).topics.find(t => t.id === direct.topic).unread, false)
     await tool(key, 'reply', { ...direct, agent, body: 'Uploaded' })
     assert.equal((await needs(recipient, direct.topic)).nextAction, 'Review reply')
-    const approval = await tool(key, 'post', { agent, kind: 'proposal', title: 'Print this proof', loopIn: [2] })
-    assert.equal((await needs(asker, approval.topic)).nextAction, 'Review proposal')
+    const approval = await tool(key, 'post', { agent, kind: 'proposal', title: 'Print this proof', body: 'Needs Sam: Print this proof?', loopIn: [2] })
+    assert.equal(await needs(asker, approval.topic), undefined)
     assert.equal((await needs(recipient, approval.topic)).actionAgent, agent)
     await recipient(project + '/dismiss', approval)
+    assert.equal((await needs(recipient, approval.topic)).nextAction, 'Review proposal')
+    await recipient(project + '/decide', { ...approval, state: 'accepted' })
     assert.equal(await needs(recipient, approval.topic), undefined)
-    await asker(project + '/decide', { ...approval, state: 'accepted' })
-    assert.equal(await needs(asker, approval.topic), undefined)
     assert.deepEqual((await asker('/projects/2/board?view=needs')).topics, [])
   })
 

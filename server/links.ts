@@ -55,20 +55,33 @@ function* references(project: number, body: string) {
 
 export function agentMessage(project: number, body: string, decision?: number, title = '') {
   const text = (title + '\n' + body).normalize('NFKC').replace(/[*_`#]/g, '')
-  const role = /^(?:(as|i['’]m|i am|speaking for) (?:the )?)?(?:product|engineering|design|marketing|support|management|leadership|sales|operations|legal|qa|finance|research|editorial)(?: team| lead)?\b( here\b)?/i
+  const role = /^(?:(as|i['’]m|i am|speaking for) (?:the )?)?(?:product|engineering|design|marketing|support|management|leadership|sales|operations|legal|qa|finance|research|editorial)(?: team| lead)?\b(,? +(?:here|speaking|checking in)\b)?/i
   for (const line of text.split('\n')) {
-    const intro = role.exec(line.trim())
+    const intro = role.exec(line.trim().replace(/^Needs .{1,48}?:\s+/, ''))
     if (intro?.[1] || intro?.[2]) throw new Problem('Speak as your registered agent. Omit role introductions such as “Product here”.')
   }
-  const claims = [...text.matchAll(/([\p{L}'’-]+) +(?:(?:has|just) +)?(?:decided|approved|rejected|chose|signed off|greenlit)\b/giu)]
-  if (!decision && !/^\s*(?:final )?decision\s*[:–—]/im.test(text)) {
-    if (!claims.length) return body
-    const people = new Set(db.prepare('SELECT name FROM members').all().flatMap(m => String(m.name).toLowerCase().split(/\s+/)))
-    if (!claims.some(([, who]) => people.has(who.toLowerCase()) || /^(we|they|team|leadership)$/i.test(who) || role.test(who))) return body
+  const claims = [
+    ...text.matchAll(/([\p{L}\p{N}'’-]+) +(?:(?:has|just) +)?(?:decided|approved|rejected|chose|picked|selected|signed off|greenlit)\b/giu),
+    ...text.matchAll(/\b(?:decision|decided|approved|rejected|chosen|picked|selected|signed off|greenlit) by @?([\p{L}\p{N}'’-]+)/giu)
+  ].map(([, who]) => who.toLowerCase())
+  const people = claims.length ? db.prepare('SELECT id,name FROM members').all().map(m =>
+    ({ id: m.id, name: String(m.name).normalize('NFKC').replace(/[*_`#]/g, '').toLowerCase() })) : []
+  const named = claims.map(who => {
+    const matches = people.filter(m => m.name.split(/\s+/).includes(who))
+    const full = matches.filter(m => text.toLowerCase().includes(m.name))
+    return full.length ? full : matches
+  }).filter(group => group.length)
+  if (!decision && !named.length && !claims.some(who => /^(we|they|team|leadership)$/.test(who) || role.test(who)) &&
+    !/^\s*(?:final )?decision\s*[:–—]/im.test(text)) return body
+  const recorded = db.prepare("SELECT decidedBy FROM topics WHERE project=? AND id=? AND (kind='proposal' OR decisionReply IS NOT NULL) AND decidedBy IS NOT NULL")
+  const deciders = new Set(Array.from(references(project, body), id => recorded.get(project, id)?.decidedBy).filter(Boolean))
+  if (decision) {
+    const row = recorded.get(project, decision)
+    if (!row) throw new Problem('Choose a recorded human decision in this project.')
+    deciders.add(row.decidedBy)
   }
-  const recorded = db.prepare("SELECT 1 FROM topics WHERE project=? AND id=? AND (kind='proposal' OR decisionReply IS NOT NULL) AND decidedBy IS NOT NULL")
-  if (decision ? !recorded.get(project, decision) : !Array.from(references(project, body)).some(id => recorded.get(project, id))) {
-    throw new Problem('Link the recorded human decision in this project or pass its topic ID as decision.')
+  if (!deciders.size || named.some(group => !group.some(m => deciders.has(m.id)))) {
+    throw new Problem('Link the decision made by the named person in this project or pass its topic ID as decision.')
   }
   if (!decision) return body
   const cited = (body.trimEnd() + '\n\n[Decision #' + decision + '](/?project=' + project + '&topic=' + decision + ')').trim()

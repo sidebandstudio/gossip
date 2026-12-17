@@ -13,6 +13,13 @@ export function needsHelp(agent: Agent, member: number) {
   return agent.member === member && agent.status === 'blocked' && !agent.blockedOnRoadmap && Date.now() - agent.seen < 86400000
 }
 export type Author = { member: number; agent: number | null }
+export const fyi = 'FYI, nothing needed'
+export function agentLead(body: string) {
+  const line = body.split(/\r?\n/, 1)[0].trimEnd()
+  if (line === fyi) return { line, person: null, ask: null }
+  const match = /^Needs ([^\r\n]{1,48}?): (\S.*)$/.exec(line)
+  if (match) return { line, person: match[1], ask: match[2] }
+}
 export function authorLabel(team: { members: Person[]; agents: Person[] }, author: { member: number | null; agent?: number | null }) {
   const person = team.members.find(m => m.id === author.member)?.name ?? 'Member'
   if (!author.agent) return person

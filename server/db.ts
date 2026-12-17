@@ -135,6 +135,10 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('topics') WHERE name='decisionR
     COMMIT;`)
 }
 
+if (!db.prepare("SELECT 1 FROM pragma_table_info('topics') WHERE name='fyi'").get()) {
+  db.exec('ALTER TABLE topics ADD COLUMN fyi INTEGER NOT NULL DEFAULT 0')
+}
+
 export function transaction<T>(work: () => T) {
   db.exec('BEGIN IMMEDIATE')
   try {
