@@ -1,13 +1,13 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, MessageCircle, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
-import { idleAfter, mockAnchor, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
+import { digestSize, idleAfter, mockAnchor, type Digest, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
 import { tabDrafts } from './draft.ts'
 import { Switcher, type Shortcut } from './switcher.tsx'
 import { Saved, useReminders } from './saved.tsx'
 import { AlertSettings, useAlert } from './alerts.tsx'
-import { Activity, Attention, CatchUp, NeedsYou } from './home.tsx'
+import { Activity, Attention, CatchUp, DailyDigest, NeedsYou } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
@@ -26,6 +26,7 @@ const views = {
   home: { label: 'Home', Icon: House },
   all: { label: 'Discussion', Icon: MessageCircle },
   activity: { label: 'Activity', Icon: History },
+  digest: { label: 'Daily digest', Icon: BookOpen },
   'whats-new': { label: 'What’s new', Icon: History },
   board: { label: 'Board', Icon: SquareKanban },
   roadmap: { label: 'Roadmap', Icon: MapIcon },
@@ -94,7 +95,11 @@ function Workspace({ account }: { account: Account }) {
   useReminders(board, refresh)
   useEffect(() => {
     if (!board) return
-    const next = Math.min(...board.agents.filter(a => a.status === 'working').map(a => a.seen + idleAfter))
+    let next = Math.min(...board.agents.filter(a => a.status === 'working').map(a => a.seen + idleAfter))
+    if (board.digest) {
+      const expiring = [...board.digest.merged, ...board.digest.blocked.filter(r => !r.topic)]
+      next = Math.min(next, new Date(board.asOf).setHours(24, 0, 0, 0), ...expiring.map(row => row.created + 86400000))
+    }
     if (!Number.isFinite(next)) return
     const timer = setTimeout(refresh, Math.max(1000, next - board.asOf))
     return () => clearTimeout(timer)
@@ -138,6 +143,7 @@ function Workspace({ account }: { account: Account }) {
   const [search, setSearch] = useState('')
   const [resultQuery, setResultQuery] = useState('')
   const [pages, setPages] = useState<string[]>([])
+  const [digestPages, setDigestPages] = useState<Partial<Record<keyof Digest, number>>>({})
   const before = pages.at(-1)
   const [collapsed, setCollapsed] = useState(preferences.has('collapsed'))
   const [menu, setMenu] = useState(false)
@@ -232,7 +238,8 @@ function Workspace({ account }: { account: Account }) {
   useEffect(() => {
     if (expired) return
     let active = true
-    const params = new URLSearchParams({ view: feed === 'home' && search ? 'all' : feed, q: search })
+    const params = new URLSearchParams({ view: (feed === 'home' || feed === 'digest') && search ? 'all' : feed, q: search })
+    if (feed === 'digest' && !search) for (const [section, offset] of Object.entries(digestPages)) params.set(section, String(offset))
     if (channel && !messages) params.set('layout', 'posters')
     if (before) params.set('before', before)
     if (feed === 'workflows') params.set('requests', requestFilter)
@@ -242,6 +249,12 @@ function Workspace({ account }: { account: Account }) {
       setLoadError('')
       request<Board>(base + '/board?' + params).then(data => {
         if (active) {
+          if (data.digest) {
+            for (const [key, rows] of Object.entries(data.digest)) {
+              const start = digestPages[key as keyof Digest]
+              if (start && !rows.length) return setDigestPages({ ...digestPages, [key]: Math.max(0, start - digestSize) })
+            }
+          }
           setBoard(data)
           setResultQuery(search)
         }
@@ -252,7 +265,7 @@ function Workspace({ account }: { account: Account }) {
       })
     }, search ? 180 : 0)
     return () => { active = false; clearTimeout(timer) }
-  }, [base, feed, search, channel, messages, version, before, expired, requestFilter])
+  }, [base, feed, search, channel, messages, version, before, expired, requestFilter, digestPages])
   useEffect(() => {
     if (!board?.workflows) return
     if (incoming.current) {
@@ -287,6 +300,7 @@ function Workspace({ account }: { account: Account }) {
   }, [chat, board])
 
   function navigate(next: View, room = '', showMessages = false) {
+    if (next === 'digest') setDigestPages({})
     if (feed !== boardFeed(next) || channel !== room || messages !== showMessages) setBoard(undefined)
     setChannel(room)
     setMessages(showMessages)
@@ -319,7 +333,7 @@ function Workspace({ account }: { account: Account }) {
   function openFeature(id: number) {
     if (!id && history.state?.fromAttention) return history.back()
     if (!id || planning && topic === -1) return setTopic(id)
-    history.pushState({ fromAttention: clean || needs }, '')
+    history.pushState({ fromAttention: clean || needs || digest }, '')
     if (!planning) navigate('roadmap')
     setTopic(id)
   }
@@ -446,7 +460,8 @@ function Workspace({ account }: { account: Account }) {
   const saved = view === 'saved' || view === 'reminders'
   const inbox = !search && (view === 'inbox' || needs || catching || saved)
   const personal = view === 'home' && !search
-  const home = !channel && (view === 'home' || view === 'all' || view === 'activity' || view === 'whats-new')
+  const digest = view === 'digest' && !search
+  const home = !channel && (view === 'home' || view === 'all' || view === 'activity' || view === 'digest' || view === 'whats-new')
   const news = home && view === 'whats-new' && !search
   const clean = !search && !before && !channel && view === 'all'
   const newKind = view === 'documents' ? 'document' : view === 'questions' || view === 'open' ? 'question' : view === 'decisions' || view === 'pending' ? 'proposal' : 'discussion'
@@ -502,7 +517,7 @@ function Workspace({ account }: { account: Account }) {
   const split = !!detail && !planning && !forms && !posters && view !== 'documents' && view !== 'board' && !search
   const work = view === 'board' && !search
   const current = board && resultQuery === search
-  return <div inert={signingOut} className={'shell' + (planning || personal && !split ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
+  return <div inert={signingOut} className={'shell' + (planning || (personal || digest) && !split ? ' planning' : '') + (split ? ' split' : '') + (collapsed ? ' collapsed' : '') + (preferences.has('dense') ? ' dense' : '')}>
     {menu && <button className="scrim" aria-label="Close menu" onClick={() => setMenu(false)}/>}
     <nav className={menu ? 'show' : ''}>
       <Brand/>
@@ -577,10 +592,11 @@ function Workspace({ account }: { account: Account }) {
             {view === 'questions' && <button className="secondary" onClick={() => navigate('open')}>Open only</button>}
             {view === 'decisions' && <button className="secondary" onClick={() => navigate('pending')}>Pending only</button>}
           </div>}
-          {home && !search && <div className="tabs">
+          {home && !search && <div className="tabs home-tabs">
             <button aria-pressed={personal} onClick={() => navigate('home')}>Needs you</button>
             <button aria-pressed={view === 'all'} onClick={() => navigate('all')}>Discussion</button>
             <button aria-pressed={view === 'activity'} onClick={() => navigate('activity')}><Bot/>Activity</button>
+            <button aria-pressed={digest} onClick={() => navigate('digest')}>Digest</button>
             <WhatsNewTab member={user.id} active={news && !!current} open={() => navigate('whats-new')}/>
           </div>}
           {inbox && <div className="tabs inbox-tabs">
@@ -622,7 +638,9 @@ function Workspace({ account }: { account: Account }) {
             {current && saved && <Saved base={base} board={board} due={view === 'reminders'} first={!before} search={search}
               toggle={() => navigate(view === 'saved' ? 'reminders' : 'saved')} open={(id, reply) => openThread(id, { reply })}/>}
             {current && personal && <NeedsYou board={board} base={base} open={openThread} selected={topic} refresh={refresh} first={!before}/>}
-            {current && !personal && !news && !work && !forms && !planning && !saved && <>
+            {current && digest && board.digest && <DailyDigest board={board} data={board.digest} pages={digestPages} selected={topic}
+              page={(key, start) => setDigestPages({ ...digestPages, [key]: start })} open={openThread} feature={openFeature} timeline={timeline}/>}
+            {current && !personal && !digest && !news && !work && !forms && !planning && !saved && <>
               {(clean || inbox) && !!board.due && <button className="due-banner" onClick={() => navigate('reminders')}>
                 <span className="due-dot"/>{board.due === 1 ? '1 reminder due' : board.due + ' reminders due'}<ArrowRight/></button>}
               {activity && <Activity board={board} checkIns={!before && !channel} timeline={timeline} team={() => setDialog('team')}
@@ -647,7 +665,7 @@ function Workspace({ account }: { account: Account }) {
                 {!search && !before && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
               </section>}
             </>}
-            {current && !news && !work && !chat && !planning && <div className="pager">
+            {current && !news && !digest && !work && !chat && !planning && <div className="pager">
                 {before && <button onClick={() => setPages(pages.slice(0, -1))}>Newer</button>}
                 {(board.saved ?? board.topics).length === 40 && <button className="push" onClick={older}>Older</button>}
             </div>}

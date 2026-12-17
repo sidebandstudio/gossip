@@ -148,7 +148,13 @@ export type RequestDetail = {
   inputs: { label: string; type: FormField['type']; value: string | boolean }[]
   steps: { id: number; state: RequestState; note: string; url: string; member: number | null; agent: number | null; created: number }[]
 }
+export const digestSize = 3
+export type DigestRow = Author & {
+  topic: number | null; title: string; detail: string | null; created: number; total: number
+}
+export type Digest = Record<'waiting' | 'merged' | 'blocked', DigestRow[]>
 export type Board = {
+  digest?: Digest
   previews?: LinkPreviews
   due: number
   latestDue: number | null

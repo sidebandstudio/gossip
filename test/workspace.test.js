@@ -556,6 +556,46 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await request(claim, attempt, bearer(key), 409)
   })
 
+  await t.test('the daily digest pages direct decisions and limits merges and check-ins to the last day', async () => {
+    const { id } = await asker('/projects', { name: 'Publication' })
+    const base = '/projects/' + id
+    const path = base + '/board?view=digest'
+    const { key } = await asker(base + '/keys', { name: 'Edits', scope: 'participate' })
+    const reader = await recipient(base + '/keys', { name: 'Review', scope: 'read' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Press', task: 'Waiting for ink', status: 'blocked', quiet: true })
+    const old = await tool(key, 'report_event', { agent, kind: 'merged', title: 'First draft' })
+    const db = new DatabaseSync(join(dir, 'gossip.sqlite'))
+    db.prepare('UPDATE topics SET created=? WHERE id=?').run(Date.now() - 90000000, old.topic)
+    await tool(key, 'report_event', { agent, kind: 'pr_opened', title: 'More edits' })
+    const merge = { agent, kind: 'merged', title: 'Print cover', ref: 'example/maps#24' }
+    await tool(key, 'report_event', merge)
+    const current = await tool(key, 'report_event', { ...merge, ref: 'https://github.com/example/maps/pull/24' })
+    const questions = []
+    for (let i = 0; i < 4; i++) {
+      const q = await asker(base + '/threads', { kind: 'question', recipient: 2, title: 'Edition ' + i, body: 'Thread body' })
+      questions.unshift(q.topic)
+    }
+    const { topics, digest } = await recipient(path)
+    assert.deepEqual(topics, [])
+    assert.equal(digest.waiting[0].total, 4)
+    assert.deepEqual(digest.waiting.map(r => r.topic), questions.slice(0, 3))
+    assert.deepEqual((await asker(path)).digest.waiting, [])
+    assert.deepEqual(digest.merged.map(r => r.topic), [current.topic])
+    assert.deepEqual(digest.blocked.map(r => r.agent), [agent])
+    assert.ok(!JSON.stringify(digest).includes('Thread body'))
+    const next = (await recipient(path + '&waiting=3')).digest
+    assert.deepEqual(next.waiting.map(r => r.topic), questions.slice(3))
+    assert.deepEqual(next.merged, digest.merged)
+    assert.deepEqual((await tool(reader.key, 'brief', { view: 'digest' })).waiting, digest.waiting)
+    await recipient(base + '/answers', { topic: questions[0], body: 'Approved' })
+    db.prepare('UPDATE agents SET seen=? WHERE id=?').run(Date.now() - 90000000, agent)
+    db.close()
+    const refreshed = (await recipient(path)).digest
+    assert.deepEqual(refreshed.waiting.map(r => r.topic), questions.slice(1))
+    assert.deepEqual(refreshed.blocked, [])
+    assert.deepEqual((await asker('/projects/2/board?view=digest')).digest.merged, [])
+  })
+
   await t.test('a snapshot preserves job identity and a reused topic cannot accept the old result', async () => {
     const { id } = await recipient(workflows, { ...form, name: 'Export snapshot' })
     const path = workflows + '/' + id
@@ -983,6 +1023,8 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal((await needs(asker, topic)).actionReason, blocked.blocker)
     assert.equal(await needs(recipient, topic), undefined)
     await tool(key, 'check_in', { name: 'Maps', task: 'Choose a tile budget', agent, status: 'blocked', quiet: true })
+    const { digest } = await asker(project + '/board?view=digest')
+    assert.deepEqual(digest.blocked.filter(row => row.agent === agent).map(row => row.topic), [topic])
     const attention = await tool(key, 'brief', { view: 'needs' })
     assert.equal(attention.threads.find(t => t.topic === topic).action, 'Agent blocked')
     assert.ok(!attention.work.some(a => a.agent === agent))

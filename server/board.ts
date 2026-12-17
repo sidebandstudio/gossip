@@ -1,7 +1,7 @@
 import { indexLinks } from './links.ts'
 import { guide, latest, markdown } from './documents.ts'
 import { z } from 'zod'
-import { agentLead, fyi, homeLimit, idleAfter, kinds, type Agent, type Author, type Reply, type Topic } from '../model.ts'
+import { agentLead, digestSize, fyi, homeLimit, idleAfter, kinds, type Agent, type Author, type Digest, type Reply, type Topic } from '../model.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
 import { attach, images, pin, screenshots } from './screenshots.ts'
 import { attachMock, mockFile, mocks } from './mocks.ts'
@@ -28,7 +28,7 @@ export const status = z.enum(['working', 'blocked', 'done'])
 export const filters = z.object({
   q: z.string().trim().max(160).default(''),
   channel: channel.optional(),
-  view: z.enum(['home', 'all', 'discussion', 'activity', 'questions', 'decisions', 'inbox', 'catchup', 'needs', 'open', 'pending', 'documents', 'workflows']).default('all'),
+  view: z.enum(['home', 'digest', 'all', 'discussion', 'activity', 'questions', 'decisions', 'inbox', 'catchup', 'needs', 'open', 'pending', 'documents', 'workflows']).default('all'),
   requests: z.enum(['all', 'mine', 'review', 'pending']).default('all'),
   before: z.string().regex(/^\d{1,16}:\d{1,16}$/).optional(),
   offset: z.coerce.number().int().min(0).default(0)
@@ -215,6 +215,31 @@ export function home(project: number, member: number, query: z.infer<typeof filt
 export function unreadInbox(project: number, member: number) {
   return db.prepare(`SELECT count(*) AS unreadInbox,max(${changed}) AS latestUnread FROM topics t ${activity}
     WHERE t.project=? AND ${inbox} AND ${unread}`).get({ member }, project)
+}
+
+const offset = z.coerce.number().int().min(0).default(0)
+export const digestOffsets = z.object({ waiting: offset, merged: offset, blocked: offset })
+export function digest(project: number, member: number, now: number, skip: z.infer<typeof digestOffsets>): Digest {
+  const since = now - 86400000
+  const waiting = db.prepare(`SELECT t.id AS topic,t.title,t.member,t.agent,t.created,'#' || t.channel AS detail,count(*) OVER() AS total
+    FROM topics t ${activity} WHERE t.project=? AND ${direct}
+    ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?`).all({ member }, project, digestSize, skip.waiting)
+  const merged = db.prepare(`SELECT t.id AS topic,t.title,t.member,t.agent,t.created,json_extract(r.report,'$.ref') AS detail,
+      count(*) OVER() AS total
+    FROM activity_reports r JOIN topics t ON t.id=r.topic
+    WHERE t.project=? AND t.created>? AND t.created<=? AND json_extract(r.report,'$.kind')='merged'
+    GROUP BY coalesce(detail,t.id) HAVING t.id=max(t.id)
+    ORDER BY t.created DESC,t.id DESC LIMIT ? OFFSET ?`).all(project, since, now, digestSize, skip.merged)
+  const blocked = db.prepare(`SELECT *,count(*) OVER() AS total FROM (
+      SELECT topic,title,coalesce(owner,member) AS member,claimant AS agent,updated AS created,substr(blocker,1,120) AS detail
+      FROM work_state WHERE project=? AND blocker IS NOT NULL AND status!='done'
+      UNION ALL
+      SELECT NULL,a.task,k.member,a.id,a.seen,NULL FROM agents a JOIN keys k ON k.id=a.key
+      WHERE k.project=? AND a.status='blocked' AND a.seen>? AND NOT EXISTS (
+        SELECT 1 FROM handoffs WHERE claimant=a.id AND blocker IS NOT NULL)
+    ) ORDER BY member=? DESC,created DESC,topic DESC,agent DESC LIMIT ? OFFSET ?`)
+    .all(project, project, since, member, digestSize, skip.blocked)
+  return { waiting, merged, blocked } as Digest
 }
 
 const content = `CASE WHEN t.kind='document' THEN (SELECT body FROM revisions
