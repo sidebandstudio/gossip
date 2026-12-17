@@ -21,6 +21,7 @@ export const post = z.object({
 })
 export const reply = z.object({ topic: id, body: message, loopIn })
 export const webPost = post.extend({ images, mock: mockFile.optional() })
+type Publication = z.infer<typeof webPost> & { report?: Topic['report'] }
 export const webReply = reply.extend({ body: z.string().trim().max(8000).default(''), images, pin, mock: mockFile.optional() })
   .refine(r => !!r.body || (!r.pin && (!!r.images?.length || !!r.mock)), 'Write a reply or attach a screenshot or mock. Pins need a comment.')
 export const status = z.enum(['working', 'blocked', 'done'])
@@ -123,6 +124,7 @@ const actionMember = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.memb
 const work = 'LEFT JOIN work_items w ON w.topic=t.id LEFT JOIN handoffs h ON h.topic=t.id'
 const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient, ${nextAction} AS nextAction,
   t.target, t.created, t.decidedBy, (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices,
+  (SELECT report FROM activity_reports WHERE topic=t.id) AS report,
   (SELECT member FROM discussion_shares WHERE topic=t.id AND reply=0) AS sharedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   tail.member AS lastReplyBy, tail.agent AS lastReplyAgent, seen.following,
@@ -248,6 +250,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   }
   if (query.view === 'documents') where.push("t.kind='document'")
   if ((query.view === 'all' || discussion) && !query.q) where.push("t.kind NOT IN ('document','work')")
+  if (query.view === 'all' && !query.q) where.push('NOT EXISTS (SELECT 1 FROM activity_reports WHERE topic=t.id)')
   if (query.view === 'inbox' || catching) where.push(inbox)
   if (catching) where.push(unread)
   if (query.view === 'questions' || query.view === 'open') where.push("t.kind='question'")
@@ -259,6 +262,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
     where.push(`(instr(lower(t.title || ' ' || ${content}),${term}) OR
       instr(lower(concat_ws(' ',h.title,h.brief,h.blocker,h.result,h.release)),${term}) OR
       EXISTS (SELECT 1 FROM work_refs WHERE topic=t.id AND instr(lower(concat_ws(' ',ref,label)),${term})) OR
+      EXISTS (SELECT 1 FROM activity_reports WHERE topic=t.id AND instr(lower(report),${term})) OR
       EXISTS (SELECT 1 FROM screenshots WHERE topic=t.id AND instr(lower(alt),${term})) OR
       EXISTS (SELECT 1 FROM mocks WHERE topic=t.id AND instr(lower(title),${term})) OR
       (t.kind='request' AND EXISTS (SELECT 1 FROM request_steps WHERE topic=t.id AND instr(lower(note),${term}))) OR EXISTS
@@ -283,7 +287,8 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       SELECT id FROM thread_replies WHERE topic=t.id AND ${discussion ? 'activity=0' : '(activity=1 OR sharedBy IS NOT NULL)'}
       ORDER BY ${discussion ? 'coalesce(sharedAt,created) DESC,' : ''} id DESC LIMIT 1)` : ''
   const bump = discussion ? `max(t.created,coalesce(recent.created,0),coalesce(shared.created,0))`
-    : timeline ? `max(t.created,coalesce(recent.created,0),coalesce(progress.created,0))`
+    : timeline ? `CASE WHEN EXISTS (SELECT 1 FROM activity_reports WHERE topic=t.id) THEN t.created
+      ELSE max(t.created,coalesce(recent.created,0),coalesce(progress.created,0)) END`
     : personal && !query.q ? changed : 't.updated'
   const order = query.channel && (discussion || query.view === 'all' && !query.q) ? 't.created' : bump
   if (query.before) {
@@ -319,7 +324,9 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       ...(insight && { change: JSON.parse(String(insight)), receipt: { topic: row.id, updated: revision, reply: tail } }),
       ...(screenshot && { screenshot, imageCount }),
       ...(mock && { mock: JSON.parse(String(mock)) }),
-      ...row, choices: row.choices ? JSON.parse(String(row.choices)) : undefined, ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
+      ...row, choices: row.choices ? JSON.parse(String(row.choices)) : undefined,
+      report: row.report ? JSON.parse(String(row.report)) : undefined,
+      ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
       ...(matchStep && { matchStep: JSON.parse(String(matchStep)) }),
       unread: !!row.unread, following: !!row.following, onRoadmap: !!row.onRoadmap, loopIn: JSON.parse(String(row.loopIn))
     }) as Topic)
@@ -335,6 +342,7 @@ export function read(project: number, topic: number, member: number, page?: { be
     .get({ member, ...reader }, project, topic) as (Topic & { insight?: string }) | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   if (item.choices) item.choices = JSON.parse(String(item.choices))
+  if (item.report) item.report = JSON.parse(String(item.report))
   if (item.insight) {
     if (item.unread) item.change = JSON.parse(item.insight)
     delete item.insight
@@ -365,7 +373,7 @@ export function read(project: number, topic: number, member: number, page?: { be
     item: { ...item, unread: !!item.unread, onRoadmap: !!item.onRoadmap, following: !!item.following, loopIn: JSON.parse(String(item.loopIn)) as number[] }, replies, ...(page && { nextBeforeReply }) }
 }
 
-function insertTopic(project: number, author: Author, input: z.infer<typeof webPost>) {
+function insertTopic(project: number, author: Author, input: Publication) {
   const { channel, kind, title, body, recipient, target } = input
   const now = Date.now()
   const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,target,created,updated)
@@ -382,6 +390,7 @@ function insertTopic(project: number, author: Author, input: z.infer<typeof webP
     }
     db.prepare('INSERT INTO topic_choices VALUES (?,?)').run(id, JSON.stringify({ options, recommendation: input.recommendation }))
   }
+  if (input.report) db.prepare('INSERT INTO activity_reports VALUES (?,?)').run(id, JSON.stringify(input.report))
   attach(id, input.images)
   const mock = input.mock && attachMock(id, input.mock)
   indexLinks(project, id, body)
@@ -391,7 +400,7 @@ function insertTopic(project: number, author: Author, input: z.infer<typeof webP
   return { topic: id, ...(mock && { mock }) }
 }
 
-export function publish(project: number, author: Author, input: z.infer<typeof webPost>) {
+export function publish(project: number, author: Author, input: Publication) {
   const { title, kind, channel, target } = input
   const body = kind === 'document' ? markdown.parse(input.body) : input.body.trim()
   let { recipient } = input
@@ -436,7 +445,7 @@ export function publish(project: number, author: Author, input: z.infer<typeof w
   const saved = transaction(() => insertTopic(project, author, { ...input, body, recipient }))
   const { topic } = saved
   events.emit('change', project)
-  events.emit('channel', project, channel, author.member, topic)
+  if (!input.report) events.emit('channel', project, channel, author.member, topic)
   if (kind === 'question' && recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
   return kind === 'document' ? { topic, version: 1 } : saved
 }
@@ -459,6 +468,10 @@ export function respond(project: number, author: Author, input: z.infer<typeof w
     const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
       RETURNING kind, state, member, agent, channel`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
+    if (author.agent && edited.kind === 'question' &&
+      /^(?:(?:pr|issue)(?: #?\d+)? (?:opened|merged|started)|(?:opened|merged|started) (?:pr|issue|#\d+)|files claimed)\b/i.test(input.body)) {
+      throw new Problem('Use report_event for progress. Keep question replies for answers and follow-ups.')
+    }
     const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created) VALUES (?,?,?,?,?)')
       .run(input.topic, author.member, author.agent, input.body, now)
     attach(input.topic, input.images, Number(result.lastInsertRowid), input.pin)

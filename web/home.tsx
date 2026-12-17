@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ArrowRight, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, CircleHelp, GitMerge, History, Lightbulb, Map as MapIcon, MessageCircle, SquareKanban, TriangleAlert, UserRound, Workflow } from 'lucide-react'
 import { authorLabel, homeLimit, needsHelp, type Board, type FocusItem, type Topic } from '../model.ts'
 import { PostPreview } from './documents.tsx'
 import { Avatar, Time } from './discussion.tsx'
@@ -61,6 +61,43 @@ export function NeedsYou({ board, base, open, selected, first, refresh }: {
         </div>
       </div>
     })}
+  </section>
+}
+
+export function Activity({ board, checkIns, timeline, team, render }: {
+  board: Board; checkIns: boolean; timeline: (id: number) => void; team: () => void; render: (topic: Topic) => ReactNode
+}) {
+  const recent = checkIns ? board.agents.filter(a => a.status !== 'idle' && board.asOf - a.seen < 86400000) : []
+  const entries = [...board.topics, ...recent]
+  const time = (entry: typeof entries[number]) => 'seen' in entry ? entry.seen : entry.updated
+  const days = Map.groupBy(entries.sort((a, b) => time(b) - time(a)), e => new Date(time(e)).toDateString())
+  const today = new Date()
+  const yesterday = new Date()
+  yesterday.setDate(today.getDate() - 1)
+  if (!days.size) return <section className="empty">
+    <h2>No activity yet</h2><p>Agent updates, handoffs and workflow progress will appear here.</p>
+  </section>
+  return <section className="activity-days" aria-label="Activity by day">
+    {Array.from(days, ([day, items]) => {
+      const date = new Date(time(items[0]))
+      const label = day === today.toDateString() ? 'Today' : day === yesterday.toDateString() ? 'Yesterday'
+        : date.toLocaleDateString(undefined, { weekday: 'long' })
+      const merged = items.filter(item => 'report' in item && item.report?.kind === 'merged').length
+      return <details key={day}>
+        <summary>
+          <ChevronRight/><span>{label}<small>{date.toLocaleDateString(undefined, { month: 'short', day: 'numeric',
+            year: date.getFullYear() !== today.getFullYear() ? 'numeric' : undefined })}</small></span>
+          {!!merged && <span className="merged"><GitMerge/>{merged} merged</span>}
+          <small>{items.length} {items.length === 1 ? 'event' : 'events'}</small>
+        </summary>
+        {items.map(item => 'seen' in item
+          ? <button className="event-check" key={'agent-' + item.id} onClick={() => timeline(item.id)}>
+            <Bot/><span><b>{authorLabel(board, { member: item.member, agent: item.id })}</b>{item.task}</span>
+            <small className={item.status}>{item.status}</small>
+          </button> : render(item))}
+      </details>
+    })}
+    {checkIns && <button className="link" onClick={team}><History/>All agents</button>}
   </section>
 }
 

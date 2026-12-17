@@ -550,7 +550,6 @@ dialog:has(.comparison) { width: min(760px, 94vw) }
 .focus-list button small { display: flex; align-items: center; gap: 6px }
 .focus-list i, .rm-switch i { width: 7px; height: 7px; background: var(--accent); border-radius: 50% }
 .focus-list svg:not(.blocked) { color: #ffb08d }
-.check-ins svg:not(.blocked) { color: #9ccfff }
 .needs { container-type: inline-size; padding: 4px 0 16px; margin-bottom: 18px; border-bottom: 1px solid var(--line) }
 .needs > .inline { margin-bottom: 7px }
 .needs h2 { font-size: 17px; letter-spacing: -.02em; display: flex; align-items: center; gap: 9px }
@@ -752,4 +751,31 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
   .direct-title { font-size: 17px }
   .direct-title span { white-space: normal; overflow-wrap: anywhere }
   .direct-actions .secondary { min-height: 44px; flex: 1 1 auto; justify-content: center }
+}
+
+.activity-days { max-width: 900px; margin: 0 auto }
+.activity-days details { margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
+.activity-days summary, .event-check { display: flex; align-items: center; gap: 14px; padding: 17px; cursor: pointer; border-radius: 11px; width: 100% }
+.activity-days summary::-webkit-details-marker { display: none }
+.activity-days summary:hover, .event-check:hover { background: var(--hover) }
+.activity-days details[open] summary { border-bottom: 1px solid var(--line); border-radius: 11px 11px 0 0 }
+.activity-days details[open] summary > svg { transform: rotate(90deg); color: var(--accent) }
+.activity-days summary > span:first-of-type { flex: 1; font-weight: 570; letter-spacing: -.01em }
+.activity-days summary span small { margin-left: 10px; font-weight: 420 }
+.activity-days summary > small { min-width: 62px; text-align: right }
+.activity-days .row { padding-block: 12px; margin: 4px 16px }
+.activity-days .merged, .report strong { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; font-weight: 520 }
+.activity-days .merged, .report .merged { color: #cbb0ff }
+.activity-days .merged svg, .report svg { width: 15px }
+.report { display: flex; gap: 7px 10px; margin-top: 5px; align-items: center; flex-wrap: wrap; color: #9ccfff; overflow-wrap: anywhere }
+.report code { font-size: 12px; color: var(--muted); background: var(--control); padding: 2px 5px; border-radius: 4px }
+.event-check { font-size: 13px; line-height: 1.45; color: var(--muted) }
+.event-check span { flex: 1; overflow-wrap: anywhere }
+.event-check b { display: block; font-weight: 530 }
+.event-check b, .event-check svg { color: #9ec6e4 }
+.activity-days > .link { min-height: 42px }
+@media (max-width: 600px) {
+  .activity-days summary, .event-check { padding: 12px 10px; gap: 8px }
+  .activity-days summary span small { display: block; margin: 2px 0 0 }
+  .activity-days .row { margin-inline: 9px }
 }

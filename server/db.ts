@@ -66,6 +66,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS topic_choices (
     topic INTEGER PRIMARY KEY REFERENCES topics, choices TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS activity_reports (
+    topic INTEGER PRIMARY KEY REFERENCES topics, report TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS replies (
     id INTEGER PRIMARY KEY, topic INTEGER REFERENCES topics, member INTEGER REFERENCES members,
     agent INTEGER REFERENCES agents, body TEXT, created INTEGER

@@ -7,7 +7,7 @@ import { tabDrafts } from './draft.ts'
 import { Switcher, type Shortcut } from './switcher.tsx'
 import { Saved, useReminders } from './saved.tsx'
 import { AlertSettings, useAlert } from './alerts.tsx'
-import { Attention, CatchUp, NeedsYou } from './home.tsx'
+import { Activity, Attention, CatchUp, NeedsYou } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
@@ -440,8 +440,7 @@ function Workspace({ account }: { account: Account }) {
     setDialog('timeline')
   }
   const agents = board?.agents.filter(a => a.status !== 'done') || []
-  const checkIns = view === 'activity' && !channel && !before && !search
-    ? board?.agents.filter(a => a.status !== 'idle' && Date.now() - a.seen < 86400000).slice(0, 3) : undefined
+  const activity = view === 'activity' && !search
   const needs = view === 'needs' && !search
   const catching = view === 'catchup' && !search
   const saved = view === 'saved' || view === 'reminders'
@@ -626,34 +625,26 @@ function Workspace({ account }: { account: Account }) {
             {current && !personal && !news && !work && !forms && !planning && !saved && <>
               {(clean || inbox) && !!board.due && <button className="due-banner" onClick={() => navigate('reminders')}>
                 <span className="due-dot"/>{board.due === 1 ? '1 reminder due' : board.due + ' reminders due'}<ArrowRight/></button>}
-              {!!checkIns?.length && <>
-                <details className="focus-list check-ins" open>
-                  <summary>Agent check-ins <small>Last 24 hours</small></summary>
-                  {checkIns.map(a => <button key={a.id} onClick={() => timeline(a.id)}>
-                    <Bot className={a.status}/><span>{a.name} · {a.task}</span><small className={a.status}>{a.status}</small>
-                  </button>)}
-                  <button onClick={() => setDialog('team')}><History/><span>All agents</span></button>
-                </details>
-                {!!board.topics.length && <h3 className="latest">Recent activity</h3>}
-              </>}
+              {activity && <Activity board={board} checkIns={!before && !channel} timeline={timeline} team={() => setDialog('team')}
+                render={item => <Row key={item.id} base={base} board={board} item={item} member={user.id} selected={topic === item.id}
+                  timeline open={() => openThread(item.id)} inspect={mock => openThread(item.id, mock ? { mock } : { image: item.screenshot })}/>}/>}
               {(clean || needs) && <Attention board={board} member={user.id} selected={topic} all={needs} first={!before}
                 open={openThread} feature={openFeature} timeline={timeline}/>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
               {catching && <CatchUp board={board} base={base} first={!before} open={openThread} selected={topic}
                 refresh={refresh} needs={() => navigate('needs')}/>}
-              {!needs && !catching && (chat ? board.topics.toReversed() : board.topics).map((item, index, items) =>
-                <Row base={base} timeline={view === 'activity' && !search}
+              {!activity && !needs && !catching && (chat ? board.topics.toReversed() : board.topics).map((item, index, items) =>
+                <Row base={base}
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
                 open={() => openThread(item.id, { compose: posters && !item.replies })}
                 inspect={mock => openThread(item.id, mock ? { mock } : { image: item.screenshot })} key={item.id}/>)}
-              {!needs && !catching && !board.topics.length && !checkIns?.length && <section className="empty">
+              {!activity && !needs && !catching && !board.topics.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
-                <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : view === 'activity' ? 'No activity yet' : 'Nothing here yet'}</h2>
-                {view === 'activity' && !search && <p>Agent updates, handoffs and workflow progress will appear here.</p>}
+                <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : 'Nothing here yet'}</h2>
                 {view === 'inbox' && !search && !before && <p>Direct questions, replies to your questions, followed threads and silent copies appear here.</p>}
                 {clean && <p>Share what you’re working on, ask a question, or bring a coding agent into {project.name}.</p>}
-                {!search && !before && view !== 'activity' && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
+                {!search && !before && <button className="secondary" onClick={() => compose(newKind)}>New {newKind}<ArrowRight/></button>}
               </section>}
             </>}
             {current && !news && !work && !chat && !planning && <div className="pager">
