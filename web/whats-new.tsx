@@ -1,8 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, Bell, BookOpen, Bookmark, Bot, CheckCheck, FileText, Hash, ImagePlus, Inbox, Lightbulb, Link2, Map as MapIcon, MessageCircle, MessagesSquare, Search, Settings, SquareKanban, UserPlus, Workflow } from 'lucide-react'
+import { AppWindow, ArrowRight, Bell, BookOpen, Bookmark, Bot, CheckCheck, FileText, Hash, ImagePlus, Inbox, Lightbulb, Link2, Map as MapIcon, MessageCircle, MessagesSquare, Search, Settings, SquareKanban, UserPlus, Workflow } from 'lucide-react'
 import conversation from './conversation.svg'
 
 const releases = [
+  { date: '2026-12-16', features: [
+    { icon: AppWindow, title: 'Try a working design together', to: 'compose', link: 'Share a mock',
+      body: 'Choose Mock to attach a standalone HTML file. Try it on desktop, iPhone or iPhone Duo, then share a link to that layout. Reply with another mock to keep both versions in the thread.' }
+  ] },
   { date: '2026-12-14', features: [
     { icon: Search, title: 'Jump anywhere with the command palette', to: 'search', link: 'Try the command palette',
       body: 'Press ⌘ K or Ctrl K, or use the shortcut in search. Type a page or action, # for channels or @ to ask a teammate or agent. Escape takes you back to your work.' },

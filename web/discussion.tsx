@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { ArrowLeft, Bold, Workflow, Code, Eye, Italic, List, Bell, BellRing, Bot, Check, ChevronRight, CircleHelp, FileText, Heart, History, GitMerge, GitPullRequest, Files, CircleDot, Lightbulb, Link2, MessageCircle, MoreHorizontal, PartyPopper, Quote, Radio, Send, SmilePlus, SquareKanban, ThumbsUp, X } from 'lucide-react'
-import { agentLead, authorLabel, kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Bookmark } from '../model.ts'
+import { agentLead, authorLabel, kinds, questionAction, reactions, posterCase, wallReactions, type RequestDetail, type RequestState, type Reaction, type Author, type Board, type Kind, type Person, type Reply, type Topic, type Pin, type Screenshot, type Mock, type Bookmark } from '../model.ts'
 import { Modal } from './modal.tsx'
-import { useScreenshots } from './capture.tsx'
+import { useAttachments } from './capture.tsx'
+import { MockCard, useMockReview } from './mocks.tsx'
 import { useReview } from './screenshots.tsx'
 import { SaveButtons } from './saved.tsx'
 import { DocumentBody, PostBody, PostPreview } from './documents.tsx'
@@ -81,7 +82,7 @@ function Report({ report }: { report: NonNullable<Topic['report']> }) {
 }
 
 export function Row({ base, item, board, member, open, inspect, selected, previous, channel, regroup, posters, timeline }: {
-  inspect: () => void
+  inspect: (mock?: number) => void
   base: string; regroup?: boolean; posters?: boolean; timeline?: boolean
   item: Topic; board: Board; member: number; open: () => void; selected: boolean; previous?: Topic; channel?: boolean
 }) {
@@ -104,7 +105,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
   const step = item.kind === 'request' && (!latest || latest.created < item.updated)
   if (timeline) return <div className="row activity-row" data-agent={!step && (latest ?? item).agent || undefined}>
     {step && !item.stepBy ? <div className="byline"><Avatar label="Runner" bot/><strong>Workflow runner</strong><Time value={item.updated}/></div>
-      : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: null } : latest ?? item} board={board} time={item.updated}/>}
+      : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: item.stepAgent ?? null } : latest ?? item} board={board} time={item.updated}/>}
     <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
     {item.report && <Report report={item.report}/>}
     {(!item.report || latest) && <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body} agent={(latest ?? item).agent}/>}</div>}
@@ -124,7 +125,8 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       <Answer item={item} board={board}/>
       {item.report && <Report report={item.report}/>}
       {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} agent={item.agent} previews={board.previews}/> : <div className="preview"><PostPreview body={item.body} agent={item.agent}/></div>)}
-      {item.screenshot && <button className="shot-preview" onClick={inspect} aria-label="Open screenshot">
+      {item.mock && <MockCard mock={item.mock} open={() => inspect(item.mock?.id)}/>}
+      {item.screenshot && <button className="shot-preview" onClick={() => inspect()} aria-label="Open screenshot">
         {channel && <img loading="lazy" src={'/api' + base + '/screenshots/' + item.screenshot} alt=""/>}
         <small>{item.imageCount} {item.imageCount === 1 ? 'screenshot' : 'screenshots'}</small>
       </button>}
@@ -168,8 +170,8 @@ export function linkTitle(row: LinkTarget) {
   return row.kind === 'request' ? '#' + row.id + ' · ' + row.title : row.title
 }
 
-function MessageInput({ base, board, member, draft, change, busy, channel, feature, shots }: {
-  shots: ReturnType<typeof useScreenshots>
+function MessageInput({ base, board, member, draft, change, busy, channel, feature, attachments }: {
+  attachments: ReturnType<typeof useAttachments>
   base: string; board: Board; member: number; draft: Draft; change: (value: Draft) => void; busy: boolean; channel?: string; feature?: boolean
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
@@ -242,14 +244,14 @@ function MessageInput({ base, board, member, draft, change, busy, channel, featu
         }}><List/></button>
         <button type="button" disabled={busy || preview} aria-label="Link a thread, document or form" title="Link a thread, document or form"
           aria-expanded={query !== undefined} onClick={() => { setError(''); setResults(undefined); setQuery(query === undefined ? '' : undefined) }}><Link2/></button>
-        {shots.button}
+        {attachments.button}
         <button type="button" className="push" aria-pressed={preview} disabled={!text || busy} onClick={() => {
           setQuery(undefined)
           setPreviewText(preview ? undefined : text)
           if (preview) requestAnimationFrame(() => field.current?.focus())
         }}><Eye/>{preview ? 'Write' : 'Preview'}</button>
       </div>
-      {shots.preview}
+      {attachments.preview}
       {query !== undefined && <div className="link-menu" onKeyDown={e => {
         e.stopPropagation()
         if (e.key === 'Escape') { e.preventDefault(); setQuery(undefined); field.current?.focus() }
@@ -276,7 +278,7 @@ function MessageInput({ base, board, member, draft, change, busy, channel, featu
           <Avatar label={m.name}/>{m.name}
         </button>)}
       </div>}
-      <textarea hidden={preview} ref={field} name="body" required={!!draft.pin || !shots.images.length} rows={channel || feature ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
+      <textarea hidden={preview} ref={field} name="body" required={!!draft.pin || !attachments.attached} rows={channel || feature ? 2 : 3} value={text} readOnly={busy} maxLength={8000}
         aria-label={label} placeholder={label} aria-autocomplete="list" aria-controls={choices.length ? list : undefined}
         aria-activedescendant={choices[highlight] ? list + choices[highlight].id : undefined}
         onChange={e => {
@@ -320,30 +322,30 @@ export function MessageBox({ base, channel, member, board, sent }: {
 }) {
   const path = member + base + '/channels/' + channel
   const [draft, setDraft, clear, busy, setBusy, temporary] = useDraft(path, empty)
-  const shots = useScreenshots(path, busy)
-  const disabled = busy || shots.busy || (!draft.text.trim() && !shots.images.length)
+  const attachments = useAttachments(base, path, busy)
+  const disabled = busy || attachments.busy || (!draft.text.trim() && !attachments.attached)
   const [error, setError] = useState('')
-  return <form className="messagebox" {...shots.input} onKeyDown={sendShortcut} onSubmit={async e => {
+  return <form className="messagebox" {...attachments.input} onKeyDown={sendShortcut} onSubmit={async e => {
     e.preventDefault()
     if (disabled) return
     const form = e.currentTarget
     const message = draft.text.trim()
     // Splitting off a title can break the first list item or opening code fence.
-    const standalone = !shots.images.length && message.length <= 140 && /^[\p{L}\p{N} ,.!?'’–-]+$/u.test(message)
+    const standalone = !attachments.attached && message.length <= 140 && /^[\p{L}\p{N} ,.!?'’–-]+$/u.test(message)
     setBusy(true)
     setError('')
     try {
       await request(base + '/threads', {
-        loopIn: draft.mentions, images: shots.images, kind: 'discussion', channel,
-        title: standalone ? message : message ? 'Message' : shots.images[0].alt.trim().slice(0, 140) || 'Screenshot', body: standalone ? '' : message
+        loopIn: draft.mentions, ...attachments.files, kind: 'discussion', channel,
+        title: standalone ? message : message ? 'Message' : attachments.title, body: standalone ? '' : message
       })
       clear()
-      shots.clear()
+      attachments.clear()
       if (form.isConnected) sent()
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }}>
-    <MessageInput base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy} channel={channel} shots={shots}/>
+    <MessageInput base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy} channel={channel} attachments={attachments}/>
     {temporary && <small className="notice">Draft only in memory. Keep this tab open.</small>}
     {error && <p className="error">{error}</p>}
     <div className="inline"><small>⌘ Enter or Ctrl Enter to send</small>
@@ -371,14 +373,14 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
   const blank = useMemo(() => ({ kind: initial, channel: channel || 'general', to, title: '', body: '', choices: '', copies: [] as number[] }), [initial, channel, to])
   const path = member + base + '/compose/' + [channel, initial, to].join('/')
   const [draft, change, clear, busy, setBusy, temporary] = useDraft(path, blank)
-  const shots = useScreenshots(path, busy)
+  const attachments = useAttachments(base, path, busy)
   const { kind } = draft
   const attachable = kind !== 'document' && kind !== 'transcript'
   const [error, setError] = useState('')
   const retired = draft.to.startsWith('target:') && !board.agents.some(a => 'target:' + a.id === draft.to && a.status !== 'done')
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (busy || shots.busy) return
+    if (busy || attachments.busy) return
     const form = e.currentTarget
     const data = new FormData(form)
     if (kind === 'question' && retired) return setError('Select an active recipient before posting.')
@@ -389,10 +391,10 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
       const result = await request<{ topic: number }>(base + '/threads', {
         ...Object.fromEntries(data),
         options: kind === 'question' && draft.choices?.trim() ? draft.choices.split(/\r?\n/).map(o => o.trim()).filter(Boolean) : undefined,
-        loopIn: data.getAll('loopIn').map(Number), kind, images: shots.images, ...(key && { [type]: Number(key) })
+        loopIn: data.getAll('loopIn').map(Number), kind, ...attachments.files, ...(key && { [type]: Number(key) })
       })
       clear()
-      shots.clear()
+      attachments.clear()
       setBusy(false)
       if (form.isConnected) onPost(result.topic)
     } catch (e) {
@@ -400,13 +402,13 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
       setBusy(false)
     }
   }
-  return <form onKeyDown={sendShortcut} onSubmit={submit} {...attachable && shots.input}>
+  return <form onKeyDown={sendShortcut} onSubmit={submit} {...attachable && attachments.input}>
     <fieldset disabled={busy}>
       <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
       <div className="inline">
         <select aria-label="Post type" value={kind} onChange={e => change({ ...draft, kind: e.target.value as Kind })}>
           {kinds.filter(k => k !== 'work' && k !== 'request').map(k => <option key={k} value={k}
-            disabled={(shots.busy || !!shots.images.length) && (k === 'document' || k === 'transcript')}>{k[0].toUpperCase() + k.slice(1)}</option>)}
+            disabled={(attachments.busy || attachments.attached) && (k === 'document' || k === 'transcript')}>{k[0].toUpperCase() + k.slice(1)}</option>)}
         </select>
         <select name="channel" aria-label="Channel" value={draft.channel} onChange={e => change({ ...draft, channel: e.target.value })}>
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
@@ -448,20 +450,20 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
       <textarea name="body" value={draft.body} onChange={e => change({ ...draft, body: e.target.value })} rows={6} placeholder={kind === 'transcript' ? 'Paste a transcript you have reviewed' : 'Add context…'}
         maxLength={kind === 'document' ? 1500000 : kind === 'transcript' ? 64000 : 8000} required={kind === 'transcript' || kind === 'document'}/>
       {kind === 'transcript' && <label className="inline"><input type="checkbox" required/>I removed private details and approve sharing this transcript with the team.</label>}
-      {attachable && <div><div className="format">{shots.button}<small>Attach or paste screenshots</small></div>{shots.preview}</div>}
+      {attachable && <div><div className="format">{attachments.button}<small>Screenshots or an HTML mock</small></div>{attachments.preview}</div>}
       {error && <span className="error">{error}</span>}
       <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => change({ ...draft, copies })}/>
-      {(draft.title || draft.body || !!shots.images.length) && <div className="inline">
+      {(draft.title || draft.body || attachments.attached) && <div className="inline">
         <small>{temporary ? 'Only held in memory · keep this tab open' : 'Draft saved in this tab'}</small>
-        <button className="push" type="button" disabled={shots.busy} onClick={e => {
+        <button className="push" type="button" disabled={attachments.busy} onClick={e => {
           if (!confirm('Discard this draft?')) return
           e.currentTarget.form?.reset()
           setError('')
           clear()
-          shots.clear()
+          attachments.clear()
         }}>Discard</button>
       </div>}
-      <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || shots.busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
+      <div className="inline"><small>Visible to the whole team</small><button type="submit" className="primary push" title="Send (⌘Enter or Ctrl+Enter)" disabled={busy || attachments.busy}>{busy ? 'Posting…' : 'Post'} <Send/></button></div>
     </fieldset>
   </form>
 }
@@ -564,7 +566,7 @@ function SplitReplies({ path, item, board, replies, open }: {
         <div>{eligible.map(r => <label key={r.id} data-agent={r.agent || undefined}>
           <input type="checkbox" name="reply" value={r.id} disabled={busy}/>
           <span><b><Avatar label={authorLabel(board, r)} bot={!!r.agent}/>{authorLabel(board, r)} <Time value={r.created}/></b>
-            <span>{r.body || 'Screenshot'}</span></span>
+            <span>{r.body || 'Attachment'}</span></span>
         </label>)}</div>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>Move selected replies</button>
@@ -582,8 +584,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
 }) {
   const path = member + base + '/threads/' + id
   const [draft, setDraft, clear, busy, setBusy, temporary] = useDraft(path, empty)
-  const shots = useScreenshots(path, busy)
-  const [thread, setThread] = useState<{ item: Topic; moved?: { id: number; title: string }; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; bookmarks: Bookmark[]; backlinks: Backlink[]; screenshots?: Screenshot[]; previews?: Board['previews'] }>()
+  const attachments = useAttachments(base, path, busy)
+  const [thread, setThread] = useState<{ item: Topic; moved?: { id: number; title: string }; request?: RequestDetail; work?: PlanWork; replies: Reply[]; reactions: Reaction[]; bookmarks: Bookmark[]; backlinks: Backlink[]; screenshots?: Screenshot[]; mocks?: Mock[]; previews?: Board['previews'] }>()
   const [retry, setRetry] = useState(0)
   const [copied, setCopied] = useState<number>()
   const composer = useRef<HTMLFormElement>(null)
@@ -593,6 +595,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   const [limit, setLimit] = useState(20)
   const [newer, setNewer] = useState(0)
   const [writing, setWriting] = useState(false)
+  const linked = anchor.match(/^#(reply|screenshot|mock)-(\d+)(?:-|$)/)
+  const lookup = linked ? '?' + linked[1] + '=' + linked[2] : ''
   const target = Number(anchor.match(/^#reply-(\d+)$/)?.[1])
   const step = Number(anchor.match(/^#step-(\d+)$/)?.[1])
   const messages = thread?.replies.filter(r => !r.activity).sort((a,b) => (a.sharedAt ?? a.created) - (b.sharedAt ?? b.created)) ?? []
@@ -618,6 +622,18 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     setAnchor(hash)
     setActivity(next)
   }
+  const mocks = useMockReview(base, thread, board, anchor, () => switchTab(false), (label, path) => {
+    const link = '[Mock · ' + label.replace(/[\[\]\\]/g, '\\$&') + '](' + path + ')'
+    const text = (draft.text ? draft.text + '\n\n' : '') + link + '\n'
+    if (text.length > 8000) return setError('Shorten the draft before adding a mock link.')
+    switchTab(false)
+    setDraft({ ...draft, text })
+    requestAnimationFrame(() => {
+      const field = composer.current?.querySelector('textarea')
+      field?.focus()
+      field?.setSelectionRange(text.length, text.length)
+    })
+  })
   const review = useReview({ base, board, thread, busy, draft: draft.pin,
     linked: Number(anchor.match(/^#screenshot-(\d+)$/)?.[1]), dismiss: () => switchTab(false),
     select(pin) {
@@ -686,21 +702,21 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
   useEffect(() => {
     let active = true
     setLoadError('')
-    request<NonNullable<typeof thread>>(base + '/threads/' + id + (target ? '?reply=' + target : '')).then(t => {
+    request<NonNullable<typeof thread>>(base + '/threads/' + id + lookup).then(t => {
       if (active) setThread(t)
     }).catch(e => { if (active) setLoadError(e.message) })
     return () => { active = false }
-  }, [base, id, retry, live, target])
+  }, [base, id, retry, live, lookup])
   async function send(data: { state: string } | { body: string; loopIn: number[]; answer?: boolean }, form?: HTMLFormElement) {
     setBusy(true)
     setError('')
     try {
       await request(base + ('state' in data ? '/decide' : '/replies'), {
-        topic: id, ...data, ...('body' in data && { images: shots.images, pin: draft.pin })
+        topic: id, ...data, ...('body' in data && { ...attachments.files, pin: draft.pin })
       })
       if (form) {
         clear()
-        shots.clear()
+        attachments.clear()
         form.reset()
       }
       window.dispatchEvent(new Event('thread:' + id))
@@ -798,11 +814,11 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       } catch (e) { setError((e as Error).message) }
       setBusy(false)
     }}>{item.following ? <><BellRing/>{!planning && 'Following'}</> : <><Bell/>{!planning && 'Follow'}</>}</button>
-  const disabled = busy || shots.busy || (!draft.text.trim() && (!!draft.pin || !shots.images.length))
+  const disabled = busy || attachments.busy || (!draft.text.trim() && (!!draft.pin || !attachments.attached))
   const addressed = item?.kind === 'question' && item.state === 'open' && !item.target && item.recipient === member &&
     (item.member !== member || !!item.agent) && !draft.pin
-  const answering = addressed && !draft.replyOnly && (!!draft.text.trim() || !shots.images.length)
-  const replyForm = <form ref={composer} {...shots.input} className={planning ? 'rm-compose' + (writing || draft.pin || shots.images.length ? ' writing' : '') : 'reply'}
+  const answering = addressed && !draft.replyOnly && (!!draft.text.trim() || !attachments.attached)
+  const replyForm = <form ref={composer} {...attachments.input} className={planning ? 'rm-compose' + (writing || draft.pin || attachments.attached ? ' writing' : '') : 'reply'}
     onFocus={planning ? () => setWriting(true) : undefined} onKeyDown={sendShortcut} onSubmit={e => {
     e.preventDefault()
     if (disabled) return
@@ -811,10 +827,10 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     void send({ body: draft.text, loopIn, answer: addressed ? answering : undefined }, e.currentTarget)
   }}>
     {review.chip}
-    <MessageInput feature={planning} base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy} shots={shots}/>
+    <MessageInput feature={planning} base={base} board={board} member={member} draft={draft} change={setDraft} busy={busy} attachments={attachments}/>
     {temporary && <small className="notice">Draft only in memory. Keep this tab open.</small>}
     {addressed && <label className="inline answer-toggle">
-      <input type="checkbox" checked={answering} disabled={busy || !draft.text.trim() && !!shots.images.length}
+      <input type="checkbox" checked={answering} disabled={busy || !draft.text.trim() && attachments.attached}
         onChange={e => setDraft({ ...draft, replyOnly: !e.target.checked })}/>Record my answer and close this question
     </label>}
     <LoopIn board={board} selected={draft.copies} busy={busy} change={copies => setDraft({ ...draft, copies })}/>
@@ -832,6 +848,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     {error && <p className="error">{error}</p>}
   </>
   const conversation = <>
+    {mocks.viewer}
+    {mocks.collection}
     {review.viewer}
     {planning && review.gallery()}
     {(planning || !!total) && <div className="rm-switch" role="group" aria-label="Thread view">
@@ -851,6 +869,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         <Byline author={r} board={board} time={r.created} compact={planning}/>
         {review.marker(r)}
         {r.body && <PostBody body={r.body} agent={r.agent} previews={thread?.previews}/>}
+        {mocks.attachment(r.id)}
         {review.gallery(r.id)}
         {r.approval && <ApprovedBrief path={base + '/work/' + id + '/approval/' + r.version}/>}
         {passage && passage.version !== item?.version &&
@@ -863,7 +882,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     {log ? <button className="secondary resume-discussion" onClick={() => {
       switchTab(false)
       requestAnimationFrame(() => composer.current?.querySelector('textarea')?.focus())
-    }}><MessageCircle/>{draft.text || draft.pin || shots.images.length ? 'Continue draft' : 'Reply in discussion'}</button> : replyForm}
+    }}><MessageCircle/>{draft.text || draft.pin || attachments.attached ? 'Continue draft' : 'Reply in discussion'}</button> : replyForm}
   </>
   if (planning) return <>
     {notices}
@@ -885,7 +904,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     {item && <>
       <Meta detail item={item} board={board}/>
       {thread?.moved && <a className="link" href={'?project=' + base.split('/').at(-1) + '&topic=' + thread.moved.id + anchor}>
-        View this reply in {thread.moved.title}<ChevronRight/>
+        View this {linked?.[1]} in {thread.moved.title}<ChevronRight/>
       </a>}
       {inbox && item.loopIn.includes(member) && item.recipient !== member &&
         <button className="secondary" onClick={async () => {

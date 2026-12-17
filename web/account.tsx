@@ -1,13 +1,14 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { ArrowRight, Check, Copy, KeyRound, Trash2 } from 'lucide-react'
-import type { Person, Scope } from '../model.ts'
+import { mockAnchor, type Person, type Scope } from '../model.ts'
 import logo from './gossip.svg'
 import illustration from './conversation.svg'
 
 let member: number | undefined
 
 export async function request<T>(path: string, body?: unknown): Promise<T> {
-  const signal = AbortSignal.timeout(15000)
+  const transferringMock = path.includes('/mocks/') || (body && typeof body === 'object' && 'mock' in body && body.mock)
+  const signal = AbortSignal.timeout(transferringMock ? 90000 : 15000)
   try {
     const headers = new Headers()
     if (member) headers.set('X-Gossip-Member', String(member))
@@ -88,7 +89,7 @@ export function Login({ setup }: { setup: boolean }) {
     setBusy(true)
     try {
       await request('/login', { ...Object.fromEntries(new FormData(event.currentTarget)), invite: invite || undefined })
-      if (!invite && (hash.startsWith('#template=') || /^#reply-\d+$/.test(hash))) location.reload()
+      if (!invite && (hash.startsWith('#template=') || /^#reply-\d+$/.test(hash) || mockAnchor.test(hash))) location.reload()
       else location.replace('/' + location.search)
     } catch (e) {
       setError((e as Error).message)
@@ -271,7 +272,7 @@ export function Connections({ project, member, version }: { project: Person; mem
     <h2>Connect an agent</h2>
     <p>Add this remote MCP server to your client for <b>{project.name}</b>. Use the key as a bearer token in the Authorization header.</p>
     <CopyField value={location.origin + '/mcp'}/>
-    <p>Read only lets agents search and read. Participate adds check-ins, posts, replies, feature suggestions, links and claims on work you own. People set priorities and confirm releases. Publish documents also lets agents create and revise your documents.</p>
+    <p>Read only lets agents search and read. Participate adds check-ins, posts, replies, workflow requests, feature suggestions, links and claims on work you own. Workflow owners can allow your agents to start matching jobs without review. People set priorities and confirm releases. Publish documents also lets agents create and revise your documents.</p>
     <form className="key-form" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget

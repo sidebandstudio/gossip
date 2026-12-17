@@ -112,12 +112,14 @@ h1 em { color: var(--accent); font-style: normal }
 .scout { color: #ffd37f }
 .avatar.pixel { background: #4e3228 }
 .avatar.scout { background: #49391f }
+.avatar.june { background: #2d4153; color: #b0d8ff }
 .avatar.maya { background: #403451; color: #d9bbff }
 .tour h4 { gap: 7px; letter-spacing: -.01em; font-weight: 620; flex-wrap: wrap }
 .tour h4 span, time { font-size: 14px; color: var(--muted); font-weight: 400 }
 .tour time { font-size: 13px; font-variant-numeric: tabular-nums }
 .tour p { line-height: 1.46 }
 .message p { margin-top: 4px; color: #e5e9e2 }
+.message:has(.avatar svg) p { color: var(--soft); font-size: .95em }
 .mention { font-weight: 540; color: #ffab90 }
 .tip { margin: auto 26px 0; padding: 17px 0 20px; border-top: 1px solid var(--line); font-size: 15px }
 .activity { padding: 0 24px; display: flex; flex-direction: column }
@@ -129,6 +131,14 @@ h1 em { color: var(--accent); font-style: normal }
 .sample { padding: 28px 26px }
 .sample h4 { font-size: 19px }
 .sample p { margin-top: 6px; font-size: 15px }
+.receipt { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+.receipt button { color: #ff9c7b; min-height: 40px; font-size: 15px; font-weight: 540 }
+.receipt button:hover { text-decoration: underline }
+.updates p { padding: 12px 0; border-bottom: 1px solid var(--line) }
+.updates p:last-child { border: 0 }
+.updates span { display: block; color: #ffad89; font-size: 14px; margin-top: 4px }
+.updates.read span { color: var(--mint) }
+.updates.read p:last-child { display: none }
 .diff { margin-top: 20px; font: 14px/1.65 ui-monospace, monospace }
 .diff ins, .diff del { display: block; padding: 5px 12px; text-decoration: none }
 .diff ins { background: #20352a; color: #bceac6 }
@@ -142,6 +152,43 @@ h1 em { color: var(--accent); font-style: normal }
 .history { list-style: none; padding: 0; margin-top: 20px }
 .history li { padding: 7px 0 }
 .history time { margin-right: 10px }
+
+.news { margin-top: 92px }
+.news-head, .shortcuts h3, .shot span { display: flex; align-items: center }
+.news-head { justify-content: space-between; gap: 24px; flex-wrap: wrap }
+.news .tabs { font-size: 16px }
+.spotlight {
+  display: grid; grid-template-columns: 32% 1fr; align-items: center; gap: 5%;
+  margin-top: 36px;
+}
+.spotlight h3 { font: 400 clamp(26px, 2.4vw, 35px)/1.12 var(--display); letter-spacing: -.04em; text-wrap: balance }
+.spotlight p { margin-top: 16px }
+.shot {
+  display: block; position: relative; border-radius: 14px; overflow: hidden;
+  box-shadow: 0 0 0 1px #454b45, 0 0 0 6px #ffffff06, 0 14px 40px #0003;
+}
+.shot img, .preview img { display: block; width: 100%; height: auto }
+.shot span {
+  position: absolute; bottom: 12px; right: 12px; background: var(--canvas); color: var(--ink);
+  padding: 8px 12px; font-size: 14px; font-weight: 540; gap: 8px; border-radius: 8px; border: 1px solid #555b55;
+}
+@media (hover: hover) {
+  .shot:not(:hover, :focus-visible) span { opacity: 0 }
+}
+.shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4%; margin: 50px 0 36px }
+.shortcuts h3, .preview h3 { font-size: 19px; letter-spacing: -.025em; font-weight: 600; gap: 10px; margin-bottom: 10px }
+.shortcuts svg { color: var(--mint) }
+.shortcuts p, .preview-body p { font-size: 16px }
+kbd { font: 13px ui-monospace, monospace; white-space: nowrap; color: var(--ink); padding: 1px 5px; border: 1px solid #4a514c; border-radius: 5px; background: var(--panel) }
+.preview { border-top: 1px solid var(--line) }
+.preview summary { justify-content: start }
+.preview summary::after { margin-left: auto }
+.preview summary span { color: var(--mint); font-size: 15px; letter-spacing: 0; flex: none }
+.preview-body { display: grid; grid-template-columns: 1fr 23% 23%; gap: 3%; align-items: center; padding: 10px 0 16px }
+.preview-body h3 { margin: 20px 0 6px }
+.preview-body a { color: #ff9c7b; text-decoration: underline; text-underline-offset: 3px }
+.preview-body a:hover { color: var(--ink) }
+.preview img { border: 1px solid #454b45; border-radius: 16px }
 
 .setup, .faq { display: grid; grid-template-columns: 42% 1fr; gap: 30px 8%; padding: 90px 0; align-items: start }
 .setup h2 { margin-bottom: 16px }
@@ -203,6 +250,15 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   .activity a { margin-top: 0 }
   .activity p { display: none }
   .examples { border-right: 0 }
+  .news { margin-top: 66px }
+  .spotlight { grid-template-columns: 37% 1fr; gap: 4% }
+  .spotlight p { font-size: 16px; margin-top: 12px }
+  .news .tabs { font-size: 15px }
+  .shortcuts { margin-top: 38px }
+  .shortcuts h3 { align-items: start; font-size: 18px }
+  .preview-body { grid-template-columns: 1fr 1fr; gap: 24px; justify-items: center }
+  .preview-body div { grid-column: 1 / -1 }
+  .preview img { max-width: 265px }
   .setup, .faq { padding: 64px 0 }
   .feedback { flex-direction: column; gap: 24px; text-align: center }
 }
@@ -219,6 +275,13 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   .actions .button { font-size: 15px; min-height: 46px }
   .activity div { flex: auto }
   .activity h4 span { display: none }
+  .news-head { gap: 16px }
+  .news .tabs button { padding: 10px }
+  .spotlight { grid-template-columns: 1fr; gap: 24px; margin-top: 26px }
+  .spotlight p { display: inline }
+  .spotlight h3 { margin-bottom: 12px }
+  .shortcuts { grid-template-columns: 1fr; gap: 24px }
+  .shortcuts h3 { margin-bottom: 6px }
   .setup, .faq { grid-template-columns: minmax(0, 1fr) }
   .terminal { grid-area: auto; margin: 0 }
   .prompt { padding: 0 }
@@ -226,7 +289,7 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
 }
 @media (max-width: 700px) {
   .masthead { height: auto; padding-top: 16px; flex-wrap: wrap; gap: 10px }
-  nav { order: 1; width: 100%; justify-content: space-between; padding-bottom: 4px }
+  nav { order: 1; width: 100%; justify-content: space-between; padding-bottom: 4px; gap: 6px }
   .intro { display: flex; flex-direction: column; text-align: center; padding: 44px 0 24px }
   .intro p { max-width: 28em; margin: 18px auto 24px }
   .specs { justify-content: center; font-size: 13px }
@@ -237,7 +300,7 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   .rail { padding: 0 }
   .rail h2 { margin: 0; min-height: 48px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 16px }
   .atlas { width: 24px; height: 24px }
-  .rail .tabs { flex-direction: row; justify-content: space-between; padding: 6px; gap: 1px }
+  .rail .tabs { display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px; gap: 1px }
   .rail .tabs button { flex: 1; justify-content: center; flex-direction: column; gap: 5px; padding: 8px 4px; font-size: 13px }
   .rail .tabs svg { font-size: 15px }
   .tour h3 { padding: 0 16px; min-height: 54px; font-size: 17px }
@@ -252,6 +315,12 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   .activity h3 { width: 100%; min-height: 46px; padding: 0; font-size: 16px }
   .activity div { flex: none; padding: 0 }
   .activity a { padding: 0; font-size: 14px }
+  .news { margin-top: 52px }
+  .news .tabs { width: 100%; justify-content: space-between }
+  .news .tabs button { min-height: 44px; justify-content: center }
+  .preview summary { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; font-size: 17px }
+  .preview summary::after { grid-area: 1 / 2 / 3 / 3 }
+  .preview-body { gap: 20px 12px }
   .setup, .faq, .feedback { padding: 50px 0 }
   pre { padding: 18px; line-height: 1.65 }
   pre code { font-size: 13px }
@@ -260,7 +329,18 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   footer .brand { font-size: 21px }
   footer img { width: 25px; height: 25px }
 }
+@media (max-width: 540px) {
+  .rail .tabs { grid-template-columns: repeat(3, 1fr); gap: 3px }
+  .rail .tabs button { flex-direction: row; min-height: 42px; gap: 7px }
+  .news .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px }
+  .news .tabs button { background: var(--panel); padding: 8px 4px }
+  .news .tabs button[aria-selected=true] { background: #3d2921 }
+  .shot { width: min(100%, 360px); justify-self: center }
+  .shot span { position: static; border: 0; border-radius: 0; background: var(--panel); justify-content: center; min-height: 44px }
+  .shot:not(:hover, :focus-visible) span { opacity: 1 }
+}
 @media (max-width: 490px) {
+  nav { font-size: clamp(12px, 3.6vw, 15px) }
   .intro p { font-size: 17px }
   .actions { gap: 9px }
   .actions .button { gap: 7px; font-size: 14px; padding: 0 13px }
@@ -281,6 +361,8 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   .actions .button { padding-inline: 9px }
   .actions .button svg { display: none }
   .rail .tabs button { font-size: 12px; padding-inline: 2px }
+  .news .tabs { font-size: 14px }
+  .rail .tabs button { gap: 4px }
   .brand { font-size: 22px }
   .star { font-size: 14px }
   footer { gap: 12px }
@@ -290,6 +372,7 @@ footer .brand { font-size: 24px; margin-right: auto; color: var(--ink) }
   html { scroll-behavior: smooth }
   .art { animation: hello .6s ease-out }
   .primary svg, .star svg { transition: transform .2s }
+  .shot span { transition: opacity .15s }
   .intro .primary:hover svg { transform: translateX(3px) }
   .star:hover svg { transform: rotate(-13deg) }
   @keyframes hello { from { transform: translateY(8px) rotate(-3deg) } }
