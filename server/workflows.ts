@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { canRunAutomatically, type RequestDetail, type RequestState, type Workflow } from '../model.ts'
+import { canRunAutomatically, type Author, type RequestDetail, type RequestState, type Workflow } from '../model.ts'
 import { hash, token } from './auth.ts'
 import { channel } from './board.ts'
 import { db, events, id, Problem, transaction } from './db.ts'
@@ -35,6 +35,12 @@ if (db.prepare('PRAGMA user_version').get()?.user_version === 1) {
     PRAGMA user_version = 2;
     COMMIT;`)
 }
+if (db.prepare('PRAGMA user_version').get()?.user_version === 2) {
+  db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE request_steps ADD COLUMN agent INTEGER REFERENCES agents;
+    PRAGMA user_version = 3;
+    COMMIT;`)
+}
 
 const label = z.string().trim().min(1, 'Fill in each name and field label.').max(60, 'Use up to 60 characters for each name or option.').regex(/^[^\r\n]+$/, 'Use one line for each name.')
 const field = z.object({
@@ -49,7 +55,7 @@ const form = z.object({
   fields: z.array(field).max(12).refine(fields =>
     new Set(fields.map(f => f.label.toLowerCase())).size === fields.length, 'Use distinct field names.')
 })
-const submission = z.object({
+export const submission = z.object({
   version: id, nonce: z.uuid(), values: z.array(z.union([z.string().trim().max(2000), z.boolean()])).max(12),
   automatic: z.boolean().default(false)
 })
@@ -74,7 +80,7 @@ export function workflows(project: number, member: number, room?: string) {
     })
 }
 
-function workflow(project: number, key: number) {
+export function workflow(project: number, key: number) {
   const row = db.prepare(`SELECT ${columns} FROM workflows WHERE id=? AND project=?`).get(key, project)
   if (!row) throw new Problem('Workflow not found.', 404)
   return decode(row)
@@ -125,49 +131,50 @@ function inputsFor(item: Workflow, values: (string | boolean)[]) {
   })
 }
 
-function step(topic: number, member: number | null, state: RequestState, note = '', url = '') {
+function step(topic: number, author: Author | null, state: RequestState, note = '', url = '') {
   const now = Date.now()
   db.prepare('UPDATE topics SET state=?,updated=max(updated+1,?) WHERE id=?').run(state, now, topic)
-  db.prepare('INSERT INTO request_steps(topic,member,state,note,url,created) VALUES (?,?,?,?,?,?)')
-    .run(topic, member, state, note, url, now)
+  db.prepare('INSERT INTO request_steps(topic,member,agent,state,note,url,created) VALUES (?,?,?,?,?,?,?)')
+    .run(topic, author?.member ?? null, author?.agent ?? null, state, note, url, now)
 }
 
-function submit(project: number, member: number, key: number, input: z.infer<typeof submission>) {
-  const existing = db.prepare(`SELECT r.topic,r.workflow,r.version,r.inputs,t.project,t.member FROM requests r
+export function submit(project: number, author: Author, key: number, input: z.infer<typeof submission>) {
+  const { member, agent } = author
+  const existing = db.prepare(`SELECT r.topic,r.workflow,r.version,r.inputs,t.project,t.member,t.agent,t.state FROM requests r
     JOIN topics t ON t.id=r.topic WHERE r.nonce=?`).get(input.nonce)
   if (existing) {
     const values = (JSON.parse(String(existing.inputs)) as RequestDetail['inputs']).map(i => i.value)
-    if (existing.member !== member || existing.project !== project || existing.workflow !== key ||
+    if (existing.member !== member || existing.agent !== agent || existing.project !== project || existing.workflow !== key ||
       existing.version !== input.version || JSON.stringify(values) !== JSON.stringify(input.values)) {
       throw new Problem('This form was already submitted. Open a new form to make a separate request.', 409)
     }
-    return { topic: existing.topic }
+    return { topic: existing.topic, state: existing.state }
   }
   const item = workflow(project, key)
   if (item.paused || item.version !== input.version) throw new Problem('This form changed or was paused. Reopen it before submitting.', 409)
   const inputs = inputsFor(item, input.values)
-  if (input.automatic && !canRunAutomatically(item, member, input.values)) {
-    throw new Problem('The owner must review this request.', 403)
+  if (input.automatic && ((agent !== null && !item.runner?.rule.agents) || !canRunAutomatically(item, member, input.values))) {
+    throw new Problem('The owner must review this request. Submit it for review instead.', 403)
   }
   const body = inputs.map(i => i.label + ' — ' + (typeof i.value === 'boolean' ? i.value ? 'Yes' : 'No' : i.value || '—')).join('\n')
   if (body.length > 8000) throw new Problem('Shorten the request to 8,000 characters.')
   const topic = transaction(() => {
     const now = Date.now()
-    const result = db.prepare(`INSERT INTO topics(project,channel,member,kind,title,body,recipient,created,updated)
-      VALUES (?,?,?,'request',?,?,?,?,?)`).run(project, item.channel, member, item.name, body, item.owner, now, now)
+    const result = db.prepare(`INSERT INTO topics(project,channel,member,agent,kind,title,body,recipient,created,updated)
+      VALUES (?,?,?,?,'request',?,?,?,?,?)`).run(project, item.channel, member, agent, item.name, body, item.owner, now, now)
     const topic = Number(result.lastInsertRowid)
     db.prepare('INSERT INTO requests(topic,workflow,version,name,inputs,nonce) VALUES (?,?,?,?,?,?)')
       .run(topic, item.id, item.version, item.name, JSON.stringify(inputs), input.nonce)
     const follow = db.prepare('INSERT OR IGNORE INTO thread_reads(topic,member,following) VALUES (?,?,1)')
     follow.run(topic, member)
     follow.run(topic, item.owner)
-    step(topic, member, 'pending')
-    if (input.automatic) step(topic, member, 'queued', 'Matched the owner’s automatic approval rule.')
+    step(topic, author, 'pending')
+    if (input.automatic) step(topic, author, 'queued', 'Matched the owner’s automatic approval rule.')
     return topic
   })
   events.emit('change', project)
   if (input.automatic) events.emit('runner:' + item.id, topic)
-  return { topic }
+  return { topic, state: input.automatic ? 'queued' : 'pending' }
 }
 
 export function requestDetail(project: number, topic: number): RequestDetail {
@@ -177,7 +184,7 @@ export function requestDetail(project: number, topic: number): RequestDetail {
     JOIN topics t ON t.id=r.topic JOIN workflows w ON w.id=r.workflow
     LEFT JOIN workflow_runners a ON a.workflow=w.id WHERE w.project=? AND r.topic=?`).get(project, topic)
   if (!row) throw new Problem('Request not found.', 404)
-  const steps = db.prepare('SELECT id,member,state,note,url,created FROM request_steps WHERE topic=? ORDER BY id').all(topic)
+  const steps = db.prepare('SELECT id,member,agent,state,note,url,created FROM request_steps WHERE topic=? ORDER BY id').all(topic)
   return { workflow: Number(row.workflow), name: String(row.name), version: Number(row.version), paused: !!row.paused,
     predatesRunner: !!row.predatesRunner,
     runner: row.eligible ? { online: events.listenerCount('runner:' + row.workflow) > 0, version: Number(row.currentVersion) } : undefined,
@@ -213,7 +220,7 @@ function transition(project: number, member: number, topic: number, body: unknow
     if (state === 'queued' && (row.paused || !row.since || Number(row.version) < Number(row.since) || version !== row.currentVersion)) {
       throw new Problem('This runner is unavailable for this request. Refresh the thread or handle it manually.', 409)
     }
-    step(topic, member, state, note, url)
+    step(topic, { member, agent: null }, state, note, url)
     return row.workflow
   })
   events.emit('change', project)
@@ -226,7 +233,7 @@ const queued = `SELECT r.topic FROM requests r JOIN topics t ON t.id=r.topic
 const settings = z.discriminatedUnion('action', [
   z.object({ version: id, action: z.enum(['connect', 'disconnect']) }),
   z.object({
-    version: id, action: z.literal('rule'), members: z.array(id).max(500),
+    version: id, action: z.literal('rule'), members: z.array(id).max(500), agents: z.boolean().optional(),
     when: z.object({ field: z.int().min(0), value: z.union([z.string(), z.boolean()]) }).optional()
   })
 ])
@@ -244,7 +251,7 @@ function configure(project: number, member: number, key: number, input: z.infer<
     }
     if (!item.runner) throw new Problem('No runner is connected.', 409)
     if (input.action === 'rule') {
-      const { members, when } = input
+      const { members, agents, when } = input
       const count = db.prepare('SELECT count(*) AS n FROM members WHERE id IN (SELECT value FROM json_each(?))').get(JSON.stringify(members))
       if (count?.n !== members.length) throw new Problem('Choose distinct members of this workspace.')
       if (when) {
@@ -254,13 +261,14 @@ function configure(project: number, member: number, key: number, input: z.infer<
           throw new Problem('Choose a dropdown option or checkbox value on this form.')
         }
       }
-      db.prepare('UPDATE workflow_runners SET rule=? WHERE workflow=?').run(JSON.stringify({ members, when }), key)
+      const rule = { members, agents: members.length ? agents : undefined, when }
+      db.prepare('UPDATE workflow_runners SET rule=? WHERE workflow=?').run(JSON.stringify(rule), key)
     } else {
       db.prepare('DELETE FROM workflow_runners WHERE workflow=?').run(key)
     }
     // Never release work approved under an earlier policy to a new or differently trusted runner.
     const note = input.action === 'rule' ? 'Approval rule changed. Review again.' : 'Runner disconnected. Review again.'
-    for (const { topic } of db.prepare(queued).all(key)) step(Number(topic), member, 'pending', note)
+    for (const { topic } of db.prepare(queued).all(key)) step(Number(topic), { member, agent: null }, 'pending', note)
     return { version }
   })
   if (input.action === 'disconnect') events.emit('runner:' + key)
@@ -281,7 +289,8 @@ routes.post('/workflows/:workflow', (req, res) => {
   res.json(save(res.locals.project, res.locals.member, id.parse(Number(req.params.workflow)), req.body))
 })
 routes.post('/workflows/:workflow/requests', (req, res) => {
-  res.json(submit(res.locals.project, res.locals.member, id.parse(Number(req.params.workflow)), submission.parse(req.body)))
+  const { topic } = submit(res.locals.project, res.locals.author, id.parse(Number(req.params.workflow)), submission.parse(req.body))
+  res.json({ topic })
 })
 routes.get('/workflows/:workflow/receipts/:nonce', (req, res) => {
   const { project, member } = res.locals

@@ -21,6 +21,25 @@ export function authorLabel(team: { members: Person[]; agents: Person[] }, autho
 }
 export const screenshotLimits = { images: 4, bytes: 6 * 1024 * 1024, edge: 4096, pixels: 12_000_000, alt: 240 }
 export type Screenshot = { id: number; reply: number | null; width: number; height: number; alt: string; pins: number }
+export const mockBytes = 12 * 1024 * 1024
+export const isMockDocument = (html: string) => !html.includes('\0') && /<(?:!doctype\s+html|html|head|body)\b/i.test(html)
+// CSS viewport sizes in points. Keep the original phone dimensions for existing review links.
+export const mockSizes = {
+  fit: { label: 'Normal', width: 0, height: 0 },
+  desktop: { label: 'Desktop', width: 1280, height: 800 },
+  phone: { label: 'iPhone', width: 390, height: 844 },
+  iphone: { label: 'iPhone', width: 402, height: 874 },
+  'duo-folded': { label: 'Folded', width: 466, height: 678 },
+  'duo-upright': { label: 'Upright', width: 669, height: 951 },
+  'duo-wide': { label: 'Wide', width: 951, height: 669 }
+} as const
+export type MockSize = keyof typeof mockSizes
+export const mockAnchor = new RegExp('^#mock-(\\d+)(?:-(' + Object.keys(mockSizes).join('|') + '))?$')
+export type MockFile = { title: string; html: string }
+export type Mock = { id: number; reply: number | null; title: string; bytes: number }
+export function mockPath(project: number, topic: number, mock: number, size: MockSize = 'fit') {
+  return '/?project=' + project + '&topic=' + topic + '#mock-' + mock + (size === 'fit' ? '' : '-' + size)
+}
 export type Pin = { image: number; x: number; y: number }
 export type Receipt = { topic: number; updated: number; reply: number }
 export type SavedMessage = Author & {
@@ -53,11 +72,13 @@ export type Topic = Author & {
   version?: number
   requestNote?: string
   stepBy?: number | null
+  stepAgent?: number | null
   replies: number
   sharedBy?: number
   latest?: Reply
   screenshot?: number
   imageCount?: number
+  mock?: Pick<Mock, 'id' | 'title'>
   change?: Change
   receipt?: Receipt
   matchReply?: number
@@ -95,7 +116,7 @@ export type FocusItem = {
   topic: number; title: string; action: string; unread: boolean; onRoadmap?: boolean; reason?: string; actionAgent?: number; actionMember?: number
 }
 export type RequestState = 'pending' | 'queued' | 'running' | 'completed' | 'failed' | 'declined' | 'cancelled'
-export type RunnerRule = { members: number[]; when?: { field: number; value: string | boolean } }
+export type RunnerRule = { members: number[]; agents?: boolean; when?: { field: number; value: string | boolean } }
 export type FormField = {
   label: string; type: 'text' | 'paragraph' | 'choice' | 'checkbox'; required: boolean; hint: string; choices: string[]
 }
@@ -112,7 +133,7 @@ export type RequestDetail = {
   workflow: number; name: string; version: number; paused: boolean; predatesRunner: boolean
   runner?: { online: boolean; version: number }
   inputs: { label: string; type: FormField['type']; value: string | boolean }[]
-  steps: { id: number; state: RequestState; note: string; url: string; member: number | null; created: number }[]
+  steps: { id: number; state: RequestState; note: string; url: string; member: number | null; agent: number | null; created: number }[]
 }
 export type Board = {
   previews?: LinkPreviews
@@ -149,7 +170,7 @@ export type Scope = typeof keyScopes[number]
 export type Revision = Author & { version: number; created: number }
 export const reporting = ['milestones', 'blockers', 'quiet'] as const
 export type GuideSettings = { reporting: typeof reporting[number]; notes: Record<string, string> }
-export const skillVersion = 3
+export const skillVersion = 4
 export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
 export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }
 
