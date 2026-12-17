@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -390,7 +391,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
       params: { name: 'brief', arguments: { view: 'workflows', requests: 'pending', q: 'report' } }
     }, { ...bearer(mcp.key), accept: 'application/json, text/event-stream' })
     const brief = JSON.parse((await briefing.json()).result.content[0].text)
-    assert.deepEqual(brief.forms, [{ name: 'Prepare report', channel: 'general', owner: 2, url: origin + '/?project=1&view=workflows&form=' + id }])
+    assert.deepEqual(brief.forms, [{ workflow: id, name: 'Prepare report', channel: 'general', owner: 2, url: origin + '/?project=1&view=workflows&form=' + id }])
     assert.equal(brief.threads[0].action, 'Review in Gossip')
     assert.equal(brief.threads[0].url, origin + '/?project=1&view=workflows&topic=' + before.topic)
     const approve = { state: 'queued', version, last: detail.request.steps.at(-1).id }
@@ -769,7 +770,9 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const url = project + '/threads/' + q.topic
     await asker(project + '/replies', { ...q, body: 'Blue', answer: true }, 409)
     await tool(key, 'reply', { ...q, agent, body: 'Check map size', loopIn: [2] })
-    await asker(project + '/replies', { ...q, body: 'Print it at A4.' })
+    const mock = { title: 'Paper options', html: '<html>Print options</html>' }
+    await recipient(project + '/replies', { ...q, mock })
+    assert.equal((await asker(url)).item.state, 'open')
     await recipient(project + '/replies', { ...q, body: 'Green', answer: true })
     await recipient(project + '/replies', { ...q, body: 'Later note' })
     const { replies, item } = await asker(url)
@@ -792,6 +795,9 @@ test('a private workspace', { timeout: 20000 }, async t => {
     const after = await asker(url + '?reply=' + record.reply)
     const branch = await recipient(project + '/threads/' + moved.topic)
     assert.equal(after.moved.id, moved.topic)
+    assert.equal(after.mocks, undefined)
+    assert.deepEqual(branch.mocks, original.mocks)
+    assert.equal((await asker(url + '?mock=' + original.mocks[0].id)).moved.id, moved.topic)
     assert.equal(after.item.decisionReply, item.decisionReply)
     assert.equal(after.item.replies, original.item.replies - 2)
     assert.deepEqual(branch.replies, original.replies.slice(0, 2))
@@ -859,6 +865,101 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual(pixels, { type: 'image', mimeType: 'image/png', data: png })
     const later = await tool(key, 'screenshot', { image, offset: 1 })
     assert.deepEqual(later.pins, [])
+  })
+
+  await t.test('interactive mocks keep their own links in a discussion and its roadmap', async () => {
+    const mock = { title: 'Compass controls', html: '<!doctype html><button>private sample 🧭</button>' }
+    const post = { kind: 'discussion', title: 'Message', body: 'Try the phone layout.', mock }
+    for (const bad of [{ ...mock, html: 'other file' }, { ...mock, title: '  ' }, { ...mock, html: '<html>\0' }]) {
+      await asker(project + '/threads', { ...post, mock: bad }, 400)
+    }
+    for (const kind of ['document', 'transcript']) await asker(project + '/threads', { ...post, kind }, 400)
+    const { topic, mock: first } = await asker(project + '/threads', post)
+    const path = '/mocks/' + first
+    await request('/api' + project + path, undefined, {}, 401)
+    await recipient('/projects/2' + path, undefined, 404)
+    const login = await request('/api/login', { name: 'Sam', password: 'example-password' })
+    const cookie = login.headers.get('set-cookie').split(';')[0]
+    const response = await request('/api' + project + path, undefined, { cookie })
+    assert.match(response.headers.get('content-type'), /^application\/json/)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await response.json(), { html: mock.html })
+    const player = await request('/api' + project + '/mock-player', undefined, { cookie })
+    const policy = player.headers.get('content-security-policy')
+    assert.match(policy, /sandbox allow-scripts/)
+    assert.doesNotMatch(policy, /allow-same-origin|allow-top-navigation|allow-popups/)
+    assert.match(policy, /default-src 'none'/)
+    assert.match(policy, /form-action 'none'/)
+    assert.ok(!(await player.text()).includes(mock.html))
+    const second = { title: 'Waypoint picker', html: '<html><body>second</body></html>' }
+    const { mock: next } = await recipient(project + '/replies', { topic, mock: second, loopIn: [1] })
+    await recipient(project + '/replies', { topic, mock, loopIn: [999999] }, 400)
+    const { topics: [row] } = await asker(project + '/board?q=waypoint')
+    assert.deepEqual(row.mock, { id: next, title: second.title })
+    const original = await asker(project + '/board?q=compass+controls')
+    assert.equal(original.topics[0].mock.id, first)
+    assert.ok(!JSON.stringify(row).includes(second.html))
+    const thread = await asker(project + '/threads/' + topic)
+    assert.equal(thread.replies.length, 1)
+    assert.deepEqual(thread.mocks, [
+      { id: first, title: mock.title, reply: null, bytes: Buffer.byteLength(mock.html) },
+      { id: next, title: second.title, reply: thread.replies[0].id, bytes: Buffer.byteLength(second.html) }
+    ])
+    await asker(project + '/work/' + topic + '/roadmap', {})
+    const { key } = await asker(project + '/keys', { name: 'Reader', scope: 'read' })
+    const { discussion, feature } = await tool(key, 'roadmap', { topic })
+    assert.equal(feature.title, mock.title)
+    const links = thread.mocks.map(m => ({ ...m, url: origin + '/?project=1&topic=' + topic + '#mock-' + m.id }))
+    assert.deepEqual(discussion.mocks, links)
+    assert.ok(!JSON.stringify(discussion).includes('private sample'))
+    assert.deepEqual((await tool(key, 'read', { topic, beforeReply: thread.replies[0].id })).mocks, links.slice(0, 1))
+    assert.deepEqual(await recipient(project + path), { html: mock.html })
+  })
+
+  await t.test('an agent can share only the prepared mock and destination, once, while its key is active', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Designer', scope: 'participate' })
+    const reader = await recipient(project + '/keys', { name: 'Viewer', scope: 'read' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Sketch', task: 'Map controls' })
+    const html = '<!doctype html><p>Offline map</p>' + ' '.repeat(10 * 1024 * 1024)
+    const sha256 = createHash('sha256').update(html).digest('hex')
+    const data = { agent, sha256, title: 'Recenter', body: 'Try the compass.', loopIn: [2] }
+    const input = { ...data, channel: 'general', body: 'Needs Sam: Try the compass.' }
+    await tool(key, 'prepare_mock', { ...data, channel: 'general' }, true)
+    await tool(key, 'prepare_mock', { ...input, body: 'Needs Pat: Try the compass.' }, true)
+    await tool(reader.key, 'prepare_mock', input, true)
+    await tool(key, 'prepare_mock', { ...input, title: 'Design here' }, true)
+    await tool(key, 'prepare_mock', { ...input, topic: 1 }, true)
+    const outside = await asker('/projects/2/threads', { kind: 'discussion', title: 'Elsewhere' })
+    await tool(key, 'prepare_mock', { ...data, topic: outside.topic }, true)
+    const { uploadUrl } = await tool(key, 'prepare_mock', input)
+    const send = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/html' }, body })
+    assert.equal((await send(uploadUrl, '<html>changed</html>')).status, 400)
+    assert.equal((await asker(project + '/board?q=recenter')).topics.length, 0)
+    const published = await send(uploadUrl, html)
+    assert.equal(published.status, 200)
+    const { topic, mock, url } = await published.json()
+    assert.equal(url, origin + '/?project=1&topic=' + topic + '#mock-' + mock)
+    assert.equal((await send(uploadUrl, 'again')).status, 404)
+    const thread = await recipient(project + '/threads/' + topic)
+    assert.equal(thread.item.agent, agent)
+    assert.deepEqual(thread.item.loopIn, [2])
+    assert.equal(thread.mocks[0].bytes, Buffer.byteLength(html))
+    assert.equal(thread.item.recipient, 2)
+    const brief = await tool(reader.key, 'brief', { q: 'recenter' })
+    assert.equal(brief.threads[0].mock.url, url)
+    const note = { ...data, topic, title: 'New controls' }
+    const reply = await tool(key, 'prepare_mock', note)
+    const added = await (await send(reply.uploadUrl, html)).json()
+    assert.equal(added.topic, topic)
+    assert.notEqual(added.mock, mock)
+    const pending = await tool(key, 'prepare_mock', note)
+    const { id } = (await asker(project + '/settings')).keys.find(k => k.name === 'Designer')
+    await asker(project + '/revoke', { key: id })
+    assert.equal((await send(pending.uploadUrl, 'withdrawn')).status, 403)
+    const result = await tool(reader.key, 'read', { topic })
+    assert.equal(result.replies.length, 1)
+    assert.equal(result.replies[0].agent, agent)
+    assert.equal(result.mocks[1].reply, result.replies[0].id)
   })
 
   await t.test('handoffs share Board ownership, collision warnings and the existing thread', async () => {
@@ -1347,5 +1448,102 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(shared.change.kind, 'share')
     assert.equal(shared.change.reply, latest.id)
     assert.equal((await asker(route)).topics.length, 1)
+  })
+
+  await t.test('MCP requests use the current form and preserve the requester across retries and review', async () => {
+    const name = 'Order samples'
+    const { id: workflow } = await recipient(workflows, { ...form, name })
+    const path = workflows + '/' + workflow
+    const reader = await asker(project + '/keys', { name: 'Reader', scope: 'read' })
+    const outside = await asker('/projects/2/keys', { name: 'Other project', scope: 'participate' })
+    const { key } = await asker(project + '/keys', { name: 'Samples', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Maple', task: 'Order samples', quiet: true })
+    const brief = await tool(key, 'brief', { view: 'workflows', q: name })
+    assert.equal(brief.forms[0].workflow, workflow)
+    assert.deepEqual(brief.workflowTools, ['workflow_form', 'submit_workflow'])
+    assert.deepEqual((await tool(reader.key, 'guide', {})).workflowTools, ['workflow_form'])
+    const preview = await tool(reader.key, 'workflow_form', { workflow })
+    assert.equal(preview.canSubmit, false)
+    assert.equal(preview.nonce, undefined)
+    assert.deepEqual(preview.fields, form.fields.map(field => ({ choices: [], hint: '', ...field })))
+    await tool(outside.key, 'workflow_form', { workflow }, true)
+    const { version, nonce } = await tool(key, 'workflow_form', { workflow })
+    const input = { workflow, agent, version, nonce, values: submission().values }
+    const send = (changes, fails = true) => tool(key, 'submit_workflow', { ...input, ...changes }, fails)
+    await tool(reader.key, 'submit_workflow', input, true)
+    const foreign = await tool(outside.key, 'check_in', { name: 'Elm', task: 'Other', quiet: true })
+    await tool(outside.key, 'submit_workflow', { ...input, agent: foreign.id }, true)
+    await send({ agent: foreign.id })
+    await send({ member: 2 })
+    await send({ values: ['main', 'Other', '', false] })
+    await send({ values: ['', 'Team', '', false] })
+    await send({ values: ['main', 'Team', '', 'false'] })
+    const [saved, again] = await Promise.all([send({}, false), send({}, false)])
+    assert.deepEqual(again, saved)
+    const { topic } = saved
+    assert.deepEqual(saved, { topic, state: 'pending', url: origin + '/?project=1&view=workflows&topic=' + topic })
+    await send({ values: ['another', 'Team', '', false] })
+    await asker(path + '/requests', input, 409)
+    const { item, request: detail } = await tool(reader.key, 'read', { topic })
+    assert.deepEqual([item.kind, item.member, item.agent, item.recipient], ['request', 1, agent, 2])
+    assert.equal((await recipient(project + '/board?view=activity')).topics.find(t => t.id === topic).stepAgent, agent)
+    assert.deepEqual(detail.inputs.map(field => field.value), input.values)
+    assert.deepEqual(detail.steps.map(s => s.agent), [agent])
+    assert.equal((await needs(recipient, topic)).nextAction, 'Review request')
+    assert.equal((await recipient(project + '/board?view=catchup')).topics.find(t => t.id === topic).change.agent, agent)
+    await recipient(project + '/requests/' + topic, { state: 'running' })
+    assert.equal((await send({}, false)).state, 'running')
+    assert.equal((await tool(key, 'read', { topic })).request.steps.at(-1).agent, null)
+    await recipient(path, { ...form, name, version, paused: true })
+    const paused = await tool(key, 'workflow_form', { workflow })
+    assert.equal(paused.canSubmit, false)
+    await send({ nonce: crypto.randomUUID() })
+    await send({ nonce: crypto.randomUUID(), version: paused.version })
+  })
+
+  await t.test('an agent can queue only when the owner includes agents and every rule matches', async () => {
+    const { id: workflow } = await recipient(workflows, { ...form, name: 'Generate proof' })
+    const config = workflows + '/' + workflow + '/runner'
+    const runner = await recipient(config, { action: 'connect', version: 1 })
+    const rule = { action: 'rule', members: [1], when: { field: 1, value: 'Team' } }
+    const policy = await recipient(config, { ...rule, version: runner.version })
+    const { key } = await asker(project + '/keys', { name: 'Print', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Press', task: 'Generate proof', quiet: true })
+    const inspect = () => tool(key, 'workflow_form', { workflow })
+    const original = await inspect()
+    assert.equal(original.canQueue, false)
+    const input = { workflow, agent, version: original.version, nonce: original.nonce, values: submission().values, automatic: true }
+    await tool(key, 'submit_workflow', input, true)
+    await asker(config, { ...rule, agents: true, version: policy.version }, 403)
+    await recipient(config, { ...rule, agents: true, version: policy.version })
+    await tool(key, 'submit_workflow', input, true)
+    const current = await inspect()
+    assert.equal(current.canQueue, true)
+    assert.deepEqual(current.queueWhen, { field: 'Audience', value: 'Team' })
+    assert.ok(!JSON.stringify(current).includes(runner.key))
+    const other = await recipient(project + '/keys', { name: 'Other', scope: 'documents' })
+    const foreign = await tool(other.key, 'check_in', { name: 'Pine', task: 'Review', quiet: true })
+    const send = { ...input, version: current.version, nonce: current.nonce }
+    await tool(other.key, 'submit_workflow', { ...send, agent: foreign.id }, true)
+    await tool(key, 'submit_workflow', { ...send, values: ['main', 'Partners', '', false] }, true)
+    const manual = await tool(key, 'submit_workflow', { ...send, automatic: false, nonce: (await inspect()).nonce })
+    assert.equal(manual.state, 'pending')
+    await request(runnerPath + manual.topic + '/claim', {}, bearer(runner.key), 409)
+    const queued = await tool(key, 'submit_workflow', send)
+    assert.equal(queued.state, 'queued')
+    assert.deepEqual(await tool(key, 'submit_workflow', send), queued)
+    const claim = runnerPath + queued.topic + '/claim'
+    const job = await (await request(claim, {}, bearer(runner.key))).json()
+    assert.equal(job.requester, 1)
+    assert.deepEqual(job.inputs.map(i => i.value), send.values)
+    assert.equal((await tool(key, 'submit_workflow', send)).state, 'running')
+    await request(claim, {}, bearer(runner.key), 409)
+    const { request: detail } = await tool(key, 'read', { topic: queued.topic })
+    assert.deepEqual(detail.steps.map(s => s.agent), [agent, agent, null])
+    const next = await tool(key, 'submit_workflow', { ...send, nonce: (await inspect()).nonce })
+    await recipient(config, { ...rule, agents: false, version: current.version })
+    assert.equal((await inspect()).canQueue, false)
+    assert.equal((await tool(key, 'read', { topic: next.topic })).item.state, 'pending')
+    await request(runnerPath + next.topic + '/claim', {}, bearer(runner.key), 409)
   })
 })

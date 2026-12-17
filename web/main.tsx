@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, AlarmClock, Bell, Bookmark, Bot, History, ChevronDown, CircleHelp, BookOpen, FileText, Hash, House, Inbox, Lightbulb, LogOut, MessageCircle, Map as MapIcon, Menu, PanelLeft, Plus, Settings, SquareKanban, Star, UserPlus, Workflow as Flow } from 'lucide-react'
-import { digestSize, idleAfter, type Digest, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
+import { digestSize, idleAfter, mockAnchor, type Digest, type Account, type Agent, type Board, type Kind, type Workflow } from '../model.ts'
 import { Modal } from './modal.tsx'
 import { tabDrafts } from './draft.ts'
 import { Switcher, type Shortcut } from './switcher.tsx'
@@ -172,7 +172,8 @@ function Workspace({ account }: { account: Account }) {
     if (dialog === 'request' && workflow) params.set('form', String(workflow.id))
     const push = pushNext.current
     pushNext.current = false
-    const hash = !push && topic && Number(new URLSearchParams(location.search).get('topic')) === topic && /^#(reply|step|screenshot)-\d+$/.test(location.hash) ? location.hash : ''
+    const linked = /^#(reply|step|screenshot)-\d+$/.test(location.hash) || mockAnchor.test(location.hash)
+    const hash = !push && topic && linked && Number(new URLSearchParams(location.search).get('topic')) === topic ? location.hash : ''
     const url = '?' + params + hash
     const current = push ? null : history.state
     // WebKit limits history writes, so save the query once its results arrive.
@@ -311,12 +312,12 @@ function Workspace({ account }: { account: Account }) {
     setMenu(false)
     setError('')
   }
-  function openThread(id: number, { compose, image, reply }: { compose?: boolean; image?: number; reply?: number } = {}) {
+  function openThread(id: number, { compose, image, mock, reply }: { compose?: boolean; image?: number; mock?: number; reply?: number } = {}) {
     const match = board?.topics.find(t => t.id === id)
     const change = !search && match?.change
     const jump = reply ?? (match?.matchReply || (change && change.reply) || (!change && view !== 'activity' && match?.agentReply))
     const step = match?.matchStep?.id || (change && change.step)
-    const hash = image ? 'screenshot-' + image : jump ? 'reply-' + jump : step ? 'step-' + step : ''
+    const hash = mock ? 'mock-' + mock : image ? 'screenshot-' + image : jump ? 'reply-' + jump : step ? 'step-' + step : ''
     if (id === topic) {
       if (hash || reply === 0) location.hash = hash
       if (reply === 0) document.querySelector('.thread')?.scrollTo(0, 0)
@@ -644,7 +645,7 @@ function Workspace({ account }: { account: Account }) {
                 <span className="due-dot"/>{board.due === 1 ? '1 reminder due' : board.due + ' reminders due'}<ArrowRight/></button>}
               {activity && <Activity board={board} checkIns={!before && !channel} timeline={timeline} team={() => setDialog('team')}
                 render={item => <Row key={item.id} base={base} board={board} item={item} member={user.id} selected={topic === item.id}
-                  timeline open={() => openThread(item.id)} inspect={() => openThread(item.id, { image: item.screenshot })}/>}/>}
+                  timeline open={() => openThread(item.id)} inspect={mock => openThread(item.id, mock ? { mock } : { image: item.screenshot })}/>}/>}
               {(clean || needs) && <Attention board={board} member={user.id} selected={topic} all={needs} first={!before}
                 open={openThread} feature={openFeature} timeline={timeline}/>}
               {chat && board.topics.length === 40 && <button className="secondary" onClick={older}>Older messages</button>}
@@ -655,7 +656,7 @@ function Workspace({ account }: { account: Account }) {
                 posters={posters} channel={chat || posters} previous={items[index - 1]} regroup={posters || index % 5 === 0}
                 selected={topic === item.id} member={user.id} item={item} board={board}
                 open={() => openThread(item.id, { compose: posters && !item.replies })}
-                inspect={() => openThread(item.id, { image: item.screenshot })} key={item.id}/>)}
+                inspect={mock => openThread(item.id, mock ? { mock } : { image: item.screenshot })} key={item.id}/>)}
               {!activity && !needs && !catching && !board.topics.length && <section className="empty">
                 {clean && <img src={illustration} alt=""/>}
                 <h2>{clean ? 'Start the conversation' : search ? 'No matching discussions' : view === 'inbox' ? 'Inbox clear' : 'Nothing here yet'}</h2>

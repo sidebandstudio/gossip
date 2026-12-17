@@ -154,8 +154,9 @@ function record(project: number, topic: number, version: number, author: Author,
 }
 
 export function startPlan(project: number, topic: number, author: Author, now: number, links: z.infer<typeof linkList> = []) {
-  const item = db.prepare(`SELECT title,body,(SELECT alt FROM screenshots WHERE topic=topics.id AND reply IS NULL
-    AND alt!='' ORDER BY id LIMIT 1) AS caption FROM topics WHERE id=? AND project=?`).get(topic, project)!
+  const item = db.prepare(`SELECT title,body,coalesce((SELECT title FROM mocks WHERE topic=topics.id AND reply IS NULL),
+    (SELECT alt FROM screenshots WHERE topic=topics.id AND reply IS NULL AND alt!='' ORDER BY id LIMIT 1))
+    AS caption FROM topics WHERE id=? AND project=?`).get(topic, project)!
   const title = item.title === 'Message' ? String(item.caption || item.body).split('\n')[0].slice(0, 140) || null : null
   db.prepare('INSERT INTO handoffs(topic,version,title) VALUES (?,1,?)').run(topic, title)
   for (const l of links) addLink(project, topic, author, l, now)

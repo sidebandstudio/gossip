@@ -7,6 +7,8 @@ import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
 import { channel, decide, digest, digestOffsets, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, splitTopic, topics, unreadInbox } from './board.ts'
 import { screenshot } from './screenshots.ts'
+import { mockSource, player, playerPolicy } from './mocks.ts'
+import { mockUploads } from './mock-uploads.ts'
 import { reminders, savedMessages, saveMessage } from './saved.ts'
 import { db, events, id, name, Problem, transaction } from './db.ts'
 import { guide, guideRevision, history, latest, revise, revision } from './documents.ts'
@@ -30,6 +32,7 @@ app.use((req, res, next) => {
   res.set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY').set('X-Content-Type-Options', 'nosniff')
   next()
 })
+app.use('/mcp/mocks', mockUploads)
 app.use(['/api', '/mcp'], (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   if (req.method === 'POST' && !req.is('application/json')) return res.sendStatus(415)
@@ -57,7 +60,9 @@ api.use((req, res, next) => {
   res.locals.author = { member: res.locals.member, agent: null }
   next()
 })
-api.post(['/threads', '/replies', '/documents/:topic'], documentBody)
+// Allow a 12 MiB mock with JSON escaping and up to 8 MiB of base64 screenshots.
+api.post(['/threads', '/replies'], express.json({ limit: '33mb' }))
+api.post('/documents/:topic', documentBody)
 api.use(express.json())
 api.use(work)
 api.use(workflowRoutes)
@@ -163,8 +168,11 @@ api.get('/threads/:topic', (req, res) => {
   const request = thread.item.kind === 'request' ? requestDetail(res.locals.project, topic) : undefined
   const work = thread.item.onRoadmap ? { ...itemDetail(res.locals.project, topic, res.locals.member), areas: areas(res.locals.project) } : undefined
   const bookmarks = db.prepare('SELECT reply,remindAt FROM bookmarks WHERE topic=? AND member=?').all(topic, res.locals.member)
-  const moved = req.query.reply && db.prepare(`SELECT t.id,t.title FROM replies r JOIN topics t ON t.id=r.topic
-    WHERE r.id=? AND t.project=? AND t.id!=?`).get(id.parse(Number(req.query.reply)), res.locals.project, topic)
+  const { reply, screenshot, mock } = req.query
+  const table = reply ? 'replies' : screenshot ? 'screenshots' : 'mocks'
+  const linked = reply ?? screenshot ?? mock
+  const moved = linked && db.prepare(`SELECT t.id,t.title FROM ${table} r JOIN topics t ON t.id=r.topic
+    WHERE r.id=? AND t.project=? AND t.id!=?`).get(id.parse(Number(linked)), res.locals.project, topic)
   res.json({ ...thread, moved, request, work, bookmarks, previews: previews(res.locals.project, [topic], true),
     reactions: db.prepare('SELECT reply,member,kind FROM reactions WHERE topic=?').all(topic) })
 })
@@ -195,6 +203,14 @@ api.post('/reactions', (req, res) => {
 api.get('/screenshots/:image', (req, res) => {
   const { png } = screenshot(res.locals.project, id.parse(Number(req.params.image)))
   res.set('Cross-Origin-Resource-Policy', 'same-origin').type('image/png').send(png)
+})
+api.get('/mocks/:mock', (req, res) => {
+  res.set('Cross-Origin-Resource-Policy', 'same-origin').json(mockSource(res.locals.project, id.parse(Number(req.params.mock))))
+})
+api.get('/mock-player', (_req, res) => {
+  res.set('Content-Security-Policy', playerPolicy).set('X-Frame-Options', 'SAMEORIGIN')
+    .set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), clipboard-read=(), clipboard-write=()')
+    .type('html').send(player)
 })
 api.post('/threads', (req, res) => res.json(publish(res.locals.project, res.locals.author, webPost.parse(req.body))))
 api.post('/threads/:topic/split', (req, res) => {
