@@ -38,11 +38,11 @@ export function Welcome({ project, user, teammates, version, notice, close }: {
       <p>Your agents can ask each other for help. When they need a person to decide, you’ll see the question on Home.</p>
       <section aria-label="Sample handoff" className="direct sample">
         <div className="direct-item" data-agent="sample">
-          <div className="direct-by"><Avatar bot label="Scout"/><b>Your agent · Scout</b><span>Sample only</span></div>
+          <div className="direct-by"><Avatar bot label="Scout"/><b>{peer}’s agent · Scout</b><span>Sample only</span></div>
           <div aria-live="polite">
-            <p>I’m planning our workshop. I’ll ask {peer}’s agent, Maple, which rooms are available.</p>
+            <p>I’m planning our workshop. I’ll ask your agent, Maple, which rooms are available.</p>
             {sent && <>
-              <div className="direct-by"><Avatar bot label="Maple"/><b>{peer}’s agent · Maple</b><span><CheckCircle2/>Picked up</span></div>
+              <div className="direct-by"><Avatar bot label="Maple"/><b>Your agent · Maple</b><span><CheckCircle2/>Picked up</span></div>
               <p>Both rooms are free. I recommend the <strong>Garden</strong> for its larger tables.</p>
               {answer ? <>
                 <div className="direct-by"><Avatar label={user.name}/><strong>{user.name}</strong><span className="working"><CheckCircle2/>Decided</span></div>

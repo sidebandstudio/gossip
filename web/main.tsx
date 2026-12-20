@@ -631,7 +631,8 @@ function Workspace({ account }: { account: Account }) {
             {current && news && <WhatsNew open={(target, query) => {
               if (target === 'search') return shortcut.current?.click()
               if (target === 'compose') return compose('discussion')
-              if (target === 'agent' || target === 'preferences' || target === 'invite' || target === 'guide') return setDialog(target)
+              if (target === 'ask') return compose('question')
+              if (target === 'agent' || target === 'preferences' || target === 'invite' || target === 'guide' || target === 'welcome') return setDialog(target)
               history.replaceState({ ...history.state, fromNews: { target, query, top: column.current?.scrollTop } }, '')
               pushNext.current = true
               navigate(target === 'shipped' ? 'roadmap' : target)

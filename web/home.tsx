@@ -53,6 +53,9 @@ export function NeedsYou({ board, base, open, selected, first, refresh }: {
         <button className="direct-title" title={ask} aria-current={item.id === selected || undefined} onClick={() => open(item.id)}>
           <span>{ask}</span><ChevronRight/>
         </button>
+        {item.agentQuestion?.reason && <p><CircleHelp/>{item.agentQuestion.escalatedBy ?
+          authorLabel(board, { member: item.agentQuestion.escalatedBy, agent: item.agentQuestion.escalatedByAgent }) :
+          'Response deadline'} · {item.agentQuestion.reason}</p>}
         {pick && <p><Bot/>{board.agents.find(a => a.id === item.agent)?.name} recommends <strong>{pick}</strong></p>}
         <div className="direct-actions" role="group" aria-label={ask}>
           {choices ? choices.map(choice => <button key={choice} disabled={!!sending} className="secondary"
@@ -176,8 +179,8 @@ export function CatchUp({ base, board, selected, first, open, refresh, needs }: 
     {board.topics.map(t => {
       const change = t.change!
       const agent = change.agent && board.agents.find(a => a.id === change.agent)
-      const name = change.member ? authorLabel(board, change) : 'Workflow runner'
-      const action = change.kind === 'reply' ? 'replied' : change.kind === 'share' ? 'shared a message'
+      const name = change.member ? authorLabel(board, change) : change.kind === 'escalation' ? 'Gossip' : 'Workflow runner'
+      const action = change.kind === 'escalation' ? 'asked you to step in' : change.kind === 'reply' ? 'replied' : change.kind === 'share' ? 'shared a message'
         : change.kind === 'revision' ? 'published v' + change.version : change.kind === 'decision' ? t.state
         : change.kind === 'step' ? 'updated a request' : t.kind === 'question' ? 'asked' : 'posted'
       const message = t.kind === 'discussion' && t.title === 'Message'

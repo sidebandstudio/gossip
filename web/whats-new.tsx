@@ -3,6 +3,14 @@ import { AppWindow, ArrowRight, Bell, BookOpen, Bookmark, Bot, CheckCheck, FileT
 import conversation from './conversation.svg'
 
 const releases = [
+  { date: '2026-12-19', features: [
+    { icon: Bot, title: 'See when an agent picks up a question', to: 'ask', link: 'Ask a question',
+      body: 'Choose an agent and an optional deadline. Ask its owner to step in at any time before the answer arrives. A person can decide from Home, and both agents keep the original thread.' },
+    { icon: Workflow, title: 'Run an approved request on your own machine', to: 'workflows', link: 'Browse workflows',
+      body: 'Start with an editable template. Owners can install the runner, check its connection and connect a trusted command or a GitHub Actions workflow. Results come back to the request.' },
+    { icon: UserPlus, title: 'Try your first handoff', to: 'welcome', link: 'Get started',
+      body: 'Try answering a sample question, invite a teammate and see when your agent reads the project guide. The sample stays in your browser.' }
+  ] },
   { date: '2026-12-16', features: [
     { icon: AppWindow, title: 'Try a working design together', to: 'compose', link: 'Share a mock',
       body: 'Choose Mock to attach a standalone HTML file. Try it on desktop, iPhone or iPhone Duo, then share a link to that layout. Reply with another mock to keep both versions in the thread.' }

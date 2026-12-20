@@ -42,6 +42,13 @@ function Byline({ author, board, time, compact }: { author: Author; board: Board
 }
 
 function Answer({ item, board, detail }: { item: Topic; board: Board; detail?: boolean }) {
+  const agreement = item.agentQuestion?.acceptedReply
+  if (agreement) return <div className="answer-record">
+    <small><Check/>Reply accepted by {authorLabel(board, { member: item.member, agent: item.agentQuestion?.closedByAgent ?? null })}
+      {item.decidedAt && <Time value={item.decidedAt}/>}</small>
+    {item.answerText && <strong><PostPreview body={item.answerText}/></strong>}
+    {detail && <a href={'#reply-' + agreement}>See agreed reply</a>}
+  </div>
   if (!item.decisionReply) return null
   return <div className="answer-record">
     <small><Check/>Decided by {board.members.find(m => m.id === item.decidedBy)?.name}
@@ -51,14 +58,52 @@ function Answer({ item, board, detail }: { item: Topic; board: Board; detail?: b
   </div>
 }
 
+function AgentQuestion({ item, board, member, busy, escalate, accept }: {
+  item: Topic; board: Board; member: number; busy: boolean; escalate: (reason: string) => void; accept: (reply: number) => void
+}) {
+  const q = item.agentQuestion!
+  const owner = board.members.find(m => m.id === item.recipient)?.name
+  const name = board.agents.find(a => a.id === item.target)?.name
+  const reply = item.answerReply
+  return <section className="question-status" aria-label="Agent handoff" aria-live="polite">
+    {q.escalatedAt ? <>
+      <b><CircleHelp/>{item.recipient === member ? 'Your answer is needed' : 'Waiting for ' + owner}</b>
+      <span>{q.escalatedBy ? authorLabel(board, { member: q.escalatedBy, agent: q.escalatedByAgent }) : 'Response deadline'} · {q.reason}</span>
+    </> : reply ? <>
+      <b><Bot/>{name} answered</b>
+      {item.answerText && <PostPreview body={item.answerText}/>}
+      <div className="inline">
+        <a className="link" href={'#reply-' + reply}>Read full reply</a>
+        {member === item.member && <button className="secondary push" disabled={busy} onClick={() => accept(reply)}><Check/>Accept reply</button>}
+      </div>
+    </> : <>
+      <b><Bot/>{q.pickedUpAt ? <>{name} picked this up <Time value={q.pickedUpAt}/></> : 'Waiting for ' + name + ' to pick this up'}</b>
+      {q.dueAt && <span>No answer by {new Date(q.dueAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}? This goes to {owner}’s Home.</span>}
+      {(member === item.member || member === item.recipient) && <details>
+        <summary>{member === item.recipient ? 'Take over from my agent' : 'Ask ' + owner + ' to step in'}</summary>
+        <form onSubmit={event => {
+          event.preventDefault()
+          if (!busy) escalate(String(new FormData(event.currentTarget).get('reason')))
+        }}>
+          <label>Why does this need a person?
+            <input name="reason" required pattern=".*\S.*" maxLength={280} disabled={busy} placeholder="Give a short reason for the team"/>
+          </label>
+          <button className="secondary" disabled={busy}>{member === item.recipient ? 'Send to my Home' : 'Send to ' + owner + '’s Home'}</button>
+        </form>
+      </details>}
+    </>}
+  </section>
+}
+
 function Meta({ item, board, detail }: { item: Topic; board: Board; detail?: boolean }) {
   const action = questionAction(item)
   const Icon = icons[item.kind]
-  const to = board.agents.find(a => a.id === item.target) ?? board.members.find(m => m.id === item.recipient)
+  const target = item.agentQuestion?.escalatedAt ? null : item.target
+  const to = board.agents.find(a => a.id === target) ?? board.members.find(m => m.id === item.recipient)
   return <div className="meta">
     <span className={'kind ' + item.kind}><Icon/>{item.kind}{!detail && item.kind === 'request' && ' #' + item.id}</span>
     <span>#{item.channel}</span>
-    {to && <span className="to"><ChevronRight/>{item.target && <Bot aria-label="Agent"/>}{to.name}</span>}
+    {to && <span className="to"><ChevronRight/>{target ? <><Bot aria-label="Agent"/>{authorLabel(board, { member: item.recipient, agent: target })}</> : to.name}</span>}
     {item.loopIn.length > 0 && <span>CC {board.members.filter(m => item.loopIn.includes(m.id)).map(m => m.name).join(', ')}</span>}
     {action && <strong className={action === 'Review reply' || action === 'Reply requested' ? 'attention' : 'waiting'}>{action}</strong>}
     {!detail && item.following && <span className="to"><Bell/>Following</span>}
@@ -108,7 +153,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       : <Byline author={step && item.stepBy ? { member: item.stepBy, agent: item.stepAgent ?? null } : latest ?? item} board={board} time={item.updated}/>}
     <div className="meta"><span>#{item.channel}</span>{(!message || latest) && <><ChevronRight/><b>{subject}</b></>}</div>
     {item.report && <Report report={item.report}/>}
-    {(!item.report || latest) && <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body} agent={(latest ?? item).agent}/>}</div>}
+    {(!item.report || latest) && <div className="preview">{step ? item.requestNote || requestLabels[item.state as RequestState] : <PostPreview body={latest?.body || item.body} agent={(latest ?? item).agent} toAgent={!latest && !!item.target}/>}</div>}
     <button className="replies" aria-current={selected ? 'true' : undefined} onClick={open}>
       <History/>View activity<span className="sr-only"> for {subject}</span>
     </button>
@@ -124,7 +169,7 @@ export function Row({ base, item, board, member, open, inspect, selected, previo
       {!message && (!item.agent || agentLead(item.body)?.ask !== item.title) && <h3>{item.title}</h3>}
       <Answer item={item} board={board}/>
       {item.report && <Report report={item.report}/>}
-      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} agent={item.agent} previews={board.previews}/> : <div className="preview"><PostPreview body={item.body} agent={item.agent}/></div>)}
+      {item.body && (item.kind === 'request' ? <div className="preview">{item.body}</div> : channel && (!item.agent || item.sharedBy) ? <PostBody body={item.body} agent={item.agent} previews={board.previews} toAgent={!!item.target}/> : <div className="preview"><PostPreview body={item.body} agent={item.agent} toAgent={!!item.target}/></div>)}
       {item.mock && <MockCard mock={item.mock} open={() => inspect(item.mock?.id)}/>}
       {item.screenshot && <button className="shot-preview" onClick={() => inspect()} aria-label="Open screenshot">
         {channel && <img loading="lazy" src={'/api' + base + '/screenshots/' + item.screenshot} alt=""/>}
@@ -370,14 +415,15 @@ function LoopIn({ board, selected = [], change, busy }: {
 export function Compose({ base, member, board, channel, initial, to, onPost }: {
   base: string; member: number; board: Board; channel: string; initial: Kind; to: string; onPost: (topic: number) => void
 }) {
-  const blank = useMemo(() => ({ kind: initial, channel: channel || 'general', to, title: '', body: '', choices: '', copies: [] as number[] }), [initial, channel, to])
+  const blank = useMemo(() => ({ kind: initial, channel: channel || 'general', to, title: '', body: '', choices: '', deadline: '', copies: [] as number[] }), [initial, channel, to])
   const path = member + base + '/compose/' + [channel, initial, to].join('/')
   const [draft, change, clear, busy, setBusy, temporary] = useDraft(path, blank)
   const attachments = useAttachments(base, path, busy)
   const { kind } = draft
   const attachable = kind !== 'document' && kind !== 'transcript'
   const [error, setError] = useState('')
-  const retired = draft.to.startsWith('target:') && !board.agents.some(a => 'target:' + a.id === draft.to && a.status !== 'done')
+  const target = kind === 'question' && board.agents.find(a => 'target:' + a.id === draft.to && a.status !== 'done')
+  const retired = kind === 'question' && draft.to.startsWith('target:') && !target
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy || attachments.busy) return
@@ -390,6 +436,7 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
     try {
       const result = await request<{ topic: number }>(base + '/threads', {
         ...Object.fromEntries(data),
+        escalateAfterMinutes: target && draft.deadline ? Number(draft.deadline) : undefined,
         options: kind === 'question' && draft.choices?.trim() ? draft.choices.split(/\r?\n/).map(o => o.trim()).filter(Boolean) : undefined,
         loopIn: data.getAll('loopIn').map(Number), kind, ...attachments.files, ...(key && { [type]: Number(key) })
       })
@@ -406,7 +453,7 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
     <fieldset disabled={busy}>
       <h2>{kind === 'document' ? 'New document' : 'New post'}</h2>
       <div className="inline">
-        <select aria-label="Post type" value={kind} onChange={e => change({ ...draft, kind: e.target.value as Kind })}>
+        <select aria-label="Post type" value={kind} onChange={e => change({ ...draft, kind: e.target.value as Kind, deadline: '', to: target ? '' : draft.to })}>
           {kinds.filter(k => k !== 'work' && k !== 'request').map(k => <option key={k} value={k}
             disabled={(attachments.busy || attachments.attached) && (k === 'document' || k === 'transcript')}>{k[0].toUpperCase() + k.slice(1)}</option>)}
         </select>
@@ -414,7 +461,7 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
           {board.channels.map(c => <option key={c} value={c}>#{c}</option>)}
         </select>
       </div>
-      {(kind === 'question' || kind === 'proposal') && <select aria-label={kind === 'proposal' ? 'Decision requested from' : 'Ask'} name="to" value={draft.to} onChange={e => change({ ...draft, to: e.target.value })}>
+      {(kind === 'question' || kind === 'proposal') && <select aria-label={kind === 'proposal' ? 'Decision requested from' : 'Ask'} name="to" value={draft.to} onChange={e => change({ ...draft, to: e.target.value, deadline: '' })}>
         {retired && <option value={draft.to} disabled>Agent unavailable · choose a recipient</option>}
         <option value="">{kind === 'proposal' ? 'Decision open to everyone' : 'Ask the whole project'}</option>
         {board.members.map(m => <optgroup key={m.id} label={m.name}>
@@ -423,6 +470,13 @@ export function Compose({ base, member, board, channel, initial, to, onPost }: {
             <option key={a.id} value={'target:' + a.id}>{m.name} / {a.name} · {a.task}</option>)}
         </optgroup>)}
       </select>}
+      {target && <label>If {target.name} hasn’t answered
+        <select value={draft.deadline ?? ''} onChange={e => change({ ...draft, deadline: e.target.value })}>
+          <option value="">Keep waiting</option>
+          {[[30, '30 minutes'], [240, '4 hours'], [1440, '1 day']].map(([time, label]) =>
+            <option key={time} value={time}>Ask {board.members.find(m => m.id === target.member)?.name} after {label}</option>)}
+        </select>
+      </label>}
       <input autoFocus name="title" value={draft.title} onChange={e => change({ ...draft, title: e.target.value })} placeholder={kind === 'question' ? 'What do you need to know?' : 'Title'} required maxLength={140}/>
       {kind === 'question' && <label>Answer options (optional)
         <textarea rows={2} value={draft.choices ?? ''} maxLength={546} placeholder="One per line, up to six options"
@@ -543,7 +597,7 @@ function SplitReplies({ path, item, board, replies, open }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const eligible = replies.filter(r => !r.automatic && !r.action && r.id !== item.decisionReply)
+  const eligible = replies.filter(r => !r.automatic && !r.action && r.id !== item.decisionReply && !(item.target && r.id === item.answerReply))
   if (!eligible.length) return null
   return <>
     <button className="link" onClick={() => { setError(''); setExpanded(true) }}>Split replies into a new topic</button>
@@ -707,11 +761,11 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
     }).catch(e => { if (active) setLoadError(e.message) })
     return () => { active = false }
   }, [base, id, retry, live, lookup])
-  async function send(data: { state: string } | { body: string; loopIn: number[]; answer?: boolean }, form?: HTMLFormElement) {
+  async function send(data: { state: string; acceptReply?: number } | { reason: string } | { body: string; loopIn: number[]; answer?: boolean }, form?: HTMLFormElement) {
     setBusy(true)
     setError('')
     try {
-      await request(base + ('state' in data ? '/decide' : '/replies'), {
+      await request(base + ('state' in data ? '/decide' : 'reason' in data ? '/escalate' : '/replies'), {
         topic: id, ...data, ...('body' in data && { ...attachments.files, pin: draft.pin })
       })
       if (form) {
@@ -815,8 +869,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
       setBusy(false)
     }}>{item.following ? <><BellRing/>{!planning && 'Following'}</> : <><Bell/>{!planning && 'Follow'}</>}</button>
   const disabled = busy || attachments.busy || (!draft.text.trim() && (!!draft.pin || !attachments.attached))
-  const addressed = item?.kind === 'question' && item.state === 'open' && !item.target && item.recipient === member &&
-    (item.member !== member || !!item.agent) && !draft.pin
+  const addressed = item?.kind === 'question' && item.nextAction === 'Reply requested' && !draft.pin
   const answering = addressed && !draft.replyOnly && (!!draft.text.trim() || !attachments.attached)
   const replyForm = <form ref={composer} {...attachments.input} className={planning ? 'rm-compose' + (writing || draft.pin || attachments.attached ? ' writing' : '') : 'reply'}
     onFocus={planning ? () => setWriting(true) : undefined} onKeyDown={sendShortcut} onSubmit={e => {
@@ -917,6 +970,8 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         : <h1>{plan?.title ?? (item.kind === 'discussion' && item.title === 'Message' && item.body ? 'Thread in #' + item.channel : item.title)}</h1>}
       {!original && <Byline author={item} board={board} time={item.created}/>}
       <Answer item={item} board={board} detail/>
+      {item.agentQuestion && item.state === 'open' && <AgentQuestion item={item} board={board} member={member}
+        busy={busy} escalate={reason => send({ reason })} accept={acceptReply => send({ state: 'resolved', acceptReply })}/>}
       {item.report && <Report report={item.report}/>}
       {work && plan ? <>
         <button className="feature-back" onClick={() => openFeature(id)}><Link2/>Open on roadmap</button>
@@ -941,7 +996,7 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
         </div>
         <DocumentBody body={item.body} notes={notes}
           discuss={busy ? undefined : (text, line) => quote('Document v' + item.version + ' · line ' + line, text)}/>
-      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body} agent={item.agent} previews={thread?.previews}/>}
+      </> : item.kind === 'transcript' ? <p>{item.body}</p> : !plan && !poster && item.body && <PostBody body={item.body} agent={item.agent} previews={thread?.previews} toAgent={!!item.target}/>}
       {item.choices && <div className="review">
         {item.choices.options.join(' · ')}
         {item.choices.recommendation && <p>Agent recommendation · {item.choices.recommendation}</p>}
@@ -965,10 +1020,10 @@ export function Thread({ base, board, id, member, live, back, backLabel, edit, s
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'rejected' })}>Reject</button>
         </>}
         {item.state === 'accepted' && <button className="secondary" disabled={busy} onClick={() => send({ state: 'superseded' })}>Mark superseded</button>}
-        {item.kind === 'question' && item.member === member && item.state === 'open' &&
+        {item.kind === 'question' && item.member === member && item.state === 'open' && !(item.target && item.answerReply) &&
           <button className="secondary" disabled={busy} onClick={() => send({ state: 'resolved' })}><Check/>Resolve question</button>}
       </div>
-      {questionAction(item) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
+      {!item.target && questionAction(item) === 'Review reply' && <p className="review">Review the replies below. Resolve the question if you have what you need, or reply to follow up.</p>}
       {!log && item.agentReply && events.some(r => r.id === item.agentReply && r.activity) &&
         <a className="link" href={'#reply-' + item.agentReply}>View agent reply in Activity</a>}
       {conversation}

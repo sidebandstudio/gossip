@@ -806,6 +806,13 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
 .answer-record strong { display: block; margin-top: 5px; font-size: 15px; font-weight: 580; color: var(--text) }
 .answer-record svg { width: 15px; height: 15px }
 .answer-record a { color: #89cafa; font-size: 13px }
+.question-status { display: grid; gap: 9px; padding: 13px 15px; margin: 10px 0; background: #8cbeff09; border: 1px solid #8cbeff35; border-radius: 10px; font-size: 13px; overflow-wrap: anywhere }
+.question-status b { display: flex; align-items: center; gap: 7px; color: #aed6fa }
+.question-status b svg { flex: none; width: 16px }
+.question-status summary { width: fit-content; cursor: pointer; color: #89cafa; font-weight: 530 }
+.question-status form { margin-top: 12px; gap: 10px }
+.question-status input { width: 100%; min-width: 0 }
+.question-status .secondary { justify-self: start; min-height: 34px }
 .row .answer-record { width: 100%; margin: 4px 0 }
 .answer-toggle { grid-column: 1 / -1; font-size: 13px; cursor: pointer; min-height: 32px }
 .split-replies > div { max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain }

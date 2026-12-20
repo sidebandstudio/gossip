@@ -20,11 +20,11 @@ export function DocumentBody(props: Reader) {
   return <Suspense fallback={<p>Loading Markdown…</p>}><Markdown {...props}/></Suspense>
 }
 
-export function PostBody({ agent, body, previews }: Content & { agent?: number | null }) {
+export function PostBody({ agent, body, previews, toAgent }: Content & { agent?: number | null; toAgent?: boolean }) {
   const lead = agent && agentLead(body)
   if (!lead) return <Suspense fallback={loading}><Post body={body} previews={previews}/></Suspense>
   const rest = body.slice(lead.line.length).trimStart()
-  const first = <span className={lead.person ? 'ask-line' : 'fyi-line'}>{lead.line}</span>
+  const first = <span className={lead.person && !toAgent ? 'ask-line' : 'fyi-line'}>{toAgent && lead.ask || lead.line}</span>
   if (!rest) return first
   return <details className="agent-context">
     <summary><ChevronRight/>{first}</summary>
@@ -32,8 +32,9 @@ export function PostBody({ agent, body, previews }: Content & { agent?: number |
   </details>
 }
 
-export function PostPreview({ body, agent }: { body: string; agent?: number | null }) {
-  const line = agent ? agentLead(body)?.line : undefined
+export function PostPreview({ body, agent, toAgent }: { body: string; agent?: number | null; toAgent?: boolean }) {
+  const lead = agent ? agentLead(body) : undefined
+  const line = toAgent && lead?.ask || lead?.line
   return <Suspense fallback={loading}><Preview body={line ?? body}/></Suspense>
 }
 
