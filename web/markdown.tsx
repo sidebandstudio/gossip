@@ -49,6 +49,10 @@ const projectLink = /^\/\?project=\d+&(?:topic=\d+(#[\w-]+)?|view=workflows&form
 
 function Link({ node, href, children, previews }: React.ComponentProps<'a'> & { node?: HtmlElement; previews?: LinkPreviews }) {
   if (!href) return <span>{children}</span>
+  if (/^\/\?(?:welcome=1|guide=1|view=workflows|view=whats-new)$/.test(href)) {
+    const project = new URLSearchParams(location.search).get('project')
+    return <a href={project ? href + '&project=' + encodeURIComponent(project) : href}>{children}</a>
+  }
   if (!/^https?:\/\//i.test(href)) {
     const link = href.match(projectLink)
     if (!link || (link[1] && !/^#(reply|screenshot)-\d+$/.test(link[1]) && !mockAnchor.test(link[1]))) return <span>{children}</span>
