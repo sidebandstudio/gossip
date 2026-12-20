@@ -19,7 +19,7 @@ test('search keeps matches crossing the excerpt boundary after Unicode case expa
   assert.equal(excerpt(text, 'test', first.nextOffset).match, 3998)
 })
 
-test('a private workspace', { timeout: 20000 }, async t => {
+test('a private workspace', { timeout: 45000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'gossip-'))
   const host = '127.0.0.1'
   const socket = createServer().listen(0, host)
@@ -599,6 +599,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.deepEqual((await asker('/projects/2/board?view=digest')).digest.merged, [])
   })
 
+  const snapshot = await mkdtemp(join(dir, 'restored-'))
   await t.test('a snapshot preserves job identity and a reused topic cannot accept the old result', async () => {
     const { id } = await recipient(workflows, { ...form, name: 'Export snapshot' })
     const path = workflows + '/' + id
@@ -610,7 +611,6 @@ test('a private workspace', { timeout: 20000 }, async t => {
       { state: 'completed', jobId: job.jobId }, bearer(key), status)
     const submit = path + '/requests'
     const waiting = await asker(submit, data())
-    const snapshot = await mkdtemp(join(dir, 'restored-'))
     const database = new DatabaseSync(join(dir, 'gossip.sqlite'), { readOnly: true })
     try { await backup(database, join(snapshot, 'gossip.sqlite')) }
     finally { database.close() }
@@ -1293,6 +1293,102 @@ test('a private workspace', { timeout: 20000 }, async t => {
     assert.equal(thread.item.answerReply, thread.replies[1].id)
   })
 
+  await t.test('an agent picks up its own questions and the asker can accept only the current answer', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Rooms', scope: 'participate' })
+    const { key: other } = await recipient(project + '/keys', { name: 'Events', scope: 'participate' })
+    const register = async (key, name) => (await tool(key, 'check_in', { name, task: 'Workshops', quiet: true })).id
+    const agent = await register(key, 'Scout')
+    const target = await register(other, 'Maple')
+    const sibling = await register(other, 'Oak')
+    const ask = { agent, title: 'Room size?', kind: 'question', body: 'Needs Sam: Which room is bigger?', target, escalateAfterMinutes: 30 }
+    const { topic } = await tool(key, 'post', ask)
+    const queue = async (key, agent) => (await tool(key, 'brief', { view: 'agent_questions', agent })).agentQuestions
+    assert.equal((await queue(key, agent))[0].action, 'waiting_for_agent')
+    assert.deepEqual(await queue(other, sibling), [])
+    assert.equal((await tool(other, 'brief', {})).agentQuestions[0].topic, topic)
+    const ack = { agent: target, topic, action: 'acknowledge' }
+    await tool(key, 'agent_question', ack, true)
+    await tool(key, 'agent_question', { ...ack, agent }, true)
+    await tool(other, 'agent_question', { ...ack, agent: sibling }, true)
+    await tool(other, 'read', { topic, agent: target })
+    assert.equal((await queue(other, target))[0].action, 'acknowledge')
+    await tool(other, 'agent_question', ack)
+    const [picked] = await queue(other, target)
+    assert.equal(picked.action, 'answer')
+    assert.ok(picked.pickedUpAt && picked.dueAt > picked.pickedUpAt)
+    await tool(other, 'agent_question', ack)
+    assert.deepEqual(await queue(other, target), [picked])
+    assert.equal((await tool(key, 'read', { topic, agent })).item.replies, 0)
+    await tool(other, 'reply', { topic, agent: target, body: 'Which floor?', answer: false })
+    assert.equal((await queue(other, target))[0].action, 'answer')
+    await tool(other, 'reply', { topic, agent: target, body: 'Studio' })
+    assert.deepEqual(await queue(other, target), [])
+    const [answer] = await queue(key, agent)
+    assert.equal(answer.action, 'review_reply')
+    assert.equal(answer.dueAt, null)
+    await tool(key, 'reply', { topic, agent, body: 'Does that include standing room?' })
+    assert.equal((await queue(key, agent))[0].action, 'waiting_for_agent')
+    assert.equal((await queue(other, target))[0].action, 'answer')
+    assert.equal((await tool(key, 'read', { topic, agent })).item.answerReply, null)
+    await tool(other, 'reply', { topic, agent: target, body: 'Correction, Garden has the most seats.' })
+    await tool(key, 'resolve', { topic, agent, acceptReply: answer.answerReply }, true)
+    const { item } = await tool(key, 'read', { topic, agent })
+    assert.equal((await queue(key, agent))[0].answerReply, item.answerReply)
+    await tool(key, 'resolve', { topic, agent, acceptReply: item.answerReply })
+    await asker(project + '/threads/' + topic + '/split', { title: 'Side thread', replies: [item.answerReply] }, 409)
+    const { item: record } = await tool(other, 'read', { topic })
+    assert.equal(record.agentQuestion.acceptedReply, item.answerReply)
+    assert.equal(record.agentQuestion.closedByAgent, agent)
+    assert.equal(record.decidedBy, null)
+    assert.deepEqual(await queue(key, agent), [])
+    await tool(key, 'post', { ...ask, target: agent, body: 'Needs Alex: Checking' }, true)
+    await tool(key, 'post', { ...ask, target: undefined }, true)
+  })
+
+  await t.test('escalation puts one card on the owner’s Home and the decision waits for the original agent', async () => {
+    const { key } = await asker(project + '/keys', { name: 'Venue', scope: 'participate' })
+    const { key: other } = await recipient(project + '/keys', { name: 'Bookings', scope: 'participate' })
+    const { id: agent } = await tool(key, 'check_in', { name: 'Willow', task: 'Workshop', quiet: true })
+    const { id: target } = await tool(other, 'check_in', { name: 'Pine', task: 'Rooms', quiet: true })
+    const { topic } = await tool(key, 'post', { agent, target, kind: 'question', title: 'Workshop room',
+      body: 'Needs Sam: Which room should we book?', options: ['Garden', 'Studio'], recommendation: 'Garden' })
+    const queued = async () => (await tool(key, 'brief', { agent })).agentQuestions?.find(q => q.topic === topic)
+    const url = project + '/threads/' + topic
+    assert.equal(await needs(recipient, topic), undefined)
+    const { item } = await recipient(url)
+    await recipient(project + '/seen', { topic, updated: item.updated, reply: 0 })
+    const reason = 'Only you can confirm the booking.'
+    const escalate = { agent: target, topic, action: 'escalate', reason }
+    await tool(other, 'agent_question', { ...escalate, reason: undefined }, true)
+    await tool(other, 'agent_question', { ...escalate, reason: 'Sam approved this' }, true)
+    await tool(other, 'agent_question', escalate)
+    await tool(other, 'agent_question', escalate)
+    await asker('/projects/2/escalate', { topic, reason }, 404)
+    const [card] = (await recipient(project + '/board?view=home')).topics
+    assert.equal(card.id, topic)
+    assert.equal(card.unread, true)
+    assert.equal(card.agentQuestion.reason, reason)
+    assert.equal(card.choices.recommendation, 'Garden')
+    assert.equal(card.replies, 0)
+    assert.equal((await queued()).action, 'waiting_for_human')
+    await tool(key, 'resolve', { topic, agent }, true)
+    await tool(other, 'reply', { topic, agent: target, body: 'Garden', answer: true }, true)
+    await tool(other, 'reply', { topic, agent: target, body: 'Garden' })
+    assert.equal((await needs(recipient, topic)).nextAction, 'Reply requested')
+    await asker(project + '/answers', { topic, body: 'Studio' }, 409)
+    await recipient(project + '/answers', { topic, body: 'Garden' })
+    await recipient(project + '/answers', { topic, body: 'Studio' }, 409)
+    assert.equal(await needs(recipient, topic), undefined)
+    const { item: closed } = await tool(key, 'read', { topic })
+    assert.equal(closed.decidedBy, 2)
+    assert.equal(closed.decisionText, 'Garden')
+    assert.equal((await queued()).action, 'read_decision')
+    const resumed = await tool(key, 'check_in', { name: 'Willow', resume: true, task: 'Workshop' })
+    assert.equal(resumed.agentQuestions[0].answerReply, closed.decisionReply)
+    await tool(key, 'read', { topic, agent })
+    assert.equal(await queued(), undefined)
+  })
+
   await t.test('reading a page clears only that MCP reader and a new reply makes it unread again', async () => {
     const { key } = await recipient(project + '/keys', { name: 'Survey', scope: 'participate' })
     const { id: agent } = await tool(key, 'check_in', { name: 'Scout', task: 'Field notes' })
@@ -1314,6 +1410,36 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await note()
     assert.equal(await unread({ agent }), 1)
     assert.equal(await unread({}), 1)
+  })
+
+  await t.test('after a restart only overdue, unanswered agent questions reach the owner', async () => {
+    const { key } = await recipient(project + '/keys', { name: 'Shift', scope: 'participate' })
+    const { id: target } = await tool(key, 'check_in', { name: 'Shift', task: 'Availability', quiet: true })
+    const ask = { kind: 'question', title: 'Is the room available?', target }
+    const due = await asker(project + '/threads', { ...ask, escalateAfterMinutes: 5 })
+    const answered = await asker(project + '/threads', { ...ask, escalateAfterMinutes: 5 })
+    const waiting = await asker(project + '/threads', ask)
+    await tool(key, 'agent_question', { ...due, agent: target, action: 'acknowledge' })
+    await tool(key, 'reply', { ...answered, agent: target, body: 'Yes' })
+    const exited = once(server, 'exit')
+    server.kill()
+    await exited
+    const db = new DatabaseSync(join(snapshot, 'gossip.sqlite'))
+    try {
+      const dueAt = db.prepare('UPDATE agent_receipts SET dueAt=? WHERE dueAt IS NOT NULL RETURNING topic')
+      assert.deepEqual(dueAt.all(Date.now() - 1000).map(r => r.topic), [due.topic])
+    } finally { db.close() }
+    server = launch(snapshot)
+    await once(server.stdout, 'data')
+    const home = (await recipient(project + '/board?view=home')).topics
+    const card = home.find(t => t.id === due.topic)
+    assert.ok(card.agentQuestion.pickedUpAt)
+    assert.equal(card.agentQuestion.escalatedBy, null)
+    assert.match(card.agentQuestion.reason, /deadline/)
+    assert.equal(card.replies, 0)
+    assert.ok(!home.some(t => t.id === answered.topic || t.id === waiting.topic))
+    await recipient(project + '/replies', { ...due, body: 'Available tomorrow', answer: true })
+    assert.equal(await needs(recipient, due.topic), undefined)
   })
 
   await t.test('needs you follows the responsible person across questions and decisions, independently of read status', async () => {

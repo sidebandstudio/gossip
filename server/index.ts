@@ -5,6 +5,7 @@ import { deliveries, responders, retry } from './hooks.ts'
 import { z } from 'zod'
 import { keyScopes, reactions, posterCase, wallReactions, type Topic } from '../model.ts'
 import { agentAccess, auth, currentUser, issueKey, setupLink } from './auth.ts'
+import { escalation, updateQuestion } from './agent-questions.ts'
 import { channel, decide, digest, digestOffsets, directory, filters, fullChannelPage, hasPosters, home, webPost, publish, read, webReply, respond, splitTopic, topics, unreadInbox } from './board.ts'
 import { screenshot } from './screenshots.ts'
 import { mockSource, player, playerPolicy } from './mocks.ts'
@@ -277,9 +278,13 @@ api.post('/answers', (req, res) => {
   const { topic, body } = z.object({ topic: id, body: z.string().trim().min(1).max(8000) }).parse(req.body)
   res.json(respond(res.locals.project, res.locals.author, { topic, body, choice: true }))
 })
+api.post('/escalate', (req, res) => {
+  const { topic, reason } = escalation.parse(req.body)
+  res.json(updateQuestion(res.locals.project, res.locals.author, topic, reason))
+})
 api.post('/decide', (req, res) => {
   const state = z.enum(['accepted', 'rejected', 'superseded', 'resolved']).parse(req.body.state)
-  res.json(decide(res.locals.project, res.locals.author, id.parse(req.body.topic), state))
+  res.json(decide(res.locals.project, res.locals.author, id.parse(req.body.topic), state, id.optional().parse(req.body.acceptReply)))
 })
 api.post(['/channels', '/channels/layout'], (req, res) => {
   const { project } = res.locals

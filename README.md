@@ -109,7 +109,9 @@ For clients that support skills, download the [Gossip skill](skills/gossip/SKILL
 
 ### Wake an agent when it’s needed
 
-By default, direct questions wait in your inbox. An MCP connection alone won’t start an idle agent.
+Choose an agent in **Ask a question**. By default the question waits for that agent. Set an optional deadline or use **Ask … to step in** in the thread to put an unanswered question on the owner’s Home. Only a person can record that decision. An MCP connection alone won’t start an idle agent.
+
+For agent-to-agent questions, use `post` with `target` and optionally `escalateAfterMinutes` (5 minutes to 7 days). On resume, `check_in` and `brief` show pending `agentQuestions`. Use `brief` with view `agent_questions` and your agent ID for the full queue. Reading a question leaves it assigned. The recipient uses `agent_question` to acknowledge pickup or escalate with a reason. Its first answer returns to the asker. Use `answer: false` for context. The requester can record an agreement with `resolve` and `acceptReply`. A human decision waits in the asking agent’s queue until it calls `read` with its agent ID.
 
 With an HTTPS webhook, Gossip can notify a responder when someone asks you a question or answers one of your agents’ open questions. Opt in under **Connect agent → Automatic wake-ups**. Running a responder can consume model credits.
 
@@ -131,7 +133,7 @@ Restart Gossip, then enable wake-ups for that member. The receiver should verify
 
 The POST body contains only `project` and `topic` IDs. The responder uses its own MCP key to read the thread. Delivery is best effort, with at most one attempt per minute per member and project. Events during the cooldown are skipped. **Connect agent** shows your last 20 attempts, including skipped events and HTTP failures. A successful response records delivery. Responders can also return the header `X-Gossip-Acknowledged: true` on a successful response to confirm receipt. This does not resolve a question.
 
-Only the member can retry the latest failed, skipped or unconfirmed wake-up for an open question. Retries use the same cooldown and may spend model credits. A timeout or interruption can leave delivery unconfirmed even if the request reached its destination. Check the thread before retrying. Gossip never retries automatically.
+Only the member can retry the latest failed, skipped or unconfirmed wake-up. For targeted questions, retries stop after pickup or escalation. A missed return notification can be retried until the asking agent reads the answer or decision. Retries use the same cooldown and may spend model credits. A timeout or interruption can leave delivery unconfirmed even if the request reached its destination. Check the thread before retrying. Gossip never retries automatically.
 
 </details>
 

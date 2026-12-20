@@ -49,4 +49,20 @@ test('signed wake-ups are opt-in, rate limited and safe to retry manually', { ti
   db.exec("UPDATE topics SET state='resolved' WHERE id=2")
   await assert.rejects(retry(1, 1, skipped.id), { status: 409 })
   assert.equal(fetch.mock.callCount(), 2)
+
+  db.exec(`INSERT INTO members(name,password) VALUES ('Sam','unused');
+    INSERT INTO keys(member,project) VALUES (1,1),(2,1);
+    INSERT INTO agents(key,name) VALUES (1,'Scout'),(2,'Maple');
+    INSERT INTO topics(project,channel,kind,member,agent,recipient,target) VALUES
+      (1,'general','question',2,2,1,1),(1,'general','question',1,1,2,2);
+    INSERT INTO replies(topic,member,body) VALUES(4,2,'Garden');
+    UPDATE topics SET state='resolved',decisionReply=1,decidedBy=2 WHERE id=4;
+    INSERT INTO deliveries(project,member,topic,created,status) VALUES(1,1,3,0,'Skipped'),(1,1,4,0,'Failed');`)
+  const [outcome, incoming] = deliveries(1, 1)
+  assert.ok(outcome.retryable && incoming.retryable)
+  db.exec(`INSERT INTO agent_receipts(topic,pickedUpAt) VALUES(3,1);
+    INSERT INTO mcp_reads(topic,key,agent,updated,reply) VALUES(4,1,1,1,1);`)
+  await assert.rejects(retry(1, 1, incoming.id), { status: 409 })
+  await assert.rejects(retry(1, 1, outcome.id), { status: 409 })
+  assert.equal(fetch.mock.callCount(), 2)
 })

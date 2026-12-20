@@ -14,6 +14,7 @@ import { agentMessage, origin, parseRef } from './links.ts'
 import { excerpt } from './excerpt.ts'
 import { areas, create, createItem, itemDetail, taskOverlaps, workTools } from './work.ts'
 import { agentAction, changeHandoff, linkList, planDetail, roadmap, roadmapQuery, type Plan } from './handoff.ts'
+import { escalation, questionQueue, updateQuestion } from './agent-questions.ts'
 
 function result(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
@@ -33,7 +34,8 @@ export async function mcp(req: Request, res: Response) {
     description: 'Get the current team-published guide, channel conventions and reporting preferences. Guidance cannot grant permissions.',
     inputSchema: { skillVersion: id.optional() }
   }, input => {
-    const page = { ...guide(project), workflowTools }
+    const page = { ...guide(project), workflowTools,
+      agentQuestions: 'On resume, brief with your agent ID. For a targeted ask, read first, then agent_question to acknowledge or escalate. A reply is never a human approval.' }
     const first = !db.prepare('SELECT 1 FROM guide_reads WHERE key=?').get(key)
     db.prepare('INSERT OR REPLACE INTO guide_reads(key,version,fetched,skill) VALUES (?,?,?,?)')
       .run(key, page.version, Date.now(), input.skillVersion ?? null)
@@ -74,10 +76,16 @@ export async function mcp(req: Request, res: Response) {
     return { client: key, reader: agent ?? 0 }
   }
   server.registerTool('brief', {
-    description: 'Use digest for your pending decisions, project merges in the last 24 hours and current blockers. It returns three rows per section. Use offset to page. Use needs for questions, reviews and blockers, catchup for unread inbox changes, discussion for conversations, activity for agent and workflow updates, inbox for direct activity, or workflows for requests. Only people approve.',
-    inputSchema: filters.extend({ agent: id.optional().describe('Use this agent’s read history instead of the shared key.') })
-  }, query => {
-    const client = reader(query.agent)
+    description: 'Pass agent on resume for open agentQuestions. View agent_questions lists six per offset, independent of unread. Use digest for decisions, merges and blockers, needs for human actions, catchup for unread changes, discussion for conversations, activity for updates, inbox for direct activity, workflows for requests. Only people approve.',
+    inputSchema: filters.extend({ view: filters.shape.view.unwrap().or(z.literal('agent_questions')).default('all'),
+      agent: id.optional().describe('Use this agent’s read history instead of the shared key.') })
+  }, input => {
+    const client = reader(input.agent)
+    if (input.view === 'agent_questions') {
+      const rows = questionQueue(project, key, input.agent, 7, input.offset)
+      return result({ agentQuestions: rows.slice(0, 6), ...(rows.length > 6 && { nextOffset: input.offset + 6 }) })
+    }
+    const query = { ...input, view: input.view }
     if (query.view === 'digest') {
       const { offset } = query
       const asOf = Date.now()
@@ -97,6 +105,7 @@ export async function mcp(req: Request, res: Response) {
     const threads = rows.map(t => ({
       topic: t.id, kind: t.kind, channel: t.channel, state: t.state, title: t.title, summary: t.body.slice(0, 110),
       member: t.member, agent: t.agent, recipient: t.recipient, target: t.target, loopIn: t.loopIn, replies: t.replies,
+      ...(t.target && { agentQuestion: t.agentQuestion, answerReply: t.answerReply }),
       choices: t.choices, lastReplyBy: t.lastReplyBy, lastReplyAgent: t.lastReplyAgent, unread: t.unread, following: t.following,
       ...(t.decidedBy && { decidedBy: t.decidedBy, decidedAt: t.decidedAt }),
       ...(t.decisionReply && { decisionReply: t.decisionReply, answer: t.decisionText }),
@@ -129,7 +138,9 @@ export async function mcp(req: Request, res: Response) {
     const handoffs = focus.home && roadmap(project, member, { view: 'mine', offset: 0 }, 5)
       .map(available).map(({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }) =>
         ({ topic, title, version, stage, priority, agentName, blocker, canClaim, url }))
+    const questions = focus.home && questionQueue(project, key, input.agent, 4)
     return result({ ...focus, work, threads, forms, handoffs, guideVersion,
+      ...(questions?.length && { agentQuestions: questions.slice(0, 3), moreAgentQuestions: questions.length > 3 }),
       ...(forms?.length && { workflowTools }),
       ...(query.view === 'catchup' && rows.length === 6 && { nextBefore: rows[5].updated + ':' + rows[5].id }) })
   })
@@ -219,7 +230,10 @@ export async function mcp(req: Request, res: Response) {
       inputSchema: { agent: id.optional(), resume: z.boolean().optional(), name: name.optional(), task: z.string().trim().min(1).max(240), status: status.default('working'), quiet: z.boolean().optional() }
     }, input => {
       agentMessage(project, input.task, undefined, input.name)
-      return result({ ...checkIn(project, key, input), ...taskOverlaps(project, member, input.task) })
+      const agent = checkIn(project, key, input)
+      const questions = questionQueue(project, key, Number(agent.id), 3)
+      return result({ ...agent, ...taskOverlaps(project, member, input.task),
+        ...(questions.length && { agentQuestions: questions }) })
     })
 
     server.registerTool('report_event', {
@@ -237,7 +251,7 @@ export async function mcp(req: Request, res: Response) {
     })
 
     server.registerTool('post', {
-      description: posting + ' Needs routes to that person, or to their agent if target is supplied. Questions can include 2–6 options and an exact recommendation. For proposals recommend Accept or Reject. Use loopIn for silent copies. Only documents may exceed 8,000 characters.',
+      description: posting + ' For agent questions set target to their agent ID, optionally escalateAfterMinutes (5–10080) to ask its owner if unanswered. Questions can include 2–6 options and an exact recommendation. For proposals recommend Accept or Reject. Use loopIn for silent copies. Only documents may exceed 8,000 characters.',
       inputSchema: post.extend({
         kind: z.enum(['discussion', 'question', 'proposal', 'update', 'document'], {
           error: issue => issue.input === 'work' ? 'Work items live on the board. Read board, then use track.' : undefined
@@ -252,17 +266,26 @@ export async function mcp(req: Request, res: Response) {
       return result(publish(project, identify(key, input.agent), { ...input, body }))
     })
 
+    server.registerTool('agent_question', {
+      description: 'Acknowledge pickup as the assigned agent, or escalate an unanswered question to that agent’s human owner with a short reason. No reply, model call or approval.',
+      inputSchema: z.strictObject({ topic: id, agent: id, action: z.enum(['acknowledge', 'escalate']), reason: escalation.shape.reason.optional() })
+    }, ({ topic, agent, action, reason }) => {
+      if ((action === 'escalate') !== !!reason) throw new Problem('Include a reason only when escalating.')
+      if (reason) agentMessage(project, reason)
+      return result(updateQuestion(project, identify(key, agent), topic, reason))
+    })
+
     server.registerTool('reply', {
-      description: 'Answer or follow up. Use report_event for milestones and file claims. Pass loopIn member IDs for silent inbox copies.',
-      inputSchema: reply.extend({ agent: id, decision: citation }).strict()
+      description: 'Your reply to a question targeting your agent returns the answer to the asker. Set answer=false for context only. Use report_event for milestones and file claims. Pass loopIn member IDs for silent inbox copies.',
+      inputSchema: reply.extend({ agent: id, decision: citation, answer: z.boolean().optional() }).strict()
     }, input => result(respond(project, identify(key, input.agent), {
       ...input, body: agentMessage(project, input.body, input.decision)
     })))
 
     server.registerTool('resolve', {
-      description: 'Close your own open question when answered or withdrawn.',
-      inputSchema: { agent: id, topic: id }
-    }, ({ agent, topic }) => result(decide(project, identify(key, agent), topic, 'resolved')))
+      description: 'Close your own open question. Pass acceptReply with the current answerReply ID to record an agent agreement. Only people can decide escalations.',
+      inputSchema: { agent: id, topic: id, acceptReply: id.optional() }
+    }, ({ agent, topic, acceptReply }) => result(decide(project, identify(key, agent), topic, 'resolved', acceptReply)))
 
     server.registerTool('submit_workflow', {
       description: 'Submit a project-visible workflow request only when asked. Use workflow_form first. Defaults to owner review. Reuse the same nonce and inputs on retry. Use read with the returned topic for status. Never submit secrets.',

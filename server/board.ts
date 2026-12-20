@@ -5,6 +5,7 @@ import { agentLead, digestSize, fyi, homeLimit, idleAfter, kinds, type Agent, ty
 import { db, events, id, Problem, transaction } from './db.ts'
 import { attach, images, pin, screenshots } from './screenshots.ts'
 import { attachMock, mockFile, mocks } from './mocks.ts'
+import { questionTurn, scheduleEscalation } from './agent-questions.ts'
 
 const message = z.string().trim().min(1).max(8000)
 export const channel = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Use lowercase letters, numbers and dashes.')
@@ -16,6 +17,7 @@ export const post = z.object({
   body: z.string().default(''),
   recipient: id.optional(),
   target: id.optional(), loopIn,
+  escalateAfterMinutes: z.int().min(5).max(10080).optional(),
   options: z.array(z.string().trim().min(1).max(90)).min(2).max(6).optional(),
   recommendation: z.string().trim().min(1).max(90).optional()
 })
@@ -104,9 +106,12 @@ function copyToInbox(topic: number, members?: number[], reply?: number) {
 }
 
 // A person's agents and other participants cannot take their turn.
-const answered = `(turn.id IS NOT NULL AND (turn.agent IS NOT NULL OR turn.member=t.recipient OR turn.member!=t.member))`
-const direct = `(NOT t.fyi AND t.state='open' AND t.target IS NULL AND (
-  (t.kind='question' AND t.recipient=:member AND (t.member!=:member OR t.agent IS NOT NULL) AND NOT ${answered})
+const answered = `(turn.id IS NOT NULL AND CASE WHEN t.target IS NOT NULL THEN turn.agent IS t.target
+  ELSE turn.member IS t.recipient OR turn.member!=t.member END)`
+const humanTurn = `(t.recipient=:member AND (aq.escalatedAt IS NOT NULL OR
+  (t.target IS NULL AND (t.member!=:member OR t.agent IS NOT NULL))) AND NOT ${answered})`
+const direct = `(NOT t.fyi AND t.state='open' AND (
+  (t.kind='question' AND ${humanTurn})
   OR (t.kind='proposal' AND (t.recipient=:member OR (t.recipient IS NULL AND cc.topic IS NOT NULL)))))`
 const nextAction = `CASE
   WHEN t.fyi THEN NULL
@@ -116,8 +121,7 @@ const nextAction = `CASE
   WHEN t.kind='proposal' AND t.state='open' AND (t.recipient=:member OR (t.recipient IS NULL AND (cc.topic IS NOT NULL OR (t.member=:member AND t.agent IS NOT NULL)))) THEN 'Review proposal'
   WHEN t.kind='question' AND t.state='open' THEN CASE
     WHEN t.agent IS NULL AND t.member=:member AND ${answered} THEN 'Review reply'
-    WHEN t.recipient=:member AND t.target IS NULL AND (t.member!=:member OR t.agent IS NOT NULL)
-      AND NOT ${answered} THEN 'Reply requested' END
+    WHEN ${humanTurn} THEN 'Reply requested' END
   END`
 const actionAgent = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.member=:member THEN turn.agent
   WHEN h.claimant IS NOT NULL THEN h.claimant ELSE t.agent END`
@@ -125,23 +129,27 @@ const actionMember = `CASE WHEN t.kind='question' AND t.agent IS NULL AND t.memb
 const work = 'LEFT JOIN work_items w ON w.topic=t.id LEFT JOIN handoffs h ON h.topic=t.id'
 const fields = `t.id, t.kind, t.channel, t.member, t.agent, t.state, t.recipient, ${nextAction} AS nextAction,
   t.target, t.created, t.decidedBy, t.decidedAt, t.decisionReply,
+  CASE WHEN t.target IS NOT NULL THEN json_object('pickedUpAt',aq.pickedUpAt,'dueAt',aq.dueAt,
+    'escalatedAt',aq.escalatedAt,'reason',aq.reason,'escalatedBy',aq.escalatedBy,'escalatedByAgent',aq.escalatedByAgent,
+    'acceptedReply',aq.acceptedReply,'closedByAgent',aq.closedByAgent) END AS agentQuestion,
   (SELECT substr(body,1,240) FROM replies WHERE id=t.decisionReply) AS decisionText,
   (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices,
   (SELECT report FROM activity_reports WHERE topic=t.id) AS report,
   (SELECT member FROM discussion_shares WHERE topic=t.id AND reply=0) AS sharedBy,
   (SELECT json_group_array(member) FROM inbox_copies WHERE topic=t.id) AS loopIn,
   tail.member AS lastReplyBy, tail.agent AS lastReplyAgent, seen.following,
-  coalesce(t.decisionReply,CASE WHEN ${answered} THEN turn.id END) AS answerReply,
+  coalesce(t.decisionReply,aq.acceptedReply,CASE WHEN ${answered} THEN turn.id END) AS answerReply,
+  CASE WHEN aq.acceptedReply IS NOT NULL THEN (SELECT substr(body,1,240) FROM replies WHERE id=aq.acceptedReply)
+    WHEN turn.agent=t.target THEN substr(turn.body,1,240) END AS answerText,
   CASE WHEN tail.agent IS NOT NULL AND t.kind='question' AND tail.agent IS NOT t.target THEN tail.id END AS agentReply,
   (SELECT count(*) FROM replies WHERE topic=t.id) AS replies`
 
 // Progress must neither create an unread badge nor clear a teammate's reply.
 // Select IDs from the view, since directly left joining it materializes every project's history.
 const activity = `LEFT JOIN thread_reads seen ON seen.topic=t.id AND seen.member=:member
+  LEFT JOIN agent_receipts aq ON aq.topic=t.id
   LEFT JOIN replies tail ON tail.id=(SELECT max(id) FROM replies WHERE topic=t.id)
-  LEFT JOIN replies turn ON turn.id=(SELECT id FROM replies r WHERE t.kind='question' AND r.topic=t.id AND NOT r.automatic AND NOT r.commentOnly
-    AND (r.agent=t.target OR (r.agent IS NULL AND (r.member=t.member OR (t.target IS NULL AND (t.recipient IS NULL OR r.member=t.recipient)))))
-    ORDER BY r.id DESC LIMIT 1)
+  ${questionTurn}
   LEFT JOIN inbox_copies cc ON cc.topic=t.id AND cc.member=:member AND cc.dismissed=0
   LEFT JOIN discussion_shares shared ON shared.rowid=(SELECT rowid FROM discussion_shares WHERE topic=t.id ORDER BY created DESC LIMIT 1)
   LEFT JOIN replies last ON last.id=(SELECT r.id FROM thread_replies r WHERE r.topic=t.id AND (
@@ -158,12 +166,13 @@ const inbox = `(seen.following=1 OR (t.decisionReply IS NOT NULL AND t.member=:m
   OR (t.kind='proposal' AND t.state='open' AND t.recipient=:member) OR (t.kind='question' AND t.state='open' AND
   (t.recipient=:member OR (t.member=:member AND (last.member!=t.member OR last.agent=t.target)))) OR cc.topic IS NOT NULL)`
 const changed = `max(t.created,coalesce(last.created,0),coalesce(shared.created,0),coalesce(step.created,0),
-  coalesce(doc.created,0),coalesce(t.decidedAt,0))`
+  coalesce(doc.created,0),coalesce(t.decidedAt,0),coalesce(aq.escalatedAt,0))`
 type Reader = { client: number; reader: number }
 const unread = `(NOT t.fyi AND (seen.updated IS NULL OR seen.updated<${changed} OR seen.reply<last.id) AND
   (:client IS NULL OR NOT EXISTS(SELECT 1 FROM mcp_reads mr WHERE mr.topic=t.id AND mr.key=:client AND mr.agent=:reader
     AND mr.updated>=${changed} AND mr.reply>=coalesce(last.id,0))) AND
-  CASE WHEN t.target IS NOT NULL AND t.recipient=:member AND t.member!=:member AND cc.topic IS NULL AND seen.following IS NOT 1 THEN 0
+  CASE WHEN aq.escalatedAt=${changed} THEN t.recipient=:member
+    WHEN t.target IS NOT NULL AND aq.escalatedAt IS NULL AND t.recipient=:member AND t.member!=:member AND cc.topic IS NULL AND seen.following IS NOT 1 THEN 0
     WHEN shared.created=${changed} THEN shared.member!=:member
     WHEN step.created=${changed} THEN step.member IS NOT :member
     WHEN doc.created=${changed} THEN doc.member!=:member
@@ -178,6 +187,7 @@ const unread = `(NOT t.fyi AND (seen.updated IS NULL OR seen.updated<${changed} 
 
 // Mirror the unread event, even when a newer progress note is the final reply.
 const change = `CASE
+  WHEN aq.escalatedAt=${changed} THEN json_object('kind','escalation','member',aq.escalatedBy,'agent',aq.escalatedByAgent,'body',aq.reason)
   WHEN shared.created=${changed} THEN json_object('kind','share','member',shared.member,'reply',shared.reply,
     'body',(SELECT substr(body,1,240) FROM replies WHERE id=shared.reply))
   WHEN step.created=${changed} THEN json_object('kind','step','member',step.member,'agent',step.agent,'step',step.id,'body',substr(step.note,1,240))
@@ -189,7 +199,7 @@ const change = `CASE
 export function home(project: number, member: number, query: z.infer<typeof filters>, reader?: Reader) {
   if (query.q || query.channel || query.before || query.offset || !['all','discussion'].includes(query.view)) return {}
   const needs = db.prepare(`SELECT t.id AS topic, CASE WHEN t.kind='request' THEN t.title || ' #' || t.id
-      ELSE coalesce(h.title,t.title) END AS title, h.topic IS NOT NULL AS onRoadmap, h.blocker AS reason,
+      ELSE coalesce(h.title,t.title) END AS title, h.topic IS NOT NULL AS onRoadmap, coalesce(aq.reason,h.blocker) AS reason,
       ${unread} AS unread, ${nextAction} AS nextAction, ${actionAgent} AS actionAgent, ${actionMember} AS actionMember, count(*) OVER() AS total
     FROM topics t ${work} ${activity} WHERE t.project=? AND nextAction IS NOT NULL
     ORDER BY h.blocker IS NOT NULL DESC, ${changed} DESC,t.id DESC LIMIT ?`).all({ member, ...reader }, project, homeLimit)
@@ -330,7 +340,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
   const title = query.q || personal || timeline ? 'coalesce(h.title,t.title)' : 't.title'
   const body = query.q || personal ? `coalesce(h.brief,${content})` : content
   const context = needs ? `${actionAgent} AS actionAgent, ${actionMember} AS actionMember,
-    substr(CASE WHEN t.kind='question' AND t.member=:member AND t.agent IS NULL THEN turn.body
+    substr(CASE WHEN aq.escalatedAt IS NOT NULL THEN aq.reason WHEN t.kind='question' AND t.member=:member AND t.agent IS NULL THEN turn.body
       ELSE coalesce(h.blocker,h.result) END,1,240) AS actionReason,` : ''
   const preview = recent ? `CASE WHEN recent.id IS NOT NULL THEN json_object('id',recent.id,'agent',recent.agent,
     'member',recent.member,'created',recent.created,'body',${snippet('recent.body')}
@@ -356,6 +366,7 @@ export function topics(project: number, member: number, query: z.infer<typeof fi
       ...(screenshot && { screenshot, imageCount }),
       ...(mock && { mock: JSON.parse(String(mock)) }),
       ...row, choices: row.choices ? JSON.parse(String(row.choices)) : undefined,
+      agentQuestion: row.agentQuestion ? JSON.parse(String(row.agentQuestion)) : undefined,
       report: row.report ? JSON.parse(String(row.report)) : undefined,
       ...(preview && { [query.q ? 'match' : 'latest']: JSON.parse(String(preview)) }), ...(requestNote && { requestNote }),
       ...(matchStep && { matchStep: JSON.parse(String(matchStep)) }),
@@ -373,6 +384,7 @@ export function read(project: number, topic: number, member: number, page?: { be
     .get({ member, ...reader }, project, topic) as (Topic & { insight?: string }) | undefined
   if (!item) throw new Problem('Thread not found.', 404)
   if (item.choices) item.choices = JSON.parse(String(item.choices))
+  if (item.agentQuestion) item.agentQuestion = JSON.parse(String(item.agentQuestion))
   if (item.report) item.report = JSON.parse(String(item.report))
   if (item.insight) {
     if (item.unread) item.change = JSON.parse(item.insight)
@@ -411,6 +423,9 @@ function insertTopic(project: number, author: Author, input: Publication) {
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(project, channel, author.member, author.agent, kind, title,
       kind === 'document' ? '' : body, recipient ?? null, target ?? null, now, now, Number(!!input.fyi))
   const id = Number(result.lastInsertRowid)
+  if (input.escalateAfterMinutes) {
+    db.prepare('INSERT INTO agent_receipts(topic,dueAt) VALUES(?,?)').run(id, now + input.escalateAfterMinutes * 60000)
+  }
   if (input.options || input.recommendation) {
     if (kind !== 'question' && kind !== 'proposal') throw new Problem('Add choices to a question or decision.')
     if (kind === 'proposal' && input.options) throw new Problem('Proposals use Accept and Reject.')
@@ -449,6 +464,7 @@ export function publish(project: number, author: Author, input: Publication) {
   if (input.mock && (kind === 'document' || kind === 'transcript'))
     throw new Problem('Share mocks in a discussion or a reply.')
   if (target && (recipient || kind !== 'question')) throw new Problem('Direct a question to a member (recipient) or an agent (target), not both.')
+  if (input.escalateAfterMinutes && !target) throw new Problem('Set a response deadline only when asking an agent.')
   if (kind === 'document') {
     if (author.agent) {
       const existing = db.prepare("SELECT id,member FROM topics WHERE project=? AND channel=? AND kind='document' AND title=?")
@@ -474,9 +490,11 @@ export function publish(project: number, author: Author, input: Publication) {
     throw new Problem('Channel not found.')
   }
   if (target) {
-    const agent = db.prepare(`SELECT k.member FROM agents a JOIN keys k ON a.key=k.id WHERE a.id=? AND k.project=?`)
+    if (target === author.agent) throw new Problem('Choose another agent.')
+    const agent = db.prepare(`SELECT k.member FROM agents a JOIN keys k ON a.key=k.id
+      WHERE a.id=? AND k.project=? AND a.status!='done' AND NOT k.revoked AND k.scope!='read'`)
       .get(target, project)
-    if (!agent) throw new Problem('Unknown agent.')
+    if (!agent) throw new Problem('This agent is unavailable. Choose another agent or ask its owner.')
     recipient = Number(agent.member)
   }
   const conversation = author.agent && kind !== 'document' && !input.report
@@ -496,6 +514,7 @@ export function publish(project: number, author: Author, input: Publication) {
   const quiet = !!conversation && !recipient
   const saved = transaction(() => insertTopic(project, author, { ...input, kind, body, recipient, fyi: quiet }))
   const { topic } = saved
+  if (input.escalateAfterMinutes) scheduleEscalation()
   events.emit('change', project)
   if (!input.report && !quiet) events.emit('channel', project, channel, author.member, topic)
   if (kind === 'question' && recipient && recipient !== author.member) events.emit('question', project, recipient, topic)
@@ -504,7 +523,7 @@ export function publish(project: number, author: Author, input: Publication) {
 
 export function respond(project: number, author: Author, input: z.infer<typeof webReply> & { choice?: boolean }) {
   const now = Date.now()
-  const { edited: item, reply, mock } = transaction(() => {
+  const { edited: item, reply, mock, notify } = transaction(() => {
     if (input.choice) {
       const card = db.prepare(`SELECT t.kind, (SELECT choices FROM topic_choices WHERE topic=t.id) AS choices
         FROM topics t ${activity} WHERE t.project=? AND t.id=? AND ${direct}`).get({ member: author.member }, project, input.topic)
@@ -517,32 +536,43 @@ export function respond(project: number, author: Author, input: z.infer<typeof w
         throw new Problem('Choose an option or open the thread to write a different answer.')
       }
     }
-    const edited = db.prepare(`UPDATE topics SET updated=? WHERE id=? AND project=?
+    const edited = db.prepare(`UPDATE topics SET updated=max(updated+1,?) WHERE id=? AND project=?
       RETURNING kind, state, member, agent, channel, recipient, target`).get(now, input.topic, project)
     if (!edited) throw new Problem('Thread not found.', 404)
     if (author.agent && edited.kind === 'question' &&
       /^(?:(?:pr|issue)(?: #?\d+)? (?:opened|merged|started)|(?:opened|merged|started) (?:pr|issue|#\d+)|files claimed)\b/i.test(input.body)) {
       throw new Problem('Use report_event for progress. Keep question replies for answers and follow-ups.')
     }
-    const recipient = edited.kind === 'question' && edited.state === 'open' && !author.agent && !edited.target &&
-      edited.recipient === author.member && (edited.member !== author.member || !!edited.agent)
+    const escalated = edited.target && db.prepare('SELECT escalatedAt FROM agent_receipts WHERE topic=?').get(input.topic)?.escalatedAt
+    const open = edited.kind === 'question' && edited.state === 'open'
+    const recipient = open && !author.agent && edited.recipient === author.member &&
+      (!!escalated || (!edited.target && (edited.member !== author.member || !!edited.agent)))
     const answer = recipient && input.answer !== false && !!input.body && !input.pin
-    if (input.answer && !answer) throw new Problem('Only the requested person can answer an open question with text.', 409)
+    const assigned = !!author.agent && edited.target === author.agent
+    const agentAnswer = assigned && open && !escalated && input.answer !== false
+    if (input.answer && !answer && !agentAnswer) throw new Problem('Only the requested recipient can answer an open question.', 409)
     const result = db.prepare('INSERT INTO replies(topic,member,agent,body,created,commentOnly) VALUES (?,?,?,?,?,?)')
-      .run(input.topic, author.member, author.agent, input.body, now, Number(recipient && !answer))
+      .run(input.topic, author.member, author.agent, input.body, now, Number(input.answer === false || (recipient && !answer) || (assigned && !agentAnswer)))
     const reply = Number(result.lastInsertRowid)
+    if (agentAnswer) {
+      db.prepare(`INSERT INTO agent_receipts(topic,pickedUpAt) VALUES(?,?) ON CONFLICT(topic)
+        DO UPDATE SET dueAt=NULL,pickedUpAt=coalesce(pickedUpAt,excluded.pickedUpAt)`).run(input.topic, now)
+    }
     if (answer) db.prepare("UPDATE topics SET state='resolved',decidedBy=?,decidedAt=?,decisionReply=? WHERE id=?")
       .run(author.member, now, reply, input.topic)
     attach(input.topic, input.images, reply, input.pin)
     const mock = input.mock && attachMock(input.topic, input.mock, reply)
     indexLinks(project, input.topic, input.body, reply)
     copyToInbox(input.topic, input.loopIn, reply)
-    return { edited, reply, mock }
+    // Keep a follow-up actionable in the queue without starting a wake-up loop.
+    const firstAnswer = agentAnswer && !db.prepare(`SELECT 1 FROM replies WHERE topic=? AND agent=?
+      AND id<? AND NOT automatic AND NOT commentOnly LIMIT 1`).get(input.topic, author.agent, reply)
+    return { edited, reply, mock, notify: !edited.target || answer || firstAnswer }
   })
   events.emit('change', project)
   events.emit('channel', project, item.channel, author.member, input.topic, reply)
   // An answer from a teammate wakes the member whose agent asked. The asker's own replies wake nobody, so it ends there.
-  if (item.kind === 'question' && item.state === 'open' && item.agent && item.member !== author.member) {
+  if (notify && item.kind === 'question' && item.state === 'open' && item.agent && item.member !== author.member) {
     events.emit('question', project, Number(item.member), input.topic)
   }
   return { topic: input.topic, ...(mock && { mock }) }
@@ -558,7 +588,8 @@ export function splitTopic(project: number, member: number, source: number, body
       .get(project, source)
     if (!item) throw new Problem('Choose a conversation in this project.', 404)
     const rows = db.prepare(`SELECT id FROM thread_replies WHERE topic=? AND id IN (SELECT value FROM json_each(?))
-      AND NOT automatic AND action IS NULL AND id IS NOT ?`).all(source, selected, item.decisionReply)
+      AND NOT automatic AND action IS NULL AND id IS NOT ? AND id IS NOT (SELECT answer FROM agent_questions WHERE topic=?)`)
+      .all(source, selected, item.decisionReply, source)
     if (rows.length !== replies.length) throw new Problem('Choose distinct replies still in this topic. Recorded answers stay in place.', 409)
     const separate = db.prepare(`SELECT 1 FROM screenshot_pins p JOIN screenshots s ON s.id=p.image WHERE s.topic=?
       AND (p.reply IN (SELECT value FROM json_each(:ids))) != (coalesce(s.reply,0) IN (SELECT value FROM json_each(:ids)))`)
@@ -580,8 +611,8 @@ export function splitTopic(project: number, member: number, source: number, body
   return { topic }
 }
 
-export function decide(project: number, author: Author, topic: number, state: Topic['state']) {
-  const item = db.prepare('SELECT kind,state,member,agent,recipient FROM topics WHERE project=? AND id=?').get(project, topic)
+export function decide(project: number, author: Author, topic: number, state: Topic['state'], acceptReply?: number) {
+  const item = db.prepare('SELECT kind,state,member,agent,recipient,target FROM topics WHERE project=? AND id=?').get(project, topic)
   if (!item) throw new Problem('Thread not found.', 404)
   if (item.kind === 'proposal') {
     if (author.agent) throw new Problem('Only people can decide proposals.', 403)
@@ -592,8 +623,20 @@ export function decide(project: number, author: Author, topic: number, state: To
     item.member !== author.member || (author.agent && item.agent !== author.agent)) {
     throw new Problem('Only the asker can resolve an open question.', 403)
   }
+  if (acceptReply && !item.target) throw new Problem('Only an answer from the requested agent can be accepted.')
   const now = Date.now()
-  db.prepare('UPDATE topics SET state=?, decidedBy=?, updated=?, decidedAt=? WHERE id=?').run(state, author.member, now, now, topic)
+  transaction(() => {
+    if (item.target) {
+      const question = db.prepare('SELECT escalatedAt,answer FROM agent_questions WHERE topic=?').get(topic)
+      if (question?.escalatedAt && author.agent) throw new Problem('A person must answer this escalated question.', 403)
+      if (acceptReply && acceptReply !== question?.answer) throw new Problem('The agent’s answer changed. Read it again.', 409)
+      db.prepare(`INSERT INTO agent_receipts(topic,acceptedReply,closedByAgent) VALUES(?,?,?) ON CONFLICT(topic)
+        DO UPDATE SET dueAt=NULL,acceptedReply=excluded.acceptedReply,closedByAgent=excluded.closedByAgent`)
+        .run(topic, acceptReply ?? null, author.agent)
+    }
+    db.prepare('UPDATE topics SET state=?, decidedBy=?, updated=?, decidedAt=? WHERE id=?')
+      .run(state, author.agent ? null : author.member, now, now, topic)
+  })
   events.emit('change', project)
   return { topic, state }
 }

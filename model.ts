@@ -59,7 +59,7 @@ export type LinkPreview = {
 }
 export type LinkPreviews = Record<number, LinkPreview>
 export type Change = {
-  kind: 'post' | 'reply' | 'revision' | 'decision' | 'share' | 'step'
+  kind: 'post' | 'reply' | 'revision' | 'decision' | 'share' | 'step' | 'escalation'
   member: number | null; agent?: number; reply?: number; step?: number; body?: string; version?: number
 }
 export const homeLimit = 4
@@ -74,6 +74,11 @@ export type Topic = Author & {
   recipient: number | null
   loopIn: number[]
   target: number | null
+  agentQuestion?: {
+    pickedUpAt: number | null; dueAt: number | null; escalatedAt: number | null; reason: string | null
+    escalatedBy: number | null; escalatedByAgent: number | null; acceptedReply: number | null; closedByAgent: number | null
+  }
+  answerText?: string | null
   state: 'open' | 'resolved' | 'accepted' | 'rejected' | 'superseded' | RequestState
   decidedBy: number | null
   decidedAt: number | null
@@ -189,12 +194,14 @@ export type Scope = typeof keyScopes[number]
 export type Revision = Author & { version: number; created: number }
 export const reporting = ['milestones', 'blockers', 'quiet'] as const
 export type GuideSettings = { reporting: typeof reporting[number]; notes: Record<string, string> }
-export const skillVersion = 4
+export const skillVersion = 5
 export type GuideRead = { member: number; version: number; fetched: number; skill: number | null }
 export type Guide = { reads?: GuideRead[]; body: string; version: number; history: Revision[]; settings?: GuideSettings }
 
 export function questionAction(item: Topic) {
   if (item.kind !== 'question' || item.state !== 'open') return
   if (item.nextAction) return item.nextAction
+  if (item.agentQuestion?.escalatedAt) return 'Waiting for a person'
+  if (item.target && !item.answerReply) return item.agentQuestion?.pickedUpAt ? 'Picked up' : 'Waiting for agent'
   return item.answerReply ? 'Awaiting asker' : 'Awaiting reply'
 }

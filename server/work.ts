@@ -35,9 +35,9 @@ db.exec(`
     SELECT r.*, e.action, e.version, e.snapshot IS NOT NULL AS approval, s.member AS sharedBy, s.created AS sharedAt,
       CASE WHEN e.action IS NOT NULL OR r.automatic THEN 1
         WHEN r.agent IS NULL OR s.member IS NOT NULL THEN 0
-        WHEN t.kind='question' AND t.agent IS NULL AND t.target=r.agent THEN 0 ELSE 1 END AS activity,
+        WHEN t.kind='question' AND t.agent IS NULL AND t.target=r.agent AND NOT r.commentOnly THEN 0 ELSE 1 END AS activity,
       CASE WHEN t.kind='question' AND t.agent IS NOT NULL AND r.agent!=t.agent AND e.action IS NULL AND NOT r.automatic
-        AND r.agent=t.target
+        AND r.agent=t.target AND NOT r.commentOnly
         THEN 1 ELSE 0 END AS agentResponse
     FROM replies r JOIN topics t ON t.id=r.topic
     LEFT JOIN handoff_events e ON e.reply=r.id

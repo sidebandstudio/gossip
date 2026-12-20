@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { db, dir, events, id, Problem, transaction } from './db.ts'
+import './agent-questions.ts'
 
 const hook = z.object({ url: z.url({ protocol: /^https$/ }), secret: z.string().min(16) })
 export const responders = z.record(z.string(), hook).parse(JSON.parse(process.env.GOSSIP_RESPONDERS || '{}'))
@@ -44,7 +45,13 @@ db.exec(`
   UPDATE deliveries SET status='Unconfirmed' WHERE status='Sending';
 `)
 
-const retryable = `d.status IN ('Failed','Unconfirmed','Skipped') AND t.state='open'
+const retryable = `d.status IN ('Failed','Unconfirmed','Skipped') AND (
+    (t.target IS NULL AND t.state='open') OR EXISTS (
+      SELECT 1 FROM agent_questions q WHERE q.topic=t.id AND (
+        (d.member=t.recipient AND t.state='open' AND q.pickedUpAt IS NULL AND q.answer IS NULL AND q.escalatedAt IS NULL)
+        OR (d.member=t.member AND t.agent IS NOT NULL AND (t.state='open' OR t.decisionReply IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM mcp_reads mr WHERE mr.topic=t.id AND mr.agent=t.agent
+            AND mr.reply>=coalesce(t.decisionReply,q.answer))))))
   AND NOT EXISTS (SELECT 1 FROM deliveries newer WHERE newer.project=d.project AND newer.member=d.member
     AND newer.topic=d.topic AND newer.id>d.id)`
 
