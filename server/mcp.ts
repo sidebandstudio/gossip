@@ -7,7 +7,7 @@ import { checkIn, decide, digest, directory, filters, home, identify, post, publ
 import { guide, revise, revision } from './documents.ts'
 import { eventKinds, fyi, mockPath, needsHelp, questionAction, skillVersion } from '../model.ts'
 import { prepareMock, upload } from './mock-uploads.ts'
-import { db, id, name, Problem } from './db.ts'
+import { db, events, id, name, Problem } from './db.ts'
 import { screenshot } from './screenshots.ts'
 import { requestDetail, submission, submit, workflow, workflows } from './workflows.ts'
 import { agentMessage, origin, parseRef } from './links.ts'
@@ -34,8 +34,10 @@ export async function mcp(req: Request, res: Response) {
     inputSchema: { skillVersion: id.optional() }
   }, input => {
     const page = { ...guide(project), workflowTools }
+    const first = !db.prepare('SELECT 1 FROM guide_reads WHERE key=?').get(key)
     db.prepare('INSERT OR REPLACE INTO guide_reads(key,version,fetched,skill) VALUES (?,?,?,?)')
       .run(key, page.version, Date.now(), input.skillVersion ?? null)
+    if (first) events.emit('change', project, member)
     const channels = db.prepare('SELECT name FROM channels WHERE project=? ORDER BY name').all(project).map(c => c.name)
     return result({ ...page, scope, channels, posting, latestSkillVersion: skillVersion })
   })

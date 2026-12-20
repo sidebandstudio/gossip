@@ -301,7 +301,8 @@ api.post(['/channels', '/channels/layout'], (req, res) => {
 })
 api.get('/settings', (_req, res) => {
   const { project, member } = res.locals
-  const keys = db.prepare('SELECT id,name,scope FROM keys WHERE project=? AND member=? AND revoked=0').all(project, member)
+  const keys = db.prepare(`SELECT k.id,k.name,k.scope,r.fetched AS verifiedAt FROM keys k LEFT JOIN guide_reads r ON r.key=k.id
+    WHERE k.project=? AND k.member=? AND k.revoked=0 ORDER BY k.id DESC`).all(project, member)
   const enabled = !!db.prepare('SELECT 1 FROM responders WHERE project=? AND member=?').get(project, member)
   res.json({ keys, enabled, deliveries: deliveries(project, member), configured: !!responders[project + ':' + member] })
 })
@@ -321,7 +322,7 @@ api.post('/responder', (req, res) => {
 })
 api.post('/keys', (req, res) => {
   const scope = z.enum(keyScopes).default('participate').parse(req.body.scope)
-  res.json({ key: issueKey(res.locals.member, res.locals.project, name.parse(req.body.name), scope) })
+  res.json(issueKey(res.locals.member, res.locals.project, name.parse(req.body.name), scope))
 })
 api.post('/scope', (req, res) => {
   const { project, member } = res.locals

@@ -108,7 +108,7 @@ auth.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
   res.cookie(cookie, session, {
     httpOnly: true, sameSite: 'strict', secure: process.env.GOSSIP_ORIGIN?.startsWith('https:'),
     maxAge: 30 * day
-  }).json({ ok: true })
+  }).json({ ok: true, joined: !account })
 })
 
 auth.use((req, res, next) => {
@@ -160,8 +160,8 @@ auth.post('/projects', express.json(), (req, res) => {
 
 export function issueKey(member: number, project: number, label: string, scope: Scope = 'participate') {
   const key = token()
-  db.prepare('INSERT INTO keys(hash,member,project,name,scope) VALUES (?,?,?,?,?)').run(hash(key), member, project, label, scope)
-  return key
+  const row = db.prepare('INSERT INTO keys(hash,member,project,name,scope) VALUES (?,?,?,?,?)').run(hash(key), member, project, label, scope)
+  return { id: Number(row.lastInsertRowid), key }
 }
 
 export function agentAccess(req: Request) {

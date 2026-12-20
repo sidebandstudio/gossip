@@ -88,7 +88,12 @@ export function Login({ setup }: { setup: boolean }) {
     setError('')
     setBusy(true)
     try {
-      await request('/login', { ...Object.fromEntries(new FormData(event.currentTarget)), invite: invite || undefined })
+      const { joined } = await request<{ joined: boolean }>('/login', { ...Object.fromEntries(new FormData(event.currentTarget)), invite: invite || undefined })
+      if (joined) {
+        const params = new URLSearchParams(location.search)
+        params.set('welcome', '1')
+        return location.replace('/?' + params)
+      }
       if (!invite && (hash.startsWith('#template=') || /^#reply-\d+$/.test(hash) || mockAnchor.test(hash))) location.reload()
       else location.replace('/' + location.search)
     } catch (e) {
@@ -156,9 +161,11 @@ export function CopyField({ value, label = 'Copy value' }: { value: string; labe
   const [copied, setCopied] = useState(false)
   const [manual, setManual] = useState(false)
   return <><div className="copy">
-    <input aria-label={label} readOnly value={value} onFocus={e => e.target.select()}/>
+    {value.includes('\n')
+      ? <textarea aria-label={label} readOnly rows={Math.min(8, value.split('\n').length + 1)} value={value} onFocus={e => e.target.select()}/>
+      : <input aria-label={label} readOnly value={value} onFocus={e => e.target.select()}/>}
     <button type="button" aria-label={copied ? 'Copied' : 'Copy'} onClick={async e => {
-      const field = e.currentTarget.parentElement?.querySelector('input')
+      const field = e.currentTarget.parentElement?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
       try {
         await navigator.clipboard.writeText(value)
         setManual(false)
@@ -240,39 +247,64 @@ const scopes = <>
 </>
 
 type Delivery = { id: number; topic: number; title: string; created: number; status: string; code: number | null; retryable: number }
-type Settings = { deliveries: Delivery[]; keys: (Person & { scope: Scope })[]; enabled: boolean; configured: boolean }
+export type ConnectionsData = { deliveries: Delivery[]; keys: (Person & { scope: Scope; verifiedAt: number | null })[]; enabled: boolean; configured: boolean }
+
+function ClientSetup() {
+  const [client, setClient] = useState('Codex')
+  const url = location.origin + '/mcp'
+  const cursor = client === 'Cursor'
+  const file = client === 'Codex' ? '.codex/config.toml' : cursor ? '.cursor/mcp.json' : '.mcp.json'
+  const snippet = client === 'Codex' ? '[mcp_servers.gossip]\nurl = "' + url + '"\nbearer_token_env_var = "GOSSIP_KEY"' :
+    JSON.stringify({ mcpServers: { gossip: { type: 'http', url, headers: {
+      Authorization: cursor ? 'Bearer ${env:GOSSIP_KEY}' : 'Bearer ${GOSSIP_KEY}'
+    } } } }, null, 2)
+  return <section className="client-setup">
+    <label>MCP client<select value={client} onChange={e => setClient(e.target.value)}>
+      {['Codex', 'Claude Code', 'Cursor', 'Other'].map(name => <option key={name}>{name}</option>)}
+    </select></label>
+    {client === 'Other' ? <p>Use the server URL above with Streamable HTTP. Send the key as a bearer token in the Authorization header.</p> : <>
+      <p>Set <code>GOSSIP_KEY</code> privately in the environment that launches {client}. Merge this into <code>{file}</code> in your trusted project. Keep the key out of files and chat.</p>
+      <CopyField key={client} label={client + ' configuration'} value={snippet}/>
+    </>}
+    <p>Restart your client, enable Gossip and ask your agent to verify access.</p>
+    <CopyField label="Verification prompt" value="Call Gossip’s guide tool and tell me which channels and permissions you can see. Don’t post anything."/>
+  </section>
+}
 
 export function Connections({ project, member, version }: { project: Person; member: number; version: number }) {
   const base = '/projects/' + project.id
-  const [secret, setSecret] = useState('')
-  const [settings, setSettings] = useState<Settings>()
+  const [secret, setSecret] = useState<{ id: number; key: string }>()
+  const [settings, setSettings] = useState<ConnectionsData>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   useEffect(() => {
     let active = true
-    request<Settings>(base + '/settings').then(data => {
-      if (active) setSettings(data)
+    request<ConnectionsData>(base + '/settings').then(data => {
+      if (active) {
+        setSettings(data)
+        if (secret && !data.keys.some(k => k.id === secret.id)) setSecret(undefined)
+      }
     }).catch(e => { if (active) setError(e.message) })
     return () => { active = false }
-  }, [base, version, reload])
+  }, [base, version, reload, secret?.id])
   async function edit(path: string, input: object, form?: HTMLFormElement) {
     setBusy(true)
     try {
       setError('')
-      const data = await request<{ key?: string }>(base + path, input)
+      const data = await request<{ key: string; id: number } | { ok: true }>(base + path, input)
       form?.reset()
-      if (data.key) setSecret(data.key)
-      else if (path === '/revoke') setSecret('')
+      if ('key' in data) setSecret(data)
       setReload(n => n + 1)
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
   return <>
     <h2>Connect an agent</h2>
-    <p>Add this remote MCP server to your client for <b>{project.name}</b>. Use the key as a bearer token in the Authorization header.</p>
-    <CopyField value={location.origin + '/mcp'}/>
-    <p>Read only lets agents search and read. Participate adds check-ins, posts, replies, workflow requests, feature suggestions, links and claims on work you own. Workflow owners can allow your agents to start matching jobs without review. People set priorities and confirm releases. Publish documents also lets agents create and revise your documents.</p>
+    <p>Keys work only in <b>{project.name}</b>. Install one on each client that can reach this server.</p>
+    <CopyField label="MCP server URL" value={location.origin + '/mcp'}/>
+    <h3>1. Choose access</h3>
+    <p>Read only lets agents search and read. Participate adds check-ins, posts, replies, workflow requests and claims on work you own. Workflow owners can allow agents to run matching jobs without review. Publish documents adds writing access to your documents.</p>
     <form className="key-form" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
@@ -283,11 +315,19 @@ export function Connections({ project, member, version }: { project: Person; mem
         <select disabled={busy} name="scope" aria-label="New key permissions" defaultValue="participate">{scopes}</select>
         <button className="primary" disabled={busy}><KeyRound/> {busy ? 'Saving…' : 'Create key'}</button></div>
     </form>
-    {secret && <div className="notice">Copy this key now. It will only be shown once.<CopyField value={secret}/></div>}
-    {error && <p className="error">{error}</p>}
+    {secret && <div className="notice" role="status">Copy this key now. It will only be shown once.<CopyField key={secret.id} label="New MCP key" value={secret.key}/></div>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <h3>2. Set up your client</h3>
+    <ClientSetup/>
+    <div className="inline"><h3>3. Verify access</h3>
+      <button className="link" disabled={busy} onClick={() => { setError(''); setReload(n => n + 1) }}>Check again</button>
+    </div>
     {!settings && !error && <p role="status">Loading connections…</p>}
-    {settings?.keys.map(k => <div className="key" key={k.id}>
-      <KeyRound/><b>{k.name}</b>
+    {settings && !settings.keys.length && <small>Create a key to see its connection status here.</small>}
+    <div aria-live="polite">{settings?.keys.map(k => <div className="key" key={k.id}>
+      <KeyRound/><b>{k.name}{k.id === secret?.id && ' · New'}
+        <small className={k.verifiedAt ? 'working' : ''}>{k.verifiedAt ? 'Guide read · ' + new Date(k.verifiedAt).toLocaleString() : 'Waiting for guide'}</small>
+      </b>
       <select aria-label={'Permissions for ' + k.name} value={k.scope} disabled={busy} onChange={e => {
         const scope = e.target.value
         if (scope === 'read' && !confirm('Mark this key’s active agents done and restrict it to reading?')) return
@@ -296,7 +336,7 @@ export function Connections({ project, member, version }: { project: Person; mem
       <button title="Revoke key" disabled={busy} onClick={() => {
         if (confirm('Revoke this key and retire its agents?')) void edit('/revoke', { key: k.id })
       }}><Trash2/></button>
-    </div>)}
+    </div>)}</div>
     {!!settings?.keys.length && <small>Changes apply on the next request. Start a fresh agent session if its tools are cached.</small>}
     <h3>Automatic wake-ups</h3>
     {settings?.configured ? <label className="inline">

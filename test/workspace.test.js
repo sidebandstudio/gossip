@@ -54,6 +54,7 @@ test('a private workspace', { timeout: 20000 }, async t => {
   }
   async function joinTeam(name, invite) {
     const res = await request('/api/login', { name, invite, team: 'Example', project: 'Demo', password: 'example-password' })
+    assert.equal((await res.json()).joined, true)
     const cookie = res.headers.get('set-cookie').split(';')[0]
     return async (path, body, status, headers) => (await request('/api' + path, body, { cookie, ...headers }, status)).json()
   }
@@ -1233,6 +1234,20 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await recipient(project + '/seen', { ...proposal, updated, reply: 0 })
     await tool(key, 'reply', { ...proposal, agent, body: 'Rendering' })
     assert.equal((await recipient(project + '/threads/' + proposal.topic)).item.unread, false)
+  })
+
+  await t.test('setup verifies only the project key that fetched the guide', async () => {
+    const first = await asker(project + '/keys', { name: 'Laptop', scope: 'read' })
+    const next = await asker(project + '/keys', { name: 'Laptop', scope: 'participate' })
+    const find = async (who, id, base = project) => (await who(base + '/settings')).keys.find(k => k.id === id)
+    assert.equal((await find(asker, first.id)).verifiedAt, null)
+    await tool(first.key, 'guide', {})
+    assert.ok((await find(asker, first.id)).verifiedAt > 0)
+    assert.equal((await find(asker, next.id)).verifiedAt, null)
+    assert.equal(await find(recipient, first.id), undefined)
+    assert.equal(await find(asker, first.id, '/projects/2'), undefined)
+    await asker(project + '/revoke', { key: first.id })
+    assert.equal(await find(asker, first.id), undefined)
   })
 
   await t.test('reply metadata counts every author while only the actual recipient can answer', async () => {

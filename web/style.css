@@ -248,9 +248,15 @@ dialog::backdrop { background: #0009; backdrop-filter: blur(3px) }
 .alert-settings p { font-size: 13px; line-height: 1.45 }
 .close { position: absolute; top: 20px; right: 20px }
 .copy { gap: 4px; border: 1px solid var(--border); background: var(--control); color: var(--text); border-radius: 7px; padding-right: 6px }
-.copy input { border: none; font-family: monospace; font-size: 13px }
+.copy input, .copy textarea { min-width: 0; border: none; font-family: monospace; font-size: 13px }
+.copy textarea { resize: vertical; line-height: 1.5 }
+.client-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
+.client-setup p { font-size: 13px }
+.key small { display: block; font-weight: 450; margin-top: 3px }
 .notice .copy { margin-top: 8px }
 .key-form { gap: 8px }
+.key-form button, .copy button, .key button { flex: none }
+.key-form select { min-width: 0 }
 .key b { min-width: 0; overflow-wrap: anywhere }
 .key select { margin-left: auto; width: auto; max-width: 52%; padding: 6px; font-size: 13px }
 .key button { margin-left: 0 }
@@ -745,6 +751,20 @@ form.reply textarea { field-sizing: content; min-height: 68px; max-height: 24dvh
 .direct-actions .secondary { min-height: 38px; padding: 8px 16px; border-radius: 8px; font-size: 14px; border: 1px solid #414841; overflow-wrap: anywhere }
 .direct-actions .secondary:hover { border-color: var(--accent); color: #ffae91 }
 .direct-sent { color: #86d8ab; overflow-wrap: anywhere }
+.welcome-title, .setup-actions button, .sample h3 { display: flex; align-items: center; gap: 9px }
+.welcome-title { padding: 0 26px 10px 0; justify-content: space-between }
+.welcome-title img { width: 23% }
+.welcome-title h2 { margin: 5px 0 0 }
+.sample { margin: 0; gap: 8px }
+.sample .direct-item { background: var(--canvas) }
+.sample .direct-by { margin: 12px 0 5px; border-top: 1px solid var(--line); padding-top: 12px }
+.sample .direct-item > .direct-by { margin-top: 0; border: 0; padding: 0 }
+.sample h3 svg, .setup-actions button > svg:first-child { color: var(--accent) }
+.setup-actions button { width: 100%; padding: 12px 8px; gap: 13px }
+.setup-actions button:hover { background: var(--hover) }
+.setup-actions button + button { border-top: 1px solid var(--line) }
+.setup-actions small { display: block; font-weight: 420; margin-top: 3px }
+.setup-actions button > svg:last-child { margin-left: auto; color: var(--muted) }
 @container (max-width: 530px) {
   .direct-item { padding: 15px }
   .direct-by { font-size: 12px; gap: 6px }

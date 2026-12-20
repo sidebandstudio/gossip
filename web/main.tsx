@@ -9,6 +9,7 @@ import { Saved, useReminders } from './saved.tsx'
 import { AlertSettings, useAlert } from './alerts.tsx'
 import { Activity, Attention, CatchUp, DailyDigest, NeedsYou } from './home.tsx'
 import { WhatsNew, WhatsNewTab } from './whats-new.tsx'
+import { Welcome } from './welcome.tsx'
 import { Brand, Connections, Invite, Login, request, StarterChannels } from './account.tsx'
 import { Workflows, WorkflowEditor, RequestForm, type RequestFilter } from './workflows.tsx'
 import { RunnerSettings } from './runner.tsx'
@@ -45,7 +46,7 @@ const views = {
 type View = keyof typeof views
 const quickPages: View[] = ['catchup', 'needs', 'saved']
 const destinations = [...quickPages, ...(Object.keys(views) as View[]).filter(key => !quickPages.includes(key))]
-type Dialog = 'timeline' | 'preferences' | 'logout' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request' | 'runner'
+type Dialog = 'timeline' | 'preferences' | 'logout' | 'guide' | 'edit' | 'invite' | 'agent' | 'channel' | 'project' | 'compose' | 'team' | 'work' | 'areas' | 'posters' | 'layout' | 'workflow' | 'request' | 'runner' | 'welcome'
 
 const initial = new URLSearchParams(location.search)
 
@@ -123,7 +124,7 @@ function Workspace({ account }: { account: Account }) {
   const [saving, setSaving] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [error, setError] = useState('')
-  const [dialog, setDialog] = useState<Dialog | undefined>(initial.has('guide') ? 'guide' : undefined)
+  const [dialog, setDialog] = useState<Dialog | undefined>(initial.has('welcome') ? 'welcome' : initial.has('guide') ? 'guide' : undefined)
   // Earlier preferences stored Home as "all", now the separate Discussion tab.
   const preferredView = preferences.get('startPage') || (preferences.get('view') === 'all' ? 'home' : preferences.get('view'))
   const initialView = (initial.size ? initial.get('view') : preferredView) as View
@@ -476,6 +477,7 @@ function Workspace({ account }: { account: Account }) {
     { Icon: Hash, label: 'New channel', run: () => setDialog('channel') },
     { Icon: UserPlus, label: 'Invite teammate', run: () => setDialog('invite') },
     { Icon: Bot, label: 'Connect agent', run: () => setDialog('agent') },
+    { Icon: CircleHelp, label: 'Getting started', run: () => setDialog('welcome') },
     { Icon: BookOpen, label: 'Agent guide', run: () => setDialog('guide') },
     { Icon: Settings, label: 'Preferences and browser alerts', run: () => setDialog('preferences') }
   ]
@@ -697,7 +699,8 @@ function Workspace({ account }: { account: Account }) {
       </> : <section className="connect"><Bot/><p>No agents working yet</p>
         <button onClick={() => setDialog('agent')}>Connect via MCP <ArrowRight/></button></section>}
     </aside>}
-    {dialog && <Modal key={dialog} close={signingOut ? undefined : closeDialog}>
+    {dialog === 'welcome' ? <Welcome project={project} user={user} teammates={board ? board.members.length - 1 : 0}
+      version={version} notice={sessionNotice} close={closeDialog}/> : dialog && <Modal key={dialog} close={signingOut ? undefined : closeDialog}>
       {sessionNotice}
       {drafts && <form onSubmit={e => {
         e.preventDefault()
@@ -744,6 +747,7 @@ function Workspace({ account }: { account: Account }) {
         } catch { setError('Allow site storage in this browser to save preferences.') }
       }}>
         <h2>Preferences</h2>
+        <button type="button" className="link" onClick={() => setDialog('welcome')}><CircleHelp/>Getting started</button>
         <p>Saved for {user.name} in this browser. Links to specific conversations always open directly.</p>
         <label>Start project<select name="project" defaultValue={preferences.get('project') || projects[0].id}>
           {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
