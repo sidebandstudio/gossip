@@ -371,6 +371,8 @@ test('a private workspace', { timeout: 20000 }, async t => {
     await asker(path + '/runner', setup, 403)
     await recipient('/projects/2/workflows/' + id + '/runner', setup, 404)
     const { key, version } = await recipient(path + '/runner', setup)
+    const info = await request('/api/runner/info', undefined, bearer(key))
+    assert.deepEqual(await info.json(), { project: 1, workflow: id, fields: form.fields.map(f => f.label) })
     await recipient(path + '/runner', setup, 409)
     await recipient(path + '/runner', { ...setup, version }, 409)
     await recipient(path, { ...form, version, paused: false }, 409)

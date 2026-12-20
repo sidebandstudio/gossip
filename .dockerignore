@@ -4,6 +4,9 @@
 !tsconfig.json
 !index.html
 !model.ts
+!runner/
+!runner/package.json
+!runner/*.mjs
 !server/
 !server/*.ts
 !web/

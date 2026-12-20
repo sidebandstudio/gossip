@@ -12,7 +12,7 @@
   "scripts": {
     "test": "node --test",
     "dev": "node --watch server/index.ts --dev",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && npm pack ./runner --ignore-scripts --pack-destination dist",
     "start": "node server/index.ts"
   },
   "dependencies": {

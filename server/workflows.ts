@@ -315,6 +315,11 @@ runner.use((req, res, next) => {
   res.locals = access
   next()
 })
+runner.get('/info', (_req, res) => {
+  const { workflow: id, project } = res.locals
+  const { fields } = workflow(project, id)
+  res.json({ workflow: id, project, fields: fields.map(field => field.label) })
+})
 runner.get('/events', (_req, res) => {
   const { workflow, project } = res.locals
   const event = 'runner:' + workflow

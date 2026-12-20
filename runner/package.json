@@ -1,0 +1,10 @@
+{
+  "name": "gossip-runner",
+  "version": "0.1.0",
+  "description": "Execute approved Gossip workflow requests on a machine you control.",
+  "license": "MIT",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "bin": { "gossip-runner": "cli.mjs" },
+  "files": ["cli.mjs", "execute.mjs"]
+}
