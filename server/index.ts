@@ -363,7 +363,7 @@ if (dev) {
   const vite = await createServer({
     server: {
       middlewareMode: true, hmr: { server },
-      fs: { allow: ['web', 'index.html', 'model.ts', 'node_modules'] }
+      fs: { allow: ['web', 'index.html', 'model.ts', 'runner/package.json', 'node_modules'] }
     }
   })
   app.use(vite.middlewares)

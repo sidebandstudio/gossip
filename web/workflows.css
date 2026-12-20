@@ -94,6 +94,8 @@
 .runner-help ol { padding-left: 20px }
 .runner-help li { margin-top: 10px; color: var(--muted) }
 .runner-help code { color: var(--text); font-size: 12px }
+.runner-help .copy textarea { margin: 0 }
+.runner-help label, .runner-help h3 { margin-block: 12px }
 .runner-members { max-height: 25dvh; overflow: auto; border: 1px solid var(--line); border-radius: 8px }
 .runner-members label { padding: 11px; cursor: pointer }
 .runner-members label:hover { background: var(--control) }

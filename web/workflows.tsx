@@ -117,6 +117,22 @@ function Fields({ fields, values, change }: {
 
 type Template = Pick<Workflow, 'name' | 'description' | 'fields'>
 
+const commit = { ...blankField, label: 'commit_sha', hint: 'Full SHA of a reviewed commit.' }
+const starters: Template[] = [
+  { name: 'Run tests', description: 'Check a revision before sharing it.', fields: [commit,
+    { ...blankField, label: 'suite', type: 'choice', choices: ['smoke', 'full'] }] },
+  { name: 'Generate preview', description: 'Create a private preview for review.', fields: [commit] },
+  { name: 'Deploy to staging', description: 'Update the staging environment.', fields: [commit] },
+  { name: 'TestFlight build', description: 'Build a reviewed commit for internal testing.', fields: [commit,
+    { ...blankField, label: 'release_notes', type: 'paragraph', required: false }] },
+  { name: 'GitHub Actions', description: 'Run the workflow configured by the owner.', fields: [
+    { ...blankField, label: 'revision', hint: 'Revision to include in this run.' }] },
+  { name: 'Local script', description: 'Request a fixed program on the owner’s machine.', fields: [
+    { ...blankField, label: 'Reason', type: 'paragraph' }] },
+  { name: 'Review a document', description: 'Ask a teammate for feedback before publishing.', fields: [
+    { ...blankField, label: 'Document link' }, { ...blankField, label: 'What needs a second look?', type: 'paragraph' }] }
+]
+
 function TemplateLink({ base, item: { name, description, fields } }: { base: string; item: Workflow }) {
   const data = encodeURIComponent(JSON.stringify({ name, description, fields }))
   const link = location.origin + '/?project=' + base.split('/').at(-1) + '&view=workflows&new=1#template=' + data
@@ -208,9 +224,10 @@ export function WorkflowEditor({ base, board, member, item, channel, template, c
         if (draft !== blank && !confirm('Replace your unpublished draft with this template?')) return
         const duplicate = board.workflows?.some(w => w.name.toLowerCase() === incoming.name.toLowerCase())
         save({ ...blank, ...incoming, name: duplicate ? incoming.name.slice(0, 53) + ' (copy)' : incoming.name, owner: 0, channel: '' })
+        setRemoved(undefined)
         setIncoming(null)
       }}>{draft === blank ? 'Use template' : 'Replace draft with template'}<ArrowRight/></button>}
-      {(error || draft !== blank) && <button className="primary" onClick={() => { setIncoming(null); setError('') }}>
+      {(error || draft !== blank || incoming) && <button className="secondary" onClick={() => { setIncoming(null); setError('') }}>
         {draft === blank ? 'Start from scratch' : 'Continue my draft'}
       </button>}
     </div>
@@ -256,6 +273,13 @@ export function WorkflowEditor({ base, board, member, item, channel, template, c
       </div>}
       {locked && <p className="flow-hint">Disconnect the runner in Automation settings to change the name, channel or fields.</p>}
       <fieldset disabled={busy}>
+        {!item && <label>Start from a template<select value="" onChange={e => {
+          const selected = starters.find(t => t.name === e.target.value)
+          if (selected) { setError(''); setIncoming(selected) }
+        }}>
+          <option value="">Preview a request form…</option>
+          {starters.map(t => <option key={t.name}>{t.name}</option>)}
+        </select></label>}
         <label>Workflow name<input name="name" required disabled={locked} maxLength={60} value={draft.name} placeholder="What can the team request?"
           onChange={e => save({ ...draft, name: e.target.value })}/></label>
         <label>Description<textarea rows={2} maxLength={500} value={draft.description} placeholder="When should someone use this form?"

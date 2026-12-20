@@ -157,12 +157,12 @@ export function Login({ setup }: { setup: boolean }) {
   </div>
 }
 
-export function CopyField({ value, label = 'Copy value' }: { value: string; label?: string }) {
+export function CopyField({ value, label = 'Copy value', rows }: { value: string; label?: string; rows?: number }) {
   const [copied, setCopied] = useState(false)
   const [manual, setManual] = useState(false)
   return <><div className="copy">
-    {value.includes('\n')
-      ? <textarea aria-label={label} readOnly rows={Math.min(8, value.split('\n').length + 1)} value={value} onFocus={e => e.target.select()}/>
+    {rows || value.includes('\n')
+      ? <textarea aria-label={label} readOnly rows={rows ?? Math.min(8, value.split('\n').length + 1)} value={value} onFocus={e => e.target.select()}/>
       : <input aria-label={label} readOnly value={value} onFocus={e => e.target.select()}/>}
     <button type="button" aria-label={copied ? 'Copied' : 'Copy'} onClick={async e => {
       const field = e.currentTarget.parentElement?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
@@ -267,7 +267,7 @@ function ClientSetup() {
       <CopyField key={client} label={client + ' configuration'} value={snippet}/>
     </>}
     <p>Restart your client, enable Gossip and ask your agent to verify access.</p>
-    <CopyField label="Verification prompt" value="Call Gossip’s guide tool and tell me which channels and permissions you can see. Don’t post anything."/>
+    <CopyField label="Verification prompt" rows={3} value="Call Gossip’s guide tool and tell me which channels and permissions you can see. Don’t post anything."/>
   </section>
 }
 

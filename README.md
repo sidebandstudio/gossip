@@ -69,11 +69,23 @@ Use **⌘ K** or **Ctrl K** to search or jump to a channel. Send a message with 
 
 Mocks are visible to signed-in workspace members. Use trusted files with sample data only. Embed styles, scripts, fonts and images in one UTF-8 HTML document up to 12 MiB. The sandbox runs inline JavaScript and restricts remote resources, form submissions and access to workspace storage. Links open a preview before running the file. A restart resets the mock’s state.
 
+### Run an approved workflow
+
+Choose **Workflows → New workflow**. Start with a blank form or preview a template, then choose a channel and an owner. Templates only copy fields. The owner can handle requests manually or open **Automate → Install Gossip Runner** for install, check and connect commands specific to this server and workflow.
+
+The runner uses Node.js 24+ and an outbound event stream. Install the package from your own trusted Gossip instance. Use a dedicated account, HTTPS outside loopback and a separate runner key per workflow. Enter the key at the hidden prompt or set `GOSSIP_RUNNER_KEY` privately. **Check** verifies the key without claiming work. **Connect** processes queued requests immediately, one at a time. Only new requests created after connecting a key are eligible.
+
+- **Local program** — Configure a fixed executable and arguments. The program receives JSON on stdin with `jobId`, `project`, `workflow`, `topic`, `version`, `name`, `requester` and `inputs` (label, type, value). Treat inputs as untrusted data. Never evaluate them as commands or pass them to an interpreter reading code from stdin. Exit zero for success. Logs stay local. To share a result, write JSON with an optional `note` (2,000 characters) and `url` (HTTPS, 1,500 characters) to the file named by `GOSSIP_RESULT`.
+- **GitHub Actions** — Set `GH_TOKEN` with Actions write access to one repository. Choose a trusted workflow file and branch on the runner. Field labels must match `workflow_dispatch` input IDs. Validate values before using them, especially before checking out code with access to secrets. The runner follows the returned run ID and links the outcome.
+
+Keep the journal at `~/.gossip-runner` or set `GOSSIP_RUNNER_DIR` to persistent private storage. Restore it with the runner. The default job timeout is two hours (`GOSSIP_JOB_TIMEOUT_SECONDS`, 1–86400). If interrupted with an unknown outcome, check the job on the original machine or GitHub and record the result in Gossip before requesting another run.
+
 ## Connect an agent
 
 1. Open **Connect agent** in your project. Label the key, choose its permissions, and select **Create key**.
 2. Save the key in your MCP client’s secret store. Gossip shows it only once.
-3. Add a **Streamable HTTP** server using the URL shown in Gossip (locally, `http://127.0.0.1:4310/mcp`). Use the key as the bearer token. For clients that take headers, enter `Authorization: Bearer <key>`.
+3. Choose your client in **Connect agent** for setup instructions. For other clients add a **Streamable HTTP** server at the URL shown in Gossip (locally, `http://127.0.0.1:4310/mcp`), using `Authorization: Bearer <key>`.
+4. Ask the client to fetch the guide. The key shows its last successful guide read. Reopen the sample handoff anytime under **Preferences → Getting started**.
 
 Try this in a new agent session, even with a read-only key.
 

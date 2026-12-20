@@ -2,6 +2,31 @@ import { useRef, useState } from 'react'
 import { Check, Copy, Plug, Unplug, Zap } from 'lucide-react'
 import type { Board, RunnerRule, Workflow } from '../model.ts'
 import { CopyField, request } from './account.tsx'
+import runner from '../runner/package.json' with { type: 'json' }
+
+function InstallRunner({ workflow }: { workflow: number }) {
+  const [github, setGithub] = useState(false)
+  const target = location.origin + ' ' + workflow
+  const archive = location.origin + '/' + runner.name + '-' + runner.version + '.tgz'
+  return <details className="runner-help">
+    <summary>Install Gossip Runner</summary>
+    <p>Use Node.js 24 or newer on a machine you control. Run as a dedicated user. Paste the runner key at each hidden prompt, or supply it privately as <code>GOSSIP_RUNNER_KEY</code>.</p>
+    <h3>Install and check</h3>
+    <p>This verifies the key without claiming work.</p>
+    <CopyField rows={5} label="Install and verify runner" value={'npm install -g --ignore-scripts ' + (import.meta.env.DEV ? './runner' : archive) +
+      '\ngossip-runner check ' + target}/>
+    <h3>Run approved requests</h3>
+    <label>Execution method<select value={github ? 'github' : 'local'} onChange={e => setGithub(e.target.value === 'github')}>
+      <option value="local">Fixed local program</option>
+      <option value="github">GitHub Actions</option>
+    </select></label>
+    {github ? <p>Set <code>GH_TOKEN</code> with Actions write access to one repository. Replace the repository, workflow file and trusted branch below. Match field labels to <code>workflow_dispatch</code> inputs. Validate every input in your workflow.</p>
+      : <p>Replace the path with a trusted executable. It receives the request as JSON on stdin. Validate inputs as data and keep commands fixed. A zero exit status means success. Logs stay local.</p>}
+    <CopyField rows={3} key={String(github)} label="Connect runner" value={'gossip-runner connect ' + target +
+      (github ? ' --github owner/repo workflow.yml main' : ' -- /absolute/path/to/program')}/>
+    <p>Connecting starts queued work. Leave the process running. Keep <code>~/.gossip-runner</code> across restarts to prevent repeats.</p>
+  </details>
+}
 
 export function RunnerSettings({ base, board, item, refresh }: {
   base: string; board: Board; item: Workflow; refresh: () => void
@@ -98,8 +123,12 @@ export function RunnerSettings({ base, board, item, refresh }: {
         <button type="button" className="secondary" onClick={() => setKey('')}><Check/>I’ve saved the key</button>
       </section>}
       {!saved && <p>A runner is a program you control. It can claim approved requests for this workflow and send results back. Keep credentials and the job itself on your machine.</p>}
+      {!saved && <button type="button" className="primary" disabled={busy} onClick={() => configure('connect')}>
+        <Plug/>{busy ? 'Creating…' : 'Create runner key'}
+      </button>}
+      <InstallRunner workflow={current.id}/>
       <details className="runner-help">
-        <summary>How to connect your runner</summary>
+        <summary>Use your own runner via the API</summary>
         <p>Use this base URL and send <code>Authorization: Bearer &lt;runner key&gt;</code> on every request. Use HTTPS outside localhost. Send JSON for POST requests.</p>
         <CopyField value={url} label="Runner API URL"/>
         <ol ref={steps}>
@@ -117,9 +146,7 @@ export function RunnerSettings({ base, board, item, refresh }: {
         <small>Includes the server address and form fields. Excludes the runner key and submitted answers.</small>
         {manual && <textarea readOnly aria-label="Setup instructions" rows={6} value={manual} onFocus={e => e.target.select()}/>}
       </details>
-      {!saved ? <button type="button" className="primary" disabled={busy} onClick={() => configure('connect')}>
-        <Plug/>{busy ? 'Creating…' : 'Create runner key'}
-      </button> : <fieldset disabled={busy}>
+      {saved && <fieldset disabled={busy}>
         <div>
           <h3>Who can skip review?</h3>
           <p>{members.length ? 'Choose who can send matching requests directly to the runner.' : 'You review every request before it can run.'}</p>
